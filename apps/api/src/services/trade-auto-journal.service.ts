@@ -117,7 +117,7 @@ export class TradeAutoJournalService {
   }
 
   /**
-   * Executes AI analysis and auto-application for a single trade
+   * Executes post-trade MFE calculation, multi-timeframe chart capture, and AI analysis for a single trade
    */
   private static async processSingleTrade(tradeId: string, userId: string): Promise<void> {
     const [user, trade] = await Promise.all([
@@ -127,28 +127,42 @@ export class TradeAutoJournalService {
 
     if (!user || !trade) return;
 
-    // Verify user has auto-analysis enabled (defaults to true)
+    // 1. Post-Trade MFE Excursion & Continuation Auto-Calculation (Always runs on trade close)
+    try {
+      const { FyersService } = await import('./fyers.service.js');
+      await FyersService.computeExcursionForTrade(tradeId, userId);
+    } catch (excErr: any) {
+      console.warn(`[TradeAutoJournal] Failed to auto-calculate post-trade MFE excursion for trade ${tradeId}:`, excErr.message);
+    }
+
+    // 2. Automated Multi-Timeframe Execution Chart Capture (Respects custom instrument overrides & settings)
+    try {
+      await ChartGeneratorService.ensureTradeSnapshot(tradeId, userId);
+    } catch (chartErr: any) {
+      console.warn(`[TradeAutoJournal] Failed to auto-generate execution charts for trade ${tradeId}:`, chartErr.message);
+    }
+
+    // 3. Classify Pattern & Strategy (if not already classified)
+    try {
+      const { PatternRecognitionService } = await import('./pattern-recognition.service.js');
+      await PatternRecognitionService.classifyTrade(tradeId, userId);
+    } catch (patternErr: any) {
+      console.warn(`[TradeAutoJournal] Failed to auto-classify pattern for trade ${tradeId}:`, patternErr.message);
+    }
+
+    // 4. Verify user has auto-analysis enabled (defaults to true)
     if (user.aiSettings?.autoAnalyzeTrades === false) {
       return;
     }
 
-    // If trade already has complete AI analysis and details applied, skip
+    // If trade already has complete AI analysis and details applied, skip AI analysis
     if (trade.aiAnalysis && trade.setup?.variantKey) {
       return;
     }
 
     const shouldAutoApply = user.aiSettings?.autoApplyTradeDetails !== false;
 
-    // 1A. Autonomous Multi-Timeframe Execution Chart Capture (1m execution, 5m structure, 15m trend)
-    try {
-      await ChartGeneratorService.generateAutoChartsForTrade(tradeId, userId, {
-        resolutions: ['1', '5', '15'],
-      });
-    } catch (chartErr: any) {
-      console.warn(`[TradeAutoJournal] Failed to auto-generate execution charts for trade ${tradeId}:`, chartErr.message);
-    }
-
-    // 1B. Execute AI Multimodal / Quant Analysis
+    // 5. Execute AI Multimodal / Quant Analysis
     const analysis = await TradeAiAnalyzerService.analyzeTrade(tradeId, userId, {
       autoApply: shouldAutoApply,
       force: false,

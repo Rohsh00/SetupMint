@@ -158,7 +158,7 @@ export function TradeInteractiveChart({
   const [chartViewMode, setChartViewMode] = useState<'SETUPMINT' | 'TRADINGVIEW'>('TRADINGVIEW');
 
   // Data streaming state
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isNoCandleData, setIsNoCandleData] = useState(false);
   const [candlesData, setCandlesData] = useState<any[]>([]);
@@ -683,6 +683,11 @@ export function TradeInteractiveChart({
 
   // Initialize and clean up chart canvas
   useEffect(() => {
+    if (chartViewMode !== 'SETUPMINT') {
+      setLoading(false);
+      return;
+    }
+
     const container = containerRef.current;
     if (!container) return;
 
@@ -887,14 +892,16 @@ export function TradeInteractiveChart({
         chartRef.current = null;
       }
     };
-  }, [trade?._id, trade?.id, isDark, isFullscreen]);
+  }, [trade?._id, trade?.id, isDark, isFullscreen, chartViewMode]);
 
   // Handle resolution change
   const handleChangeResolution = (newRes: string) => {
     if (newRes === resolution) return;
     setResolution(newRes);
     resolutionRef.current = newRes;
-    fetchCandleStream(newRes);
+    if (chartViewMode === 'SETUPMINT') {
+      fetchCandleStream(newRes);
+    }
   };
 
   // Re-apply overlays when toggles change without refetching candles
@@ -1047,7 +1054,10 @@ export function TradeInteractiveChart({
             <Tooltip title="SetupMint Execution Chart — Shows entry/exit markers, stop loss moves, R-ladder, and excursion">
               <Button
                 variant={chartViewMode === 'SETUPMINT' ? 'contained' : 'outlined'}
-                onClick={() => setChartViewMode('SETUPMINT')}
+                onClick={() => {
+                  setChartViewMode('SETUPMINT');
+                  setLoading(false);
+                }}
                 startIcon={<LayersRounded sx={{ fontSize: 13 }} />}
                 sx={{
                   px: 1,
@@ -1066,7 +1076,10 @@ export function TradeInteractiveChart({
             <Tooltip title="TradingView Advanced Chart — Full indicators, drawings, EMAs, and multi-timeframe analysis">
               <Button
                 variant={chartViewMode === 'TRADINGVIEW' ? 'contained' : 'outlined'}
-                onClick={() => setChartViewMode('TRADINGVIEW')}
+                onClick={() => {
+                  setChartViewMode('TRADINGVIEW');
+                  setLoading(false);
+                }}
                 sx={{
                   px: 1,
                   py: 0.35,
@@ -1291,7 +1304,7 @@ export function TradeInteractiveChart({
 
       {/* Main Canvas Body or Fallback */}
       <Box sx={{ position: 'relative', flex: 1, minHeight: isFullscreen ? 'auto' : 540 }}>
-        {loading && (
+        {chartViewMode === 'SETUPMINT' && loading && (
           <Box
             sx={{
               position: 'absolute',

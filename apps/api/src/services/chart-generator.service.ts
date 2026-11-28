@@ -361,6 +361,36 @@ export class ChartGeneratorService {
     <text x="${cx}" y="${anchorY + 4}" font-family="${FONT_MONO}" font-size="9" font-weight="700" fill="#a78bfa" text-anchor="middle">${label}</text>`;
     }
 
+    // Post-Exit Peak Marker Badge (if excursion run beyond exit is recorded)
+    if (!isOpen && excursion?.postExitPeakPrice && excursion?.postExitPeakTime) {
+      const peakPrice = Number(excursion.postExitPeakPrice);
+      const peakMs = moment(excursion.postExitPeakTime).valueOf();
+      let peakIdx = -1;
+      let minDiff = Infinity;
+      sortedCandles.forEach((c, idx) => {
+        const cMs = c.t > 1e11 ? c.t : c.t * 1000;
+        const diff = Math.abs(cMs - peakMs);
+        if (diff < minDiff) {
+          minDiff = diff;
+          peakIdx = idx;
+        }
+      });
+
+      if (peakIdx >= 0 && peakIdx < candleCount && peakIdx >= closestExitIdx) {
+        const c = sortedCandles[peakIdx];
+        const cx = plotX0 + (peakIdx + 0.5) * stepX;
+        const anchorY = direction === 'LONG' ? priceToY(c.h) - 18 : priceToY(c.l) + 18;
+        const postRunR = excursion.postExitRunBeyondExitR !== undefined ? `+${Number(excursion.postExitRunBeyondExitR).toFixed(1)}R` : '';
+        const peakLabel = `PEAK @ ${peakPrice.toFixed(1)}${postRunR ? ' (' + postRunR + ')' : ''}`;
+
+        overlaysSvg += `
+    <!-- Post-Exit Peak Marker -->
+    <circle cx="${cx}" cy="${priceToY(peakPrice)}" r="3.5" fill="#38bdf8" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="2 2" />
+    <rect x="${cx - 52}" y="${anchorY - 9}" width="104" height="18" rx="4" fill="#0f172a" fill-opacity="0.9" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3 2" />
+    <text x="${cx}" y="${anchorY + 4}" font-family="${FONT_MONO}" font-size="8.5" font-weight="700" fill="#38bdf8" text-anchor="middle">${peakLabel}</text>`;
+      }
+    }
+
     // Header Content
     const symbolStr = trade.symbol || 'UNKNOWN';
     const dateStr = trade.entryTime ? moment(trade.entryTime).format('DD MMM YYYY, HH:mm') : '';
@@ -390,19 +420,29 @@ export class ChartGeneratorService {
       const mfeRStr = excursion.mfeR !== undefined ? ` (+${Math.abs(Number(excursion.mfeR)).toFixed(1)}R)` : '';
       const maeRStr = excursion.maeR !== undefined ? ` (-${Math.abs(Number(excursion.maeR)).toFixed(1)}R)` : '';
       const effStr = excursion.exitEfficiency !== undefined ? `${(excursion.exitEfficiency * 100).toFixed(0)}%` : 'N/A';
+      const postRunStr = excursion.postExitRunBeyondExitR !== undefined && Number(excursion.postExitRunBeyondExitR) > 0.05
+        ? `  <tspan fill="#a855f7" font-weight="700">Post-Run:</tspan> +${Number(excursion.postExitRunBeyondExitR).toFixed(1)}R`
+        : '';
 
+      const hudWidth = postRunStr ? 380 : 280;
       excursionHudSvg = `
     <!-- Excursion HUD -->
-    <rect x="${plotX0 + 8}" y="${plotY0 + 8}" width="280" height="28" rx="5" fill="#0f172a" fill-opacity="0.85" stroke="#334155" stroke-width="1" />
+    <rect x="${plotX0 + 8}" y="${plotY0 + 8}" width="${hudWidth}" height="28" rx="5" fill="#0f172a" fill-opacity="0.85" stroke="#334155" stroke-width="1" />
     <text x="${plotX0 + 16}" y="${plotY0 + 26}" font-family="${FONT_MONO}" font-size="10" fill="#94a3b8">
       <tspan fill="#10b981" font-weight="700">MFE:</tspan> +${mfePts}${mfeRStr}  
       <tspan fill="#f43f5e" font-weight="700">MAE:</tspan> -${maePts}${maeRStr}  
-      <tspan fill="#38bdf8" font-weight="700">Eff:</tspan> ${effStr}
+      <tspan fill="#38bdf8" font-weight="700">Eff:</tspan> ${effStr}${postRunStr}
     </text>`;
     }
 
-    const provider = options.provider || 'FYERS';
+    const provider = options.provider || (trade?.calculated?.excursion?.provider as any) || 'FYERS';
     const isUnderlying = Boolean(options.isUnderlyingFallback);
+    const isCryptoOrForex =
+      trade.exchange === 'CRYPTO' ||
+      trade.exchange === 'FOREX' ||
+      trade.marketSegment === 'CRYPTO' ||
+      trade.marketSegment === 'FOREX' ||
+      /^(XAU|XAG|EUR|GBP|USD|AUD|NZD|NAS|US30|SPX|BTC|ETH|SOL)/i.test(String(trade?.symbol || ''));
 
     let badgeLabel = '⚡ FYERS AUTO CHART';
     let badgeBg = '#083344';
@@ -416,6 +456,12 @@ export class ChartGeneratorService {
       badgeBorder = '#ef4444';
       badgeText = '#fca5a5';
       watermarkSource = 'Live Execution Feed';
+    } else if (isCryptoOrForex || provider === 'GLOBAL_CFD') {
+      badgeLabel = '⚡ TRADINGVIEW / SPOT DATA';
+      badgeBg = '#1e1b4b';
+      badgeBorder = '#6366f1';
+      badgeText = '#818cf8';
+      watermarkSource = 'TradingView / Global Market Data';
     } else if (provider === 'ANGEL_ONE') {
       badgeLabel = '⚡ ANGEL ONE AUTO CHART';
       badgeBg = '#451a03';

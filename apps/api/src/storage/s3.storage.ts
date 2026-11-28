@@ -45,6 +45,37 @@ export class S3Storage implements IStorageProvider {
     return this.prefix ? `${this.prefix}/${key}` : key;
   }
 
+  /**
+   * Generates candidate keys to ensure cross-environment compatibility
+   * between root-level R2 bucket objects and prefixed subfolders (e.g. journal-charts/).
+   */
+  private getCandidateKeys(key: string): string[] {
+    const list: string[] = [];
+    const resolved = this.resolveKey(key);
+    list.push(resolved);
+
+    // Bare key if different from resolved
+    if (key !== resolved && !list.includes(key)) {
+      list.push(key);
+    }
+
+    // Strip prefix if key itself was provided with a prefix
+    if (key.includes('/')) {
+      const bare = key.split('/').pop()!;
+      if (!list.includes(bare)) {
+        list.push(bare);
+      }
+    }
+
+    // Standard fallback prefix for SetupMint auto-charts and snapshots
+    const jcKey = `journal-charts/${key.replace(/^journal-charts\//, '')}`;
+    if (!list.includes(jcKey)) {
+      list.push(jcKey);
+    }
+
+    return list;
+  }
+
   async save(key: string, buffer: Buffer, mime: string): Promise<void> {
     assertValidKey(key);
     await this.client.send(
@@ -59,27 +90,36 @@ export class S3Storage implements IStorageProvider {
 
   async read(key: string): Promise<Readable> {
     assertValidKey(key);
-    try {
-      const response = await this.client.send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: this.resolveKey(key),
-        })
-      );
-      if (!response.Body) {
-        const notFoundErr = new Error(`Object body is empty for key: ${key}`);
-        (notFoundErr as any).code = 'FILE_NOT_FOUND';
-        throw notFoundErr;
+    const candidates = this.getCandidateKeys(key);
+    let lastErr: any = null;
+
+    for (const candidateKey of candidates) {
+      try {
+        const response = await this.client.send(
+          new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: candidateKey,
+          })
+        );
+        if (!response || !response.Body) {
+          continue;
+        }
+        return response.Body as Readable;
+      } catch (err: any) {
+        lastErr = err;
+        if (err.name === 'NoSuchKey' || err.name === 'NotFound' || err.$metadata?.httpStatusCode === 404 || err.code === 'FILE_NOT_FOUND') {
+          continue;
+        }
+        throw err;
       }
-      return response.Body as Readable;
-    } catch (err: any) {
-      if (err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404 || err.code === 'FILE_NOT_FOUND') {
-        const notFoundErr = new Error(`File not found in storage: ${key}`);
-        (notFoundErr as any).code = 'FILE_NOT_FOUND';
-        throw notFoundErr;
-      }
-      throw err;
     }
+
+    const notFoundErr = new Error(`File not found in storage: ${key}`);
+    (notFoundErr as any).code = 'FILE_NOT_FOUND';
+    if (lastErr) {
+      (notFoundErr as any).cause = lastErr;
+    }
+    throw notFoundErr;
   }
 
   async delete(key: string): Promise<void> {
@@ -92,7 +132,7 @@ export class S3Storage implements IStorageProvider {
         })
       );
     } catch (err: any) {
-      if (err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
+      if (err.name === 'NoSuchKey' || err.name === 'NotFound' || err.$metadata?.httpStatusCode === 404) {
         return; // Idempotent
       }
       throw err;
@@ -101,20 +141,26 @@ export class S3Storage implements IStorageProvider {
 
   async exists(key: string): Promise<boolean> {
     assertValidKey(key);
-    try {
-      await this.client.send(
-        new HeadObjectCommand({
-          Bucket: this.bucket,
-          Key: this.resolveKey(key),
-        })
-      );
-      return true;
-    } catch (err: any) {
-      if (err.name === 'NotFound' || err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
-        return false;
+    const candidates = this.getCandidateKeys(key);
+    for (const candidateKey of candidates) {
+      try {
+        const res = await this.client.send(
+          new HeadObjectCommand({
+            Bucket: this.bucket,
+            Key: candidateKey,
+          })
+        );
+        if (res) {
+          return true;
+        }
+      } catch (err: any) {
+        if (err.name === 'NotFound' || err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
+    return false;
   }
 
   /**

@@ -22,6 +22,8 @@ import AccessTimeRounded from '@mui/icons-material/AccessTimeRounded';
 import LayersRounded from '@mui/icons-material/LayersRounded';
 import ShowChartRounded from '@mui/icons-material/ShowChartRounded';
 import MicRounded from '@mui/icons-material/MicRounded';
+import CandlestickChartRounded from '@mui/icons-material/CandlestickChartRounded';
+import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import { IAttachment, CHART_ATTACHMENT_CATEGORIES } from '@tradevault/shared';
 import { api } from '../../../lib/api.js';
 import { ConfirmDialog } from '../../ui/ConfirmDialog.js';
@@ -51,14 +53,22 @@ export function ChartImageViewerDialog({
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
 
   // Sync index on initialIndex change
   useEffect(() => {
     if (open) {
       setCurrentIndex(Math.max(0, Math.min(initialIndex, attachments.length - 1)));
       setZoomLevel(1);
+      setImageError(false);
     }
   }, [open, initialIndex, attachments.length]);
+
+  // Reset image error on index change
+  useEffect(() => {
+    setImageError(false);
+  }, [currentIndex]);
 
   const currentAttachment = attachments[currentIndex];
 
@@ -108,7 +118,8 @@ export function ChartImageViewerDialog({
   if (!currentAttachment) return null;
 
   const categoryMeta = CHART_ATTACHMENT_CATEGORIES.find((c) => c.value === currentAttachment.category);
-  const imageUrl = api.attachments.resolveAttachmentUrl(currentAttachment);
+  const baseImageUrl = api.attachments.resolveAttachmentUrl(currentAttachment);
+  const imageUrl = retryKey > 0 ? `${baseImageUrl}${baseImageUrl.includes('?') ? '&' : '?'}retry=${retryKey}` : baseImageUrl;
   const isAudio = Boolean(
     currentAttachment.mimeType?.startsWith('audio/') ||
     currentAttachment.originalName?.match(/\.(oga|ogg|mp3|wav|m4a|aac)$/i) ||
@@ -409,12 +420,72 @@ export function ChartImageViewerDialog({
               }}
             />
           </Box>
+        ) : imageError ? (
+          <Box
+            sx={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              p: 4,
+              borderRadius: 2,
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.7)' : 'rgba(241, 245, 249, 0.8)',
+              border: `1px dashed ${muiTheme.palette.divider}`,
+              maxWidth: 500,
+              textAlign: 'center',
+              gap: 2,
+            }}
+          >
+            <CandlestickChartRounded sx={{ fontSize: 52, color: '#06b6d4', opacity: 0.8 }} />
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 700, color: 'text.primary', mb: 0.5 }}>
+                {currentAttachment.originalName || 'Chart Snapshot'}
+              </Typography>
+              <Typography variant="body2" sx={{ color: 'text.secondary', fontSize: '0.85rem' }}>
+                Preview image could not be loaded directly. You can retry loading or open the full interactive TradingView chart.
+              </Typography>
+            </Box>
+            <Box sx={{ display: 'flex', gap: 1.5, mt: 1 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<RefreshRounded />}
+                onClick={() => {
+                  setImageError(false);
+                  setRetryKey((k) => k + 1);
+                }}
+                sx={{ textTransform: 'none', borderRadius: 2 }}
+              >
+                Retry Loading
+              </Button>
+              {onOpenInteractive && (
+                <Button
+                  variant="contained"
+                  size="small"
+                  startIcon={<ShowChartRounded />}
+                  onClick={() => {
+                    onClose();
+                    onOpenInteractive(
+                      currentAttachment.timeframe || (currentAttachment.chartMeta as any)?.resolution || '5'
+                    );
+                  }}
+                  sx={{
+                    textTransform: 'none',
+                    borderRadius: 2,
+                    background: 'linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%)',
+                  }}
+                >
+                  Interactive Real Chart
+                </Button>
+              )}
+            </Box>
+          </Box>
         ) : (
           <Box
             component="img"
             src={imageUrl}
             alt={currentAttachment.caption || currentAttachment.originalName}
-            crossOrigin="use-credentials"
+            onError={() => setImageError(true)}
             sx={{
               maxWidth: '100%',
               maxHeight: '75vh',

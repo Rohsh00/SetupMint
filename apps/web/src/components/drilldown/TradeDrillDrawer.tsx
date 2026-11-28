@@ -875,7 +875,6 @@ export function TradeDrillDrawer() {
                             <img
                               src={api.attachments.resolveAttachmentUrl(att)}
                               alt={att.title || att.caption || 'Chart Screenshot'}
-                              crossOrigin="use-credentials"
                               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                             />
                           )}

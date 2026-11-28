@@ -100,10 +100,26 @@ describe('Storage Layer Unit Tests (Cloud Only)', () => {
     it('read(): throws FILE_NOT_FOUND when S3 returns NoSuchKey or 404', async () => {
       const noSuchKeyErr = new Error('NoSuchKey');
       noSuchKeyErr.name = 'NoSuchKey';
-      mockSend.mockRejectedValueOnce(noSuchKeyErr);
+      mockSend.mockRejectedValue(noSuchKeyErr);
       const key = '12345678-1234-1234-1234-123456789abc.png';
 
       await expect(storage.read(key)).rejects.toThrow(/File not found in storage/);
+    });
+
+    it('read(): seamlessly falls back to bare key if prefixed key returns NoSuchKey', async () => {
+      const noSuchKeyErr = new Error('NoSuchKey');
+      noSuchKeyErr.name = 'NoSuchKey';
+      const readable = Readable.from(['bare key data']);
+
+      // First call (prefixed key) fails with NoSuchKey, second call (bare key) succeeds
+      mockSend.mockRejectedValueOnce(noSuchKeyErr).mockResolvedValueOnce({ Body: readable });
+      const key = '12345678-1234-1234-1234-123456789abc.png';
+
+      const stream = await storage.read(key);
+      expect(mockSend).toHaveBeenCalledTimes(2);
+      expect(mockSend.mock.calls[0][0].input.Key).toBe(`journal-uploads/${key}`);
+      expect(mockSend.mock.calls[1][0].input.Key).toBe(key);
+      expect(stream).toBe(readable);
     });
 
     it('delete(): is idempotent and does not throw if object does not exist', async () => {
@@ -127,7 +143,7 @@ describe('Storage Layer Unit Tests (Cloud Only)', () => {
     it('exists(): returns false when HeadObject returns NotFound or 404', async () => {
       const notFoundErr: any = new Error('NotFound');
       notFoundErr.name = 'NotFound';
-      mockSend.mockRejectedValueOnce(notFoundErr);
+      mockSend.mockRejectedValue(notFoundErr);
       const key = '12345678-1234-1234-1234-123456789abc.png';
 
       const exists = await storage.exists(key);

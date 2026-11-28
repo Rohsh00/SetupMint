@@ -102,7 +102,6 @@ function SnapshotThumbnail({
       component="img"
       src={src}
       alt={alt}
-      crossOrigin="use-credentials"
       loading="lazy"
       onError={() => setHasError(true)}
       sx={{

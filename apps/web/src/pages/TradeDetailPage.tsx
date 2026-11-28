@@ -66,7 +66,6 @@ import { TradeFormModal } from '../components/trades/TradeFormModal.js';
 import { TradeScreenshotGallery } from '../components/trades/attachments/TradeScreenshotGallery.js';
 import { TradeInteractiveChart } from '../components/trades/TradeInteractiveChart.js';
 import { TradeAiCopilotPanel } from '../components/trades/TradeAiCopilotPanel.js';
-import { GenerateExecutionChartsPanel } from '../components/trades/GenerateExecutionChartsPanel.js';
 import { QuickCloseTradeDialog } from '../components/trades/QuickCloseTradeDialog.js';
 import { HelpHint } from '../components/help/index.js';
 import { LiveSparkline, LiveSparklinePulseCheck } from '../components/trades/live/LiveSparkline.js';
@@ -2713,20 +2712,7 @@ export function TradeDetailPage() {
         )}
       </Card>
 
-      {/* Automated Execution Charts Generator Panel */}
-      {(caps.marketData.fyersHistory || caps.marketData.angelOneFallback) && (
-        <Box id="execution-charts-panel">
-          <GenerateExecutionChartsPanel
-            tradeId={id!}
-            symbol={trade.symbol}
-            status={trade.status}
-            entryDate={trade.entryDate}
-            exitDate={trade.exitDate}
-            attachments={trade.attachments || []}
-            onGenerated={() => queryClient.invalidateQueries({ queryKey: ['trade', id] })}
-          />
-        </Box>
-      )}
+
 
       {/* Chart Screenshots & Visual Review Gallery */}
       <TradeScreenshotGallery

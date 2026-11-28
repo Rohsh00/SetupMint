@@ -56,6 +56,16 @@ function resolutionOrder(r: string): number {
 const FONT_MONO = "'DejaVu Sans Mono', 'Liberation Mono', 'JetBrains Mono', 'Courier New', monospace";
 const FONT_SANS = "'DejaVu Sans', 'Liberation Sans', system-ui, -apple-system, sans-serif";
 
+function escapeXml(str: any): string {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 export class ChartGeneratorService {
   /**
    * Generates a sleek, high-fidelity dark mode TradingView-style SVG candlestick chart
@@ -478,7 +488,7 @@ export class ChartGeneratorService {
 
     const watermarkStr = `SetupMint Visual Trade Audit • ${watermarkSource} • ${moment().format('YYYY-MM-DD HH:mm:ss')} IST`;
     const stratName = options.strategyName || trade.strategyName;
-    const stratStr = stratName ? ` • Strategy: ${stratName}` : '';
+    const stratStr = stratName ? ` • Strategy: ${escapeXml(stratName)}` : '';
 
     const tfChipX = plotX0 + symbolStr.length * 11 + 10;
     const dirChipX = tfChipX + tfChipWidth + 8;
@@ -509,37 +519,37 @@ export class ChartGeneratorService {
 
   <!-- Header Section -->
   <text x="${plotX0}" y="34" font-family="${FONT_SANS}" font-size="18" font-weight="800" fill="#f8fafc" letter-spacing="-0.02em">
-    ${symbolStr}
+    ${escapeXml(symbolStr)}
   </text>
   
   <!-- Timeframe & Padding Chip -->
   <rect x="${tfChipX}" y="18" width="${tfChipWidth}" height="20" rx="4" fill="#1e293b" />
   <text x="${tfChipX + tfChipWidth / 2}" y="32" font-family="${FONT_MONO}" font-size="10" font-weight="600" fill="#94a3b8" text-anchor="middle">
-    ${timeframeDisplay}
+    ${escapeXml(timeframeDisplay)}
   </text>
 
   <!-- Direction Chip -->
   <rect x="${dirChipX}" y="18" width="52" height="20" rx="4" fill="${directionColor}" fill-opacity="0.18" stroke="${directionColor}" stroke-width="1" />
   <text x="${dirChipX + 26}" y="32" font-family="${FONT_MONO}" font-size="11" font-weight="700" fill="${directionColor}" text-anchor="middle">
-    ${direction}
+    ${escapeXml(direction)}
   </text>
 
   <!-- Date Range Subheader -->
   <text x="${plotX0}" y="52" font-family="${FONT_MONO}" font-size="11" fill="#64748b">
-    ${dateStr}${exitDateStr ? ` → ${exitDateStr}` : ''}${stratStr}
+    ${escapeXml(dateStr)}${exitDateStr ? ` → ${escapeXml(exitDateStr)}` : ''}${stratStr}
   </text>
 
   <!-- PnL Outcome Pill (Top Right) -->
   <rect x="${pnlPillX}" y="18" width="${pnlPillWidth}" height="26" rx="5" fill="${pnlColor}" fill-opacity="0.15" stroke="${pnlColor}" stroke-width="1" />
   <text x="${pnlPillX + pnlPillWidth / 2}" y="35" font-family="${FONT_MONO}" font-size="12" font-weight="700" fill="${pnlColor}" text-anchor="middle">
-    ${pnlLabel}
+    ${escapeXml(pnlLabel)}
   </text>
 
   <!-- Provider AUTO CHART / LIVE Status Badge -->
   <rect x="${badgeX}" y="18" width="${badgeWidth}" height="26" rx="5" fill="${badgeBg}" stroke="${badgeBorder}" stroke-width="1" />
   ${isOpen ? `<circle cx="${badgeX + 13}" cy="31" r="3.5" fill="#ef4444" />` : ''}
   <text x="${isOpen ? badgeX + 22 + (badgeWidth - 22) / 2 : badgeX + badgeWidth / 2}" y="35" font-family="${FONT_SANS}" font-size="11" font-weight="700" fill="${badgeText}" text-anchor="middle">
-    ${badgeLabel}
+    ${escapeXml(badgeLabel)}
   </text>
 
   <!-- Price Gridlines -->
@@ -562,7 +572,7 @@ export class ChartGeneratorService {
 
   <!-- Watermark & Generation Time -->
   <text x="${plotX0}" y="${height - 12}" font-family="${FONT_MONO}" font-size="10" fill="#475569">
-    ${watermarkStr}
+    ${escapeXml(watermarkStr)}
   </text>
 </svg>`;
   }

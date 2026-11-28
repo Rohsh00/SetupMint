@@ -155,14 +155,14 @@ export class TradeAutoJournalService {
       return;
     }
 
-    // If trade already has complete AI analysis and details applied, skip AI analysis
-    if (trade.aiAnalysis && trade.setup?.variantKey) {
+    // If trade already has complete AI analysis and details auto-applied into the form, skip redundant re-analysis
+    if (trade.aiAnalysis?.autoApplied && trade.thesis?.entryRationale && trade.thesis?.exitRationale) {
       return;
     }
 
     const shouldAutoApply = user.aiSettings?.autoApplyTradeDetails !== false;
 
-    // 5. Execute AI Multimodal / Quant Analysis
+    // 5. Execute AI Multimodal / Quant Analysis and auto-populate trade form fields
     const analysis = await TradeAiAnalyzerService.analyzeTrade(tradeId, userId, {
       autoApply: shouldAutoApply,
       force: false,

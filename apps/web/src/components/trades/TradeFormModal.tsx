@@ -33,6 +33,7 @@ import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
 import ReceiptLongRounded from '@mui/icons-material/ReceiptLongRounded';
 import SwapHorizRounded from '@mui/icons-material/SwapHorizRounded';
 import CollectionsRounded from '@mui/icons-material/CollectionsRounded';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import {
   IAttachment,
   ITradeTemplate,
@@ -1122,6 +1123,69 @@ function TradeFormModalContent({
     toast.info('Template undone. Previous values restored.');
   };
 
+  const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
+
+  const handleAutoFillWithAi = async () => {
+    if (!editTradeId) return;
+    setIsAiAnalyzing(true);
+    try {
+      const res = await api.trades.analyzeAi(editTradeId, { force: true, autoApply: true });
+      const aiData = res?.data;
+      if (aiData) {
+        // Switch to Comprehensive Journal view to reveal auto-filled thesis and psychology
+        setWorkflowMode('COMPREHENSIVE');
+
+        if (aiData.matchedStrategyId) {
+          setValue('strategyId', String(aiData.matchedStrategyId), { shouldDirty: true });
+        }
+        if (aiData.matchedVariantKey) {
+          setValue('setup.variantKey', aiData.matchedVariantKey, { shouldDirty: true });
+          setValue('setup.variantStatus', 'CLASSIFIED', { shouldDirty: true });
+        }
+        if (aiData.entryReview?.summary) {
+          setValue('thesis.entryRationale', aiData.entryReview.summary, { shouldDirty: true });
+        }
+        if (aiData.riskManagement?.summary) {
+          setValue('thesis.stopLossRationale', aiData.riskManagement.summary, { shouldDirty: true });
+        }
+        if (aiData.exitReview?.summary) {
+          setValue('thesis.exitRationale', aiData.exitReview.summary, { shouldDirty: true });
+        }
+        if (aiData.marketStructure) {
+          setValue('thesis.marketStructure', aiData.marketStructure, { shouldDirty: true });
+        }
+        if (aiData.chartAnalysis?.summary) {
+          setValue('thesis.higherTimeframeContext', aiData.chartAnalysis.summary, { shouldDirty: true });
+        }
+        if (Array.isArray(aiData.chartAnalysis?.confluences)) {
+          setValue('thesis.confluences', aiData.chartAnalysis.confluences as any, { shouldDirty: true });
+        }
+        if (aiData.disciplineScore) {
+          setValue('psychology.disciplineScore', aiData.disciplineScore, { shouldDirty: true });
+        }
+        if (aiData.lessonsLearned) {
+          setValue('psychology.lessonsLearned', aiData.lessonsLearned, { shouldDirty: true });
+        }
+        if (Array.isArray(aiData.identifiedMistakes)) {
+          setValue('psychology.mistakes', aiData.identifiedMistakes, { shouldDirty: true });
+        }
+        if (Array.isArray(aiData.suggestedTags)) {
+          const currentTags = getValues('tags') || [];
+          const combined = Array.from(new Set([...currentTags, ...aiData.suggestedTags]));
+          setValue('tags', combined, { shouldDirty: true });
+        }
+
+        queryClient.invalidateQueries({ queryKey: ['trade', editTradeId] });
+        queryClient.invalidateQueries({ queryKey: ['trades'] });
+        toast.success('Trade form auto-filled with AI analysis.');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to auto-fill trade form with AI');
+    } finally {
+      setIsAiAnalyzing(false);
+    }
+  };
+
   const handleCreateMissingStrategy = async (strategyName: string) => {
     if (!strategyName || isCreatingStrategy) return;
     try {
@@ -1668,6 +1732,30 @@ function TradeFormModalContent({
               onResetDefaults={handleResetDefaults}
               getCurrentFormStateForTemplate={getCurrentFormStateForTemplate}
             />
+
+            {/* AI Auto-Fill Form Button */}
+            {editTradeId && (
+              <Tooltip title="Auto-fill setup, thesis, psychology, and mistake audit using Gemini AI">
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  disabled={isAiAnalyzing}
+                  onClick={handleAutoFillWithAi}
+                  startIcon={isAiAnalyzing ? <CircularProgress size={14} color="inherit" /> : <AutoAwesomeRounded sx={{ fontSize: 16 }} />}
+                  sx={{
+                    height: 32,
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    fontSize: '0.75rem',
+                    borderRadius: 2,
+                    px: 1.5,
+                  }}
+                >
+                  {isAiAnalyzing ? 'Auto-filling...' : 'Auto-Fill with AI'}
+                </Button>
+              </Tooltip>
+            )}
 
             {/* Close Button */}
             <IconButton

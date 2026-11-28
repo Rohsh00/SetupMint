@@ -115,7 +115,11 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           .map((item: any) => ({
             symbol: String(item.symbol || '').toUpperCase().trim(),
             htf: String(item.htf || '240'),
+            mtf: item.mtf ? String(item.mtf) : undefined,
             ltf: String(item.ltf || '5'),
+            timeframes: Array.isArray(item.timeframes)
+              ? item.timeframes.map((tf: any) => String(tf))
+              : undefined,
             preferredStrategyId: item.preferredStrategyId ? String(item.preferredStrategyId) : undefined,
             preferredStrategyName: item.preferredStrategyName ? String(item.preferredStrategyName) : undefined,
           }))

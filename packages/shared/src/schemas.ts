@@ -834,7 +834,11 @@ export const patternDetectionSettingsSchema = z.object({
       z.object({
         symbol: z.string(),
         htf: z.string(),
+        mtf: z.string().optional(),
         ltf: z.string(),
+        timeframes: z.array(z.string()).optional(),
+        preferredStrategyId: z.string().optional(),
+        preferredStrategyName: z.string().optional(),
       })
     )
     .optional(),

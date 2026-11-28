@@ -97,7 +97,9 @@ const UserSchema = new Schema<IUserDoc>(
           {
             symbol: { type: String, required: true },
             htf: { type: String, required: true },
+            mtf: { type: String },
             ltf: { type: String, required: true },
+            timeframes: { type: [String] },
             preferredStrategyId: { type: String },
             preferredStrategyName: { type: String },
           },

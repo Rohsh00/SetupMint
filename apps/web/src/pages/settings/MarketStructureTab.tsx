@@ -326,18 +326,40 @@ export function MarketStructureTab({
                       size="small"
                       sx={{ fontWeight: 700, fontFamily: '"JetBrains Mono", monospace' }}
                     />
-                    <Chip
-                      label={`HTF: ${formatResLabel(item.htf)}`}
-                      size="small"
-                      variant="outlined"
-                      sx={{ fontFamily: '"JetBrains Mono", monospace' }}
-                    />
-                    <Chip
-                      label={`LTF: ${formatResLabel(item.ltf)}`}
-                      size="small"
-                      variant="outlined"
-                      sx={{ fontFamily: '"JetBrains Mono", monospace' }}
-                    />
+                    {item.timeframes && item.timeframes.length > 0 ? (
+                      item.timeframes.map((tf) => (
+                        <Chip
+                          key={tf}
+                          label={formatResLabel(tf)}
+                          size="small"
+                          variant="outlined"
+                          sx={{ fontFamily: '"JetBrains Mono", monospace' }}
+                        />
+                      ))
+                    ) : (
+                      <>
+                        <Chip
+                          label={`HTF: ${formatResLabel(item.htf)}`}
+                          size="small"
+                          variant="outlined"
+                          sx={{ fontFamily: '"JetBrains Mono", monospace' }}
+                        />
+                        {item.mtf && (
+                          <Chip
+                            label={`MTF: ${formatResLabel(item.mtf)}`}
+                            size="small"
+                            variant="outlined"
+                            sx={{ fontFamily: '"JetBrains Mono", monospace' }}
+                          />
+                        )}
+                        <Chip
+                          label={`LTF: ${formatResLabel(item.ltf)}`}
+                          size="small"
+                          variant="outlined"
+                          sx={{ fontFamily: '"JetBrains Mono", monospace' }}
+                        />
+                      </>
+                    )}
                     {item.preferredStrategyName ? (
                       <Chip
                         label={`Preferred: ${item.preferredStrategyName}`}

@@ -987,8 +987,10 @@ export function SettingsPage() {
   const [overrideDialogOpen, setOverrideDialogOpen] = useState(false);
   const [editingOverrideIndex, setEditingOverrideIndex] = useState<number | null>(null);
   const [overrideSymbol, setOverrideSymbol] = useState('');
-  const [overrideHtf, setOverrideHtf] = useState('60');
-  const [overrideLtf, setOverrideLtf] = useState('1');
+  const [overrideHtf, setOverrideHtf] = useState('240');
+  const [overrideMtf, setOverrideMtf] = useState('');
+  const [overrideLtf, setOverrideLtf] = useState('5');
+  const [overrideTimeframes, setOverrideTimeframes] = useState<string[]>(['5', '240']);
   const [overridePreferredStrategyId, setOverridePreferredStrategyId] = useState('');
 
   useEffect(() => {
@@ -1056,8 +1058,10 @@ export function SettingsPage() {
   const handleOpenAddOverride = () => {
     setEditingOverrideIndex(null);
     setOverrideSymbol('');
-    setOverrideHtf('60');
-    setOverrideLtf('1');
+    setOverrideHtf('240');
+    setOverrideMtf('');
+    setOverrideLtf('5');
+    setOverrideTimeframes(['5', '240']);
     setOverridePreferredStrategyId('');
     setOverrideDialogOpen(true);
   };
@@ -1067,8 +1071,13 @@ export function SettingsPage() {
     if (!item) return;
     setEditingOverrideIndex(idx);
     setOverrideSymbol(item.symbol);
-    setOverrideHtf(item.htf);
-    setOverrideLtf(item.ltf);
+    setOverrideHtf(item.htf || '240');
+    setOverrideMtf(item.mtf || '');
+    setOverrideLtf(item.ltf || '5');
+    const tfs = item.timeframes && item.timeframes.length > 0
+      ? item.timeframes
+      : [item.ltf, item.mtf, item.htf].filter(Boolean) as string[];
+    setOverrideTimeframes(tfs);
     setOverridePreferredStrategyId(item.preferredStrategyId || '');
     setOverrideDialogOpen(true);
   };
@@ -1083,10 +1092,21 @@ export function SettingsPage() {
     if (!sym) return;
 
     const strat = userStrategies.find((s: any) => String(s._id || s.id) === overridePreferredStrategyId);
+    const sortedTfs = [...overrideTimeframes].sort((a, b) => {
+      const order: Record<string, number> = { '1': 1, '3': 2, '5': 3, '15': 4, '30': 5, '60': 6, '240': 7, D: 8 };
+      return (order[a] || 99) - (order[b] || 99);
+    });
+
+    const ltf = sortedTfs[0] || overrideLtf || '5';
+    const htf = sortedTfs[sortedTfs.length - 1] || overrideHtf || '240';
+    const mtf = sortedTfs.length > 2 ? sortedTfs[1] : overrideMtf || undefined;
+
     const newOverride: IInstrumentDetectionSetting = {
       symbol: sym,
-      htf: overrideHtf,
-      ltf: overrideLtf,
+      htf,
+      mtf,
+      ltf,
+      timeframes: sortedTfs,
       preferredStrategyId: overridePreferredStrategyId || undefined,
       preferredStrategyName: strat?.name || undefined,
     };
@@ -2154,8 +2174,12 @@ export function SettingsPage() {
         onSymbolChange={setOverrideSymbol}
         htf={overrideHtf}
         onHtfChange={setOverrideHtf}
+        mtf={overrideMtf}
+        onMtfChange={setOverrideMtf}
         ltf={overrideLtf}
         onLtfChange={setOverrideLtf}
+        timeframes={overrideTimeframes}
+        onTimeframesChange={setOverrideTimeframes}
         preferredStrategyId={overridePreferredStrategyId}
         onPreferredStrategyIdChange={setOverridePreferredStrategyId}
         userStrategies={userStrategies}

@@ -596,6 +596,20 @@ export function normalizeChartResolution(rawVal?: string | number): {
   return { resolution: '5', warning: `Unrecognized timeframe '${rawVal}' mapped to default '5m'` };
 }
 
+const RESOLUTION_SORT_MAP: Record<string, number> = {
+  '1': 1,
+  '5': 2,
+  '15': 3,
+  '30': 4,
+  '60': 5,
+  '240': 6,
+  'D': 7,
+};
+
+function getResolutionSortOrder(r: string): number {
+  return RESOLUTION_SORT_MAP[r] || 99;
+}
+
 /**
  * Pure function resolving the 1-2 candlestick snapshot timeframes for a closed trade
  * based on the user's Pattern Detection settings and instrument-specific overrides.
@@ -628,7 +642,9 @@ export function resolveSnapshotTimeframes(
     instrumentOverrides?: Array<{
       symbol: string;
       htf?: string;
+      mtf?: string;
       ltf?: string;
+      timeframes?: string[];
       htfResolution?: string;
       ltfResolution?: string;
       strategyId?: string;
@@ -692,9 +708,64 @@ export function resolveSnapshotTimeframes(
     source = 'INSTRUMENT_OVERRIDE';
     rawHtf = matchedOverride.htf ?? matchedOverride.htfResolution;
     rawLtf = matchedOverride.ltf ?? matchedOverride.ltfResolution;
+    const rawMtf = matchedOverride.mtf;
+    const customTimeframes = matchedOverride.timeframes;
     matchedSymbol = matchedOverride.symbol;
     preferredStrategyId = matchedOverride.preferredStrategyId ?? matchedOverride.strategyId;
     preferredStrategyName = matchedOverride.preferredStrategyName;
+
+    // Multi-timeframe array support (e.g. ['1', '60', '240'] or ['5', '60', '240'])
+    if (Array.isArray(customTimeframes) && customTimeframes.length > 0) {
+      const resList: ChartResolution[] = [];
+      for (const rawTf of customTimeframes) {
+        const norm = normalizeChartResolution(rawTf);
+        if (norm.warning) warnings.push(norm.warning);
+        if (!resList.includes(norm.resolution)) {
+          resList.push(norm.resolution);
+        }
+      }
+      resList.sort((a, b) => getResolutionSortOrder(a) - getResolutionSortOrder(b));
+      if (resList.length > 0) {
+        const labels = resList.map((r) => CHART_RESOLUTION_LABELS[r] || `${r}m`).join(' / ');
+        return {
+          resolutions: resList,
+          source,
+          warnings,
+          htf: resList[resList.length - 1],
+          ltf: resList[0],
+          matchedSymbol,
+          preferredStrategyId,
+          preferredStrategyName,
+          settingsDescription: `Generated using your ${matchedSymbol} override (${labels})`,
+        };
+      }
+    } else if (rawMtf) {
+      const normLtfResult = normalizeChartResolution(rawLtf || '5');
+      if (normLtfResult.warning) warnings.push(normLtfResult.warning);
+      const normMtfResult = normalizeChartResolution(rawMtf);
+      if (normMtfResult.warning) warnings.push(normMtfResult.warning);
+      const normHtfResult = normalizeChartResolution(rawHtf || '240');
+      if (normHtfResult.warning) warnings.push(normHtfResult.warning);
+
+      const resSet = new Set<ChartResolution>([
+        normLtfResult.resolution,
+        normMtfResult.resolution,
+        normHtfResult.resolution,
+      ]);
+      const resList = Array.from(resSet).sort((a, b) => getResolutionSortOrder(a) - getResolutionSortOrder(b));
+      const labels = resList.map((r) => CHART_RESOLUTION_LABELS[r] || `${r}m`).join(' / ');
+      return {
+        resolutions: resList,
+        source,
+        warnings,
+        htf: normHtfResult.resolution,
+        ltf: normLtfResult.resolution,
+        matchedSymbol,
+        preferredStrategyId,
+        preferredStrategyName,
+        settingsDescription: `Generated using your ${matchedSymbol} override (${labels})`,
+      };
+    }
   } else if (
     patternDetectionSettings?.defaultHtf !== undefined ||
     patternDetectionSettings?.defaultLtf !== undefined ||

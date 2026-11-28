@@ -191,7 +191,9 @@ export interface IRiskSettings {
 export interface IInstrumentDetectionSetting {
   symbol: string;
   htf: string;
+  mtf?: string;
   ltf: string;
+  timeframes?: string[];
   preferredStrategyId?: string;
   preferredStrategyName?: string;
 }

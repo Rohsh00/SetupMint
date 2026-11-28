@@ -125,6 +125,50 @@ describe('Financial Engine - Snapshot Resolver & Chart Helpers', () => {
       expect(result.ltf).toBe('240');
     });
 
+    it('resolves multi-timeframe configurations with timeframes array (e.g. XAUUSD 1m, 1h, 4h)', () => {
+      const multiSettings = {
+        instrumentOverrides: [
+          {
+            symbol: 'XAUUSD',
+            timeframes: ['1', '60', '240'],
+            preferredStrategyName: 'Gold Scalp & Swing',
+          },
+        ],
+      };
+
+      const trade = { symbol: 'XAUUSD', durationMinutes: 180 };
+      const result = resolveSnapshotTimeframes(trade, multiSettings);
+      expect(result.source).toBe('INSTRUMENT_OVERRIDE');
+      expect(result.matchedSymbol).toBe('XAUUSD');
+      expect(result.resolutions).toEqual(['1', '60', '240']);
+      expect(result.ltf).toBe('1');
+      expect(result.htf).toBe('240');
+      expect(result.settingsDescription).toContain('1m / 1h / 4h');
+    });
+
+    it('resolves 3-tier timeframe configurations with mtf intermediate timeframe (e.g. ETHUSD 5m, 1h, 4h)', () => {
+      const multiSettings = {
+        instrumentOverrides: [
+          {
+            symbol: 'ETHUSD',
+            ltf: '5',
+            mtf: '60',
+            htf: '240',
+            preferredStrategyName: 'ETH Multi-TF Structure',
+          },
+        ],
+      };
+
+      const trade = { symbol: 'ETHUSD', durationMinutes: 240 };
+      const result = resolveSnapshotTimeframes(trade, multiSettings);
+      expect(result.source).toBe('INSTRUMENT_OVERRIDE');
+      expect(result.matchedSymbol).toBe('ETHUSD');
+      expect(result.resolutions).toEqual(['5', '60', '240']);
+      expect(result.ltf).toBe('5');
+      expect(result.htf).toBe('240');
+      expect(result.settingsDescription).toContain('5m / 1h / 4h');
+    });
+
     it('uses legacy adaptive fallback when settings are missing or empty', () => {
       // Short duration <= 4 hours (240 min) -> 1m, 5m
       const shortTrade = {

@@ -3284,43 +3284,46 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       try {
         const { force, provider, resolutions, paddingBefore, paddingAfter } = parsedBody.data;
-        const results = await ChartGeneratorService.generateAutoChartsForTrade(
-          trade._id,
-          req.user!.id,
-          {
-            force,
-            provider,
-            resolutions,
-            paddingBefore,
-            paddingAfter,
-          }
-        );
 
-        // If resolutions was explicitly requested, return the multi-item envelope
-        if (resolutions && resolutions.length > 0) {
+        // If no explicit resolutions array is passed (e.g. from the UI "Regenerate Auto Chart" button),
+        // use ensureTradeSnapshot to respect the user's configured instrument overrides (e.g. 1m/1h/4h for XAUUSD)
+        let results: any[];
+        if (!resolutions || resolutions.length === 0) {
+          results = await ChartGeneratorService.ensureTradeSnapshot(trade._id, req.user!.id, {
+            force: Boolean(force),
+          });
+        } else {
+          results = await ChartGeneratorService.generateAutoChartsForTrade(
+            trade._id,
+            req.user!.id,
+            {
+              force,
+              provider,
+              resolutions,
+              paddingBefore,
+              paddingAfter,
+            }
+          );
+        }
+
+        // Return the multi-item envelope if resolutions requested or available
+        if (results && results.length > 0) {
+          const successItem = results.find((r) => r.status !== 'FAILED') || results[0];
           return reply.status(200).send({
             success: true,
             data: {
               results,
+              attachment: successItem?.attachment,
             },
           });
         }
 
-        // Legacy path (no resolutions specified): return single attachment or error
-        const primary = results[0];
-        if (!primary || primary.status === 'FAILED') {
-          return reply.status(500).send({
-            success: false,
-            error: {
-              code: primary?.errorCode || 'CHART_GENERATION_FAILED',
-              message: 'Failed to generate automated chart screenshot',
-            },
-          });
-        }
-
-        return reply.status(201).send({
-          success: true,
-          data: primary.attachment,
+        return reply.status(500).send({
+          success: false,
+          error: {
+            code: 'CHART_GENERATION_FAILED',
+            message: 'Failed to generate automated chart screenshot',
+          },
         });
       } catch (err: any) {
         req.log.error('Auto chart generation failed for trade %s: %s', trade._id, err.message);

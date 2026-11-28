@@ -208,11 +208,21 @@ export function TradeScreenshotGallery({
 
   const TIMEFRAME_ORDER: Record<string, number> = {
     '1m': 1,
-    '5m': 2,
-    '15m': 3,
-    '30m': 4,
-    '1h': 5,
-    '1D': 6,
+    '1': 1,
+    '3m': 2,
+    '3': 2,
+    '5m': 3,
+    '5': 3,
+    '15m': 4,
+    '15': 4,
+    '30m': 5,
+    '30': 5,
+    '1h': 6,
+    '60': 6,
+    '4h': 7,
+    '240': 7,
+    '1D': 8,
+    'D': 8,
   };
 
   const isAudioAttachment = (att: IAttachment): boolean => {
@@ -326,7 +336,8 @@ export function TradeScreenshotGallery({
   };
 
   const openViewerAt = (attId: string) => {
-    const index = attachments.findIndex((a) => a.id === attId || (a as any)._id === attId);
+    const listToSearch = filteredAttachments.length > 0 ? filteredAttachments : attachments;
+    const index = listToSearch.findIndex((a) => a.id === attId || (a as any)._id === attId);
     if (index !== -1) {
       setViewerIndex(index);
       setViewerOpen(true);
@@ -1052,7 +1063,7 @@ export function TradeScreenshotGallery({
       <ChartImageViewerDialog
         open={viewerOpen}
         onClose={() => setViewerOpen(false)}
-        attachments={attachments}
+        attachments={filteredAttachments.length > 0 ? filteredAttachments : attachments}
         initialIndex={viewerIndex}
         symbol={symbol}
         onDelete={!readOnly ? handleDeleteAttachment : undefined}

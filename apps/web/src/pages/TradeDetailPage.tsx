@@ -240,6 +240,17 @@ export function TradeDetailPage() {
     },
   });
 
+  const generateAutoChartMutation = useMutation({
+    mutationFn: () => api.trades.generateChart(id!, true),
+    onSuccess: () => {
+      toast.success('Auto charts generated successfully per your settings.');
+      queryClient.invalidateQueries({ queryKey: ['trade', id] });
+    },
+    onError: (err: any) => {
+      toast.error(err.message || 'Failed to generate auto charts');
+    },
+  });
+
   const computeExcursionMutation = useMutation({
     mutationFn: (options?: { provider?: 'AUTO' | 'ANGEL_ONE'; forceRefetch?: boolean }) =>
       api.trades.computeExcursion(id!, options),
@@ -541,6 +552,37 @@ export function TradeDetailPage() {
               sx={{ fontWeight: 700, fontSize: '0.75rem', borderRadius: 2 }}
             >
               {liveMetric?.currentLtp ? `Close @ LTP (${currSym}${liveMetric.currentLtp})` : 'Close Trade'}
+            </Button>
+          )}
+          {!caps.isArchived && trade.status === 'CLOSED' && (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => generateAutoChartMutation.mutate()}
+              disabled={generateAutoChartMutation.isPending}
+              startIcon={
+                generateAutoChartMutation.isPending ? (
+                  <CircularProgress size={13} color="inherit" />
+                ) : (
+                  <ElectricBoltRoundedIcon fontSize="small" sx={{ color: '#06b6d4' }} />
+                )
+              }
+              sx={{
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                borderColor: 'rgba(6, 182, 212, 0.4)',
+                color: '#06b6d4',
+                '&:hover': {
+                  borderColor: '#06b6d4',
+                  bgcolor: 'rgba(6, 182, 212, 0.08)',
+                },
+              }}
+            >
+              {generateAutoChartMutation.isPending
+                ? 'Generating...'
+                : trade.attachments?.some((a: any) => a.category === 'AUTO_CHART')
+                ? 'Regenerate Auto Chart'
+                : 'Generate Auto Chart'}
             </Button>
           )}
           <Button
@@ -1589,11 +1631,15 @@ export function TradeDetailPage() {
                     <Button
                       size="small"
                       variant="outlined"
-                      startIcon={<ElectricBoltRoundedIcon fontSize="small" sx={{ color: '#06b6d4' }} />}
-                      onClick={() => {
-                        const el = document.getElementById('execution-charts-panel');
-                        if (el) el.scrollIntoView({ behavior: 'smooth' });
-                      }}
+                      disabled={generateAutoChartMutation.isPending}
+                      startIcon={
+                        generateAutoChartMutation.isPending ? (
+                          <CircularProgress size={12} color="inherit" />
+                        ) : (
+                          <ElectricBoltRoundedIcon fontSize="small" sx={{ color: '#06b6d4' }} />
+                        )
+                      }
+                      onClick={() => generateAutoChartMutation.mutate()}
                       sx={{
                         textTransform: 'none',
                         fontWeight: 600,
@@ -1606,7 +1652,7 @@ export function TradeDetailPage() {
                         },
                       }}
                     >
-                      Execution Charts
+                      {generateAutoChartMutation.isPending ? 'Generating...' : 'Regenerate Auto Charts'}
                     </Button>
 
                     <Button

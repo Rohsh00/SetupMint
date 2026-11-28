@@ -177,8 +177,8 @@ export function TradeScreenshotGallery({
       await api.trades.generateChart(tradeId, Boolean(autoChartAttachment));
       toast.success(
         autoChartAttachment
-          ? 'Auto chart regenerated from FYERS historical candles.'
-          : 'Auto chart generated and attached from FYERS market data.'
+          ? 'Auto chart regenerated from historical candles.'
+          : 'Auto chart generated and attached from market data.'
       );
       if (onRefresh) onRefresh();
     } catch (err: any) {
@@ -467,7 +467,7 @@ export function TradeScreenshotGallery({
                   },
                 }}
               >
-                {autoChartAttachment ? 'Regenerate Auto Chart' : 'Generate FYERS Chart'}
+                {autoChartAttachment ? 'Regenerate Auto Chart' : 'Generate Auto Chart'}
               </Button>
 
               <Button

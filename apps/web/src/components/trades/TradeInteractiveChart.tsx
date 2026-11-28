@@ -27,6 +27,8 @@ import TrendingDownRounded from '@mui/icons-material/TrendingDownRounded';
 import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
 import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import ImageRounded from '@mui/icons-material/ImageRounded';
+import ElectricBoltRounded from '@mui/icons-material/ElectricBoltRounded';
+import { toast } from '../../context/ToastContext.js';
 import {
   createChart,
   CandlestickSeries,
@@ -165,6 +167,30 @@ export function TradeInteractiveChart({
   const [providerName, setProviderName] = useState<string>('FYERS');
   const [isUnderlyingProxy, setIsUnderlyingProxy] = useState<boolean>(false);
   const [snapshotImageError, setSnapshotImageError] = useState(false);
+  const [isGeneratingAutoChart, setIsGeneratingAutoChart] = useState(false);
+
+  const hasAutoCharts = useMemo(() => {
+    return (attachments || []).some((a) => a.category === 'AUTO_CHART');
+  }, [attachments]);
+
+  const handleGenerateAutoChart = async () => {
+    const tradeId = trade?.id || trade?._id;
+    if (!tradeId) return;
+    try {
+      setIsGeneratingAutoChart(true);
+      await api.trades.generateChart(tradeId, true);
+      toast.success(
+        hasAutoCharts
+          ? 'Auto charts regenerated successfully per your settings.'
+          : 'Auto charts generated successfully per your settings.'
+      );
+      if (onRefreshTrade) onRefreshTrade();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate auto charts.');
+    } finally {
+      setIsGeneratingAutoChart(false);
+    }
+  };
 
   // Crosshair HUD detail
   const [hoveredCandle, setHoveredCandle] = useState<{
@@ -1095,6 +1121,45 @@ export function TradeInteractiveChart({
               </Button>
             </Tooltip>
           </ButtonGroup>
+
+          {/* Quick Auto-Chart Generator Button for Closed Trades */}
+          {trade?.status === 'CLOSED' && (
+            <Tooltip title="Generate or regenerate multi-timeframe SVG execution charts per your settings">
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={isGeneratingAutoChart}
+                onClick={handleGenerateAutoChart}
+                startIcon={
+                  isGeneratingAutoChart ? (
+                    <CircularProgress size={13} color="inherit" />
+                  ) : (
+                    <ElectricBoltRounded sx={{ fontSize: 14, color: '#06b6d4' }} />
+                  )
+                }
+                sx={{
+                  px: 1.25,
+                  py: 0.35,
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  textTransform: 'none',
+                  borderRadius: 1.5,
+                  borderColor: 'rgba(6, 182, 212, 0.4)',
+                  color: '#06b6d4',
+                  '&:hover': {
+                    borderColor: '#06b6d4',
+                    bgcolor: 'rgba(6, 182, 212, 0.08)',
+                  },
+                }}
+              >
+                {isGeneratingAutoChart
+                  ? 'Generating...'
+                  : hasAutoCharts
+                  ? 'Regenerate Auto Chart'
+                  : 'Generate Auto Chart'}
+              </Button>
+            </Tooltip>
+          )}
 
           {chartViewMode === 'SETUPMINT' && (
             <Button

@@ -675,13 +675,13 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           })
         : null;
 
-      if (!existingReview && targetAccountId) {
-        existingReview = await WeeklyReview.findOne({
-          userId,
-          week,
-          accountId: null,
-        });
-      }
+      // Note fallback: if targetAccountId was specified and has no saved review yet,
+      // check global review (accountId: null) ONLY to pre-populate focus rule & notes,
+      // but do NOT inherit the global snapshot or freeze state.
+      const fallbackDoc =
+        !existingReview && targetAccountId
+          ? await WeeklyReview.findOne({ userId, week, accountId: null })
+          : null;
 
       if (existingReview && existingReview.status === 'FINALIZED') {
         const prevWeek = getAdjacentIsoWeek(week, -1);
@@ -708,6 +708,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       }
 
       const computed = await computeWeeklySnapshot(userId, week, targetAccountId, accountIds, scope);
+      const effectiveDocForNotes = existingReview || fallbackDoc;
 
       return reply.send({
         success: true,
@@ -718,10 +719,11 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           endDate: computed.endDate,
           accountId: targetAccountId?.toString() || null,
           snapshot: computed.snapshot,
-          focusRule: resolveFocusRuleFromDoc(existingReview) || computed.snapshot.focusRuleSuggestion,
+          focusRule:
+            resolveFocusRuleFromDoc(effectiveDocForNotes) || computed.snapshot.focusRuleSuggestion,
           previousFocusRule: computed.previousFocusRule,
           previousFocusEvaluation: computed.previousFocusEvaluation,
-          notes: existingReview?.notes || '',
+          notes: effectiveDocForNotes?.notes || '',
           status: existingReview?.status || 'DRAFT',
           generatedAt: existingReview?.generatedAt || new Date().toISOString(),
         },
@@ -814,13 +816,13 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         })
       : null;
 
-    if (!existingReview && targetAccountId) {
-      existingReview = await WeeklyReview.findOne({
-        userId,
-        week,
-        accountId: null,
-      });
-    }
+    // Note fallback: if targetAccountId was specified and has no saved review yet,
+    // check global review (accountId: null) ONLY to pre-populate focus rule & notes,
+    // but do NOT inherit the global snapshot or freeze state.
+    const fallbackDoc =
+      !existingReview && targetAccountId
+        ? await WeeklyReview.findOne({ userId, week, accountId: null })
+        : null;
 
     if (existingReview && existingReview.status === 'FINALIZED') {
       const prevWeek = getAdjacentIsoWeek(week, -1);
@@ -847,6 +849,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
     }
 
     const computed = await computeWeeklySnapshot(userId, week, targetAccountId, accountIds, scope);
+    const effectiveDocForNotes = existingReview || fallbackDoc;
 
     return reply.send({
       success: true,
@@ -857,10 +860,11 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         endDate: computed.endDate,
         accountId: targetAccountId?.toString() || null,
         snapshot: computed.snapshot,
-        focusRule: resolveFocusRuleFromDoc(existingReview) || computed.snapshot.focusRuleSuggestion,
+        focusRule:
+          resolveFocusRuleFromDoc(effectiveDocForNotes) || computed.snapshot.focusRuleSuggestion,
         previousFocusRule: computed.previousFocusRule,
         previousFocusEvaluation: computed.previousFocusEvaluation,
-        notes: existingReview?.notes || '',
+        notes: effectiveDocForNotes?.notes || '',
         status: existingReview?.status || 'DRAFT',
         generatedAt: existingReview?.generatedAt || new Date().toISOString(),
       },
@@ -890,7 +894,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       });
     }
 
-    const { focusRule, notes, status = 'DRAFT', accountId, followedLastRule } = bodyParsed.data;
+    const { focusRule, notes, status = 'DRAFT', accountId, followedLastRule, recalculate } = bodyParsed.data;
     const scope = AccountScopeService.parseAccountScope({ ...(req.query || {}), ...bodyParsed.data });
     const accountIds = await AccountScopeService.resolveAccountScope(userId, scope);
 
@@ -911,15 +915,22 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       : null;
 
     let existing = await WeeklyReview.findOne({ userId, week, accountId: targetAccountId });
-    if (!existing && targetAccountId) {
-      existing = await WeeklyReview.findOne({ userId, week, accountId: null });
-    }
+    const fallbackDoc =
+      !existing && targetAccountId
+        ? await WeeklyReview.findOne({ userId, week, accountId: null })
+        : null;
 
     let snapshotToSave: any;
     let previousFocusEvaluation: any;
 
-    if (existing && existing.status === 'FINALIZED' && (targetAccountId || scope.mode === 'ALL')) {
-      // FINALIZED snapshot stays immutable after new trades are added
+    const shouldRecalculate =
+      Boolean(recalculate) ||
+      status === 'DRAFT' ||
+      !existing ||
+      existing.status !== 'FINALIZED';
+
+    if (!shouldRecalculate) {
+      // Existing FINALIZED snapshot stays immutable unless explicitly recalculating or reverting to draft
       snapshotToSave = existing.snapshot;
       previousFocusEvaluation = existing.previousFocusEvaluation;
     } else {
@@ -953,8 +964,9 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         }
       }
     }
-    if (!finalFocusRule?.text && existing?.focusRule?.text) {
-      finalFocusRule = existing.focusRule;
+    const effectiveDocForDefaults = existing || fallbackDoc;
+    if (!finalFocusRule?.text && effectiveDocForDefaults?.focusRule?.text) {
+      finalFocusRule = effectiveDocForDefaults.focusRule;
     }
     if (!finalFocusRule?.text) {
       finalFocusRule = snapshotToSave.focusRuleSuggestion;
@@ -969,7 +981,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       accountId: targetAccountId,
       snapshot: snapshotToSave,
       status,
-      notes: notes !== undefined ? notes : existing?.notes,
+      notes: notes !== undefined ? notes : effectiveDocForDefaults?.notes,
       focusRule: finalFocusRule,
       previousFocusEvaluation,
     };

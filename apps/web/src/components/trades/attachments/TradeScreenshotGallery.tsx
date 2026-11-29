@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Box,
   Typography,
@@ -236,14 +236,36 @@ export function TradeScreenshotGallery({
 
   const voiceNotesCount = attachments.filter(isAudioAttachment).length;
 
-  // Filter attachments based on category tab and sort AUTO_CHARTs by timeframe order (1m to 1D)
-  const filteredAttachments = [...attachments]
-    .filter((att) => {
+  // Filter attachments based on category tab, deduplicate AUTO_CHARTs by timeframe (keeping newest), and sort
+  const deduplicatedAttachments = useMemo(() => {
+    const seenAutoChartTfs = new Set<string>();
+    const result: IAttachment[] = [];
+
+    // Sort newest first so we always keep the latest snapshot of each timeframe
+    const sortedByDate = [...attachments].sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+
+    for (const att of sortedByDate) {
+      if (att.category === 'AUTO_CHART') {
+        const tf = att.timeframe || att.chartMeta?.resolution || 'default';
+        if (seenAutoChartTfs.has(tf)) {
+          continue;
+        }
+        seenAutoChartTfs.add(tf);
+      }
+      result.push(att);
+    }
+    return result;
+  }, [attachments]);
+
+  const filteredAttachments = deduplicatedAttachments
+    .filter((att: IAttachment) => {
       if (activeCategoryFilter === 'ALL') return true;
       if (activeCategoryFilter === 'VOICE') return isAudioAttachment(att);
       return att.category === activeCategoryFilter;
     })
-    .sort((a, b) => {
+    .sort((a: IAttachment, b: IAttachment) => {
       if (a.category === 'AUTO_CHART' && b.category === 'AUTO_CHART') {
         const tfA = a.timeframe || a.chartMeta?.resolution || '';
         const tfB = b.timeframe || b.chartMeta?.resolution || '';
@@ -337,7 +359,7 @@ export function TradeScreenshotGallery({
 
   const openViewerAt = (attId: string) => {
     const listToSearch = filteredAttachments.length > 0 ? filteredAttachments : attachments;
-    const index = listToSearch.findIndex((a) => a.id === attId || (a as any)._id === attId);
+    const index = listToSearch.findIndex((a: IAttachment) => a.id === attId || (a as any)._id === attId);
     if (index !== -1) {
       setViewerIndex(index);
       setViewerOpen(true);
@@ -576,7 +598,7 @@ export function TradeScreenshotGallery({
       {/* Gallery Grid */}
       {filteredAttachments.length > 0 ? (
         <Grid container spacing={2.5}>
-          {filteredAttachments.map((att) => {
+          {filteredAttachments.map((att: IAttachment) => {
             const catMeta = CHART_ATTACHMENT_CATEGORIES.find((c) => c.value === att.category);
             return (
               <Grid key={att.id} size={{ xs: 12, sm: 6, md: 4 }}>

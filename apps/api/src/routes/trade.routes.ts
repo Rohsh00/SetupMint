@@ -1496,7 +1496,33 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
     }
 
-    const attachments = await Attachment.find({ tradeId: trade._id, userId: req.user!.id }).sort({ createdAt: 1 });
+    const rawAttachments = await Attachment.find({ tradeId: trade._id, userId: req.user!.id }).sort({ createdAt: 1 });
+
+    // Automatically deduplicate AUTO_CHART attachments by timeframe (keeping newest), and clean up redundant duplicates from DB
+    const seenAutoChartTfs = new Set<string>();
+    const attachments: typeof rawAttachments = [];
+    const duplicateIdsToDelete: mongoose.Types.ObjectId[] = [];
+
+    for (let i = rawAttachments.length - 1; i >= 0; i--) {
+      const att = rawAttachments[i];
+      if (att.category === 'AUTO_CHART') {
+        const tf = att.timeframe || att.chartMeta?.resolution || 'default';
+        if (seenAutoChartTfs.has(tf)) {
+          duplicateIdsToDelete.push(att._id as any);
+          continue;
+        }
+        seenAutoChartTfs.add(tf);
+        attachments.unshift(att);
+      } else {
+        attachments.unshift(att);
+      }
+    }
+
+    if (duplicateIdsToDelete.length > 0) {
+      Attachment.deleteMany({ _id: { $in: duplicateIdsToDelete } }).catch(() => {});
+      Trade.findByIdAndUpdate(trade._id, { $pull: { screenshotIds: { $in: duplicateIdsToDelete } } }).catch(() => {});
+    }
+
     const formattedAttachments = attachments.map((att) => ({
       id: att._id.toString(),
       tradeId: trade._id.toString(),
@@ -3283,6 +3309,19 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         // Return the multi-item envelope if resolutions requested or available
         if (results && results.length > 0) {
           const successItem = results.find((r) => r.status !== 'FAILED') || results[0];
+          const isLegacySingle = !resolutions || resolutions.length === 0;
+
+          if (isLegacySingle && successItem?.attachment) {
+            return reply.status(201).send({
+              success: true,
+              data: {
+                ...successItem.attachment,
+                results,
+                attachment: successItem.attachment,
+              },
+            });
+          }
+
           return reply.status(200).send({
             success: true,
             data: {

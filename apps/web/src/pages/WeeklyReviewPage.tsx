@@ -350,7 +350,13 @@ export function WeeklyReviewPage() {
 
   // Save Mutation
   const saveMutation = useMutation({
-    mutationFn: async (targetStatus: 'DRAFT' | 'FINALIZED') => {
+    mutationFn: async ({
+      targetStatus,
+      recalculate,
+    }: {
+      targetStatus: 'DRAFT' | 'FINALIZED';
+      recalculate?: boolean;
+    }) => {
       // If focusRuleText is empty, but reflectionNotes contains an AI Focus Rule Commitment, extract it
       let effectiveRuleText = focusRuleText;
       if (!effectiveRuleText || !effectiveRuleText.trim()) {
@@ -373,14 +379,15 @@ export function WeeklyReviewPage() {
         notes: reflectionNotes,
         status: targetStatus,
         followedLastRule: overrideFollowed,
+        recalculate,
       };
       return api.review.saveWeekly(currentWeek, payload, queryParams);
     },
-    onSuccess: (_, targetStatus) => {
+    onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ['weekly-review'] });
       queryClient.invalidateQueries({ queryKey: ['weekly-reviews'] });
       setIsFinalizeDialogOpen(false);
-      if (targetStatus === 'FINALIZED') {
+      if (vars.targetStatus === 'FINALIZED') {
         toast.success(`Week ${currentWeek} successfully finalized and snapshot frozen.`);
       } else {
         toast.success(`Draft saved for Week ${currentWeek}.`);
@@ -527,7 +534,7 @@ export function WeeklyReviewPage() {
           <Button
             variant="outlined"
             startIcon={<SaveRoundedIcon />}
-            onClick={() => saveMutation.mutate('DRAFT')}
+            onClick={() => saveMutation.mutate({ targetStatus: 'DRAFT', recalculate: true })}
             disabled={saveMutation.isPending}
             sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
           >
@@ -1837,7 +1844,7 @@ export function WeeklyReviewPage() {
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Button
             variant="outlined"
-            onClick={() => saveMutation.mutate('DRAFT')}
+            onClick={() => saveMutation.mutate({ targetStatus: 'DRAFT', recalculate: true })}
             disabled={saveMutation.isPending}
             sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
           >
@@ -1873,7 +1880,7 @@ export function WeeklyReviewPage() {
         confirmLabel="Finalize &amp; Lock"
         severity="info"
         isLoading={saveMutation.isPending}
-        onConfirm={() => saveMutation.mutate('FINALIZED')}
+        onConfirm={() => saveMutation.mutate({ targetStatus: 'FINALIZED', recalculate: true })}
         onCancel={() => setIsFinalizeDialogOpen(false)}
       />
     </Box>

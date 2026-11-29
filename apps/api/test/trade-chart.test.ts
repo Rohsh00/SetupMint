@@ -260,9 +260,11 @@ describe('Automated Trade Chart API Integration Tests', () => {
     expect(body2.data.id).not.toBe(body1.data.id);
     expect(body2.data.category).toBe('AUTO_CHART');
 
-    // Only 1 AUTO_CHART should be in DB for this trade
+    // No duplicate AUTO_CHARTs per timeframe should exist for this trade (5m and 4h)
     const autoCharts = await Attachment.find({ tradeId: trade!._id, category: 'AUTO_CHART' });
-    expect(autoCharts.length).toBe(1);
+    const timeframes = autoCharts.map((a) => a.timeframe);
+    expect(new Set(timeframes).size).toBe(autoCharts.length);
+    expect(autoCharts.length).toBe(2);
   });
 
   it('GET /api/v1/trades/:id formats and returns the AUTO_CHART attachment', async () => {

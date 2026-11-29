@@ -67,6 +67,8 @@ function escapeXml(str: any): string {
 }
 
 export class ChartGeneratorService {
+  private static inflight = new Map<string, Promise<IChartGenerateResult[]>>();
+
   /**
    * Generates a sleek, high-fidelity dark mode TradingView-style SVG candlestick chart
    * with complete trade execution markers (Entry, Exit, Stop Loss, Target, MAE/MFE,
@@ -660,8 +662,8 @@ export class ChartGeneratorService {
       const isMissingPostExit =
         existing &&
         trade.status === 'CLOSED' &&
-        (existing.chartMeta?.appliedAfter === 0 || (existing.chartMeta?.appliedAfter ?? 0) < Math.floor(paddingAfter / 2)) &&
-        ((trade.calculated?.excursion?.postExitCandleCount || 0) > 0 || (trade.exitTime && (Date.now() - new Date(trade.exitTime).getTime()) > 15 * 60_000));
+        existing.chartMeta?.appliedAfter === 0 &&
+        (trade.calculated?.excursion?.postExitCandleCount || 0) > 0;
 
       if (existing && !options.force && !isMissingPostExit) {
         results.push({
@@ -871,23 +873,30 @@ export class ChartGeneratorService {
 
         const svgBuffer = Buffer.from(svgString, 'utf-8');
 
-        // Check if an attachment of the SAME timeframe already exists (to replace)
-        const existingSameTimeframe = existingAutoCharts.find(
-          (a) =>
-            a.timeframe === timeframeLabel ||
-            (item.resolution === 'D' && (a.timeframe === 'Daily' || a.timeframe === '1D')) ||
-            a.timeframe === `${item.resolution}m`
-        );
+        // Strictly clean up ANY existing duplicate AUTO_CHART attachments for the SAME timeframe on this trade
+        const duplicateAttachments = await Attachment.find({
+          userId: uId,
+          tradeId: trade._id,
+          category: 'AUTO_CHART',
+          $or: [
+            { timeframe: timeframeLabel },
+            { 'chartMeta.resolution': item.resolution },
+            ...(item.resolution === 'D' ? [{ timeframe: 'Daily' }, { timeframe: '1D' }] : []),
+            { timeframe: `${item.resolution}m` },
+          ],
+        });
 
-        if (existingSameTimeframe && options.force) {
+        const hasReplaced = duplicateAttachments.length > 0;
+
+        for (const dup of duplicateAttachments) {
           try {
-            await storage.delete(existingSameTimeframe.storedFilename);
+            await storage.delete(dup.storedFilename);
           } catch {
             // ignore missing storage object
           }
-          await Attachment.deleteOne({ _id: existingSameTimeframe._id });
+          await Attachment.deleteOne({ _id: dup._id });
           await Trade.findByIdAndUpdate(trade._id, {
-            $pull: { screenshotIds: existingSameTimeframe._id },
+            $pull: { screenshotIds: dup._id },
           });
         }
 
@@ -928,7 +937,7 @@ export class ChartGeneratorService {
         results.push({
           resolution: item.resolution,
           timeframe: timeframeLabel,
-          status: existingSameTimeframe ? 'REPLACED' : 'CREATED',
+          status: hasReplaced ? 'REPLACED' : 'CREATED',
           attachment: this.formatAttachmentDoc(attachment),
           requestedBefore: paddingBefore,
           requestedAfter: paddingAfter,
@@ -1019,60 +1028,75 @@ export class ChartGeneratorService {
     const uId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
     const tId = typeof tradeId === 'string' ? new mongoose.Types.ObjectId(tradeId) : tradeId;
 
-    const trade = await Trade.findOne({ _id: tId, userId: uId });
-    if (!trade || trade.status !== 'CLOSED' || !trade.exitTime) {
-      return [];
+    const lockKey = `${uId.toString()}_${tId.toString()}`;
+    const existingInflight = this.inflight.get(lockKey);
+    if (existingInflight) {
+      return existingInflight;
     }
 
-    const user = await User.findById(uId).select('patternDetectionSettings').lean();
-    const resolved = resolveSnapshotTimeframes(
-      trade.toObject ? trade.toObject() : trade,
-      (user as any)?.patternDetectionSettings
-    );
+    const runPromise = (async () => {
+      try {
+        const trade = await Trade.findOne({ _id: tId, userId: uId });
+        if (!trade || trade.status !== 'CLOSED' || !trade.exitTime) {
+          return [];
+        }
 
-    // Evaluate 12-screenshot cap with net-new accounting
-    const currentAttachmentsCount = trade.screenshotIds ? trade.screenshotIds.length : 0;
-    let availableSlots = 12 - currentAttachmentsCount;
+        const user = await User.findById(uId).select('patternDetectionSettings').lean();
+        const resolved = resolveSnapshotTimeframes(
+          trade.toObject ? trade.toObject() : trade,
+          (user as any)?.patternDetectionSettings
+        );
 
-    const existingAutoCharts = await Attachment.find({
-      userId: uId,
-      tradeId: trade._id,
-      category: 'AUTO_CHART',
-    });
+        // Evaluate 12-screenshot cap with net-new accounting
+        const currentAttachmentsCount = trade.screenshotIds ? trade.screenshotIds.length : 0;
+        let availableSlots = 12 - currentAttachmentsCount;
 
-    // Check which resolutions need net-new slots
-    const targetResolutions: ChartResolution[] = [];
-    for (const res of resolved.resolutions) {
-      const timeframeLabel = CHART_RESOLUTION_LABELS[res] || `${res}m`;
-      const existing = existingAutoCharts.find(
-        (a) =>
-          a.timeframe === timeframeLabel ||
-          (res === 'D' && (a.timeframe === 'Daily' || a.timeframe === '1D')) ||
-          a.timeframe === `${res}m`
-      );
+        const existingAutoCharts = await Attachment.find({
+          userId: uId,
+          tradeId: trade._id,
+          category: 'AUTO_CHART',
+        });
 
-      if (existing) {
-        // Already exists: can be skipped (or replaced if force=true) without net-new slot
-        targetResolutions.push(res);
-      } else if (availableSlots > 0) {
-        // Net-new slot available
-        targetResolutions.push(res);
-        availableSlots--;
+        // Check which resolutions need net-new slots
+        const targetResolutions: ChartResolution[] = [];
+        for (const res of resolved.resolutions) {
+          const timeframeLabel = CHART_RESOLUTION_LABELS[res] || `${res}m`;
+          const existing = existingAutoCharts.find(
+            (a) =>
+              a.timeframe === timeframeLabel ||
+              (res === 'D' && (a.timeframe === 'Daily' || a.timeframe === '1D')) ||
+              a.timeframe === `${res}m`
+          );
+
+          if (existing) {
+            // Already exists: can be skipped (or replaced if force=true) without net-new slot
+            targetResolutions.push(res);
+          } else if (availableSlots > 0) {
+            // Net-new slot available
+            targetResolutions.push(res);
+            availableSlots--;
+          }
+        }
+
+        if (targetResolutions.length === 0) {
+          return [];
+        }
+
+        return await this.generateAutoChartsForTrade(trade._id, uId, {
+          resolutions: targetResolutions,
+          paddingBefore: DEFAULT_CHART_PADDING_CANDLES,
+          paddingAfter: DEFAULT_CHART_PADDING_CANDLES,
+          force: Boolean(options.force),
+          settingsSource: resolved.settingsDescription,
+          strategyName: resolved.preferredStrategyName || trade.strategyName,
+        });
+      } finally {
+        ChartGeneratorService.inflight.delete(lockKey);
       }
-    }
+    })();
 
-    if (targetResolutions.length === 0) {
-      return [];
-    }
-
-    return this.generateAutoChartsForTrade(trade._id, uId, {
-      resolutions: targetResolutions,
-      paddingBefore: DEFAULT_CHART_PADDING_CANDLES,
-      paddingAfter: DEFAULT_CHART_PADDING_CANDLES,
-      force: Boolean(options.force),
-      settingsSource: resolved.settingsDescription,
-      strategyName: resolved.preferredStrategyName || trade.strategyName,
-    });
+    this.inflight.set(lockKey, runPromise);
+    return runPromise;
   }
 
   /**

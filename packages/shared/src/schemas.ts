@@ -1214,6 +1214,7 @@ export const saveWeeklyReviewSchema = z.object({
   type: z.string().optional(),
   includeArchived: z.union([z.boolean(), z.string()]).optional(),
   followedLastRule: z.boolean().nullable().optional(),
+  recalculate: z.boolean().optional(),
 });
 export type SaveWeeklyReviewInput = z.infer<typeof saveWeeklyReviewSchema>;
 

@@ -209,6 +209,26 @@ export function LiveUnifiedPriceLadder({
               borderRadius: '4px',
             }}
           />
+          {metric.customLadderRules?.dynamicTrailing?.enabled && (
+            <Tooltip
+              title={`Dynamic Step-Trailing Ratchet Active: Broker stop loss automatically ratchets forward as new peak R milestones are printed (${metric.customLadderRules.dynamicTrailing.trailType === 'STEP_R' ? `Step-R: +${metric.customLadderRules.dynamicTrailing.trailStepR ?? 0.5}R` : `High-Water Trail`}).`}
+              arrow
+            >
+              <Chip
+                size="small"
+                label={metric.customLadderRules.dynamicTrailing.trailType === 'STEP_R' ? '🔄 STEP-R' : '🔄 RATCHET'}
+                sx={{
+                  height: 18,
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  bgcolor: alpha('#3B82F6', 0.15),
+                  color: '#3B82F6',
+                  borderRadius: '4px',
+                  cursor: 'help',
+                }}
+              />
+            </Tooltip>
+          )}
         </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

@@ -79,6 +79,18 @@ export function LiveScalingLadder({
               sx={{ height: 18, fontSize: '0.58rem', fontWeight: 800, bgcolor: alpha('#3B82F6', 0.12), color: '#3B82F6', borderRadius: '4px' }}
             />
           )}
+          {metric.customLadderRules?.dynamicTrailing?.enabled && (
+            <Tooltip
+              title={`Dynamic Step-Trailing Ratchet Active: Stop loss automatically ratchets forward as peak trade excursion crosses milestones (${metric.customLadderRules.dynamicTrailing.trailType === 'STEP_R' ? `Step-R: +${metric.customLadderRules.dynamicTrailing.trailStepR ?? 0.5}R every step after +${metric.customLadderRules.dynamicTrailing.triggerR ?? 1.5}R trigger` : `High-Water: ${metric.customLadderRules.dynamicTrailing.trailPoints ?? 15} pts behind peak`}).`}
+              arrow
+            >
+              <Chip
+                size="small"
+                label={metric.customLadderRules.dynamicTrailing.trailType === 'STEP_R' ? '🔄 STEP-R RATCHET' : '🔄 HIGH-WATER TRAIL'}
+                sx={{ height: 18, fontSize: '0.58rem', fontWeight: 800, bgcolor: alpha('#3B82F6', 0.12), color: '#3B82F6', borderRadius: '4px', cursor: 'help' }}
+              />
+            </Tooltip>
+          )}
         </Box>
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -161,9 +173,20 @@ export function LiveScalingLadder({
                   <Typography variant="caption" sx={{ fontWeight: 800, fontSize: '0.72rem', color: stepColor }}>
                     {step.name}
                   </Typography>
-                  <Typography variant="caption" sx={{ fontWeight: 700, fontSize: '0.72rem', color: isFree ? '#A855F7' : 'inherit' }}>
-                    {isFree ? '• Open Trail (No Cap)' : `@ ${currSym}${step.targetPrice}`}
-                  </Typography>
+                  {isFree ? (
+                    <Tooltip
+                      title="Open Runner: Allows winning position to run beyond fixed profit targets, actively protected by the Dynamic Step-Trailing Ratchet and Anti-Greed Giveback Radar."
+                      arrow
+                    >
+                      <Typography variant="caption" sx={{ fontWeight: 700, fontSize: '0.72rem', color: '#A855F7', cursor: 'help' }}>
+                        • Open Trail (No Cap)
+                      </Typography>
+                    </Tooltip>
+                  ) : (
+                    <Typography variant="caption" sx={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                      @ {currSym}{step.targetPrice}
+                    </Typography>
+                  )}
                 </Box>
 
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>

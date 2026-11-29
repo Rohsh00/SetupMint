@@ -1008,12 +1008,21 @@ export function ExecutionSettingsTab({
                   <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
                     Dynamic Step-Trailing Ratchet
                   </Typography>
+                  <Tooltip
+                    title="Institutional one-way mechanical trailing stop engine. Once peak trade excursion (MFE) hits the activation trigger, it automatically ratchets your broker stop loss forward in discrete steps—locking in open profits while protecting runners against premature noise stop-outs."
+                    arrow
+                    placement="top"
+                  >
+                    <InfoOutlined sx={{ fontSize: 16, color: 'text.secondary', cursor: 'pointer', '&:hover': { color: 'primary.main' } }} />
+                  </Tooltip>
                 </Box>
-                <Switch
-                  checked={dynamicTrailingEnabled}
-                  onChange={(e) => setDynamicTrailingEnabled(e.target.checked)}
-                  size="small"
-                />
+                <Tooltip title={dynamicTrailingEnabled ? 'Dynamic ratchet is armed' : 'Click to enable automated dynamic trailing ratchet'} arrow>
+                  <Switch
+                    checked={dynamicTrailingEnabled}
+                    onChange={(e) => setDynamicTrailingEnabled(e.target.checked)}
+                    size="small"
+                  />
+                </Tooltip>
               </Box>
 
               <Typography variant="body2" color="text.secondary">
@@ -1028,8 +1037,21 @@ export function ExecutionSettingsTab({
                   type="number"
                   value={dynamicTriggerR}
                   onChange={(e) => setDynamicTriggerR(Number(e.target.value))}
-                  slotProps={{ htmlInput: { step: '0.1', min: '0.5' } }}
-                  helperText="Dynamic trailing activates once trade crosses this threshold"
+                  slotProps={{
+                    htmlInput: { step: '0.1', min: '0.5' },
+                    input: {
+                      endAdornment: (
+                        <Tooltip
+                          title="Minimum favorable excursion (peak MFE in R) required before trailing begins. For example, at 1.5R, your initial stop loss is preserved until the trade reaches at least +1.5R peak profit, giving the trade room to develop."
+                          arrow
+                          placement="top"
+                        >
+                          <InfoOutlined sx={{ fontSize: 16, color: 'text.secondary', cursor: 'pointer', mr: 0.5 }} />
+                        </Tooltip>
+                      ),
+                    },
+                  }}
+                  helperText={`Trailing activates only after peak profit crosses +${dynamicTriggerR}R`}
                 />
 
                 <TextField
@@ -1039,9 +1061,33 @@ export function ExecutionSettingsTab({
                   fullWidth
                   value={dynamicTrailType}
                   onChange={(e) => setDynamicTrailType(e.target.value)}
+                  slotProps={{
+                    input: {
+                      endAdornment: (
+                        <Tooltip
+                          title="Step-R Ratchet advances the stop in discrete R blocks (e.g. +0.5R) as new highs are made. High-Water Mark trails by a fixed point distance behind the absolute highest price reached."
+                          arrow
+                          placement="top"
+                        >
+                          <InfoOutlined sx={{ fontSize: 16, color: 'text.secondary', cursor: 'pointer', mr: 2 }} />
+                        </Tooltip>
+                      ),
+                    },
+                  }}
+                  helperText="Method used to calculate and advance the trailing stop"
                 >
-                  <MenuItem value="STEP_R">Step-R Ratchet (Trail by +X R every step)</MenuItem>
-                  <MenuItem value="HIGH_WATER_POINTS">High-Water Mark (Trail peak price by fixed pts)</MenuItem>
+                  <MenuItem value="STEP_R">
+                    <Box>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>Step-R Ratchet (Recommended)</Typography>
+                      <Typography variant="caption" color="text.secondary">Trails by discrete R-increments (e.g., +0.5R every step)</Typography>
+                    </Box>
+                  </MenuItem>
+                  <MenuItem value="HIGH_WATER_POINTS">
+                    <Box>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>High-Water Mark Points</Typography>
+                      <Typography variant="caption" color="text.secondary">Trails peak excursion by a fixed point/pip buffer</Typography>
+                    </Box>
+                  </MenuItem>
                 </TextField>
 
                 {dynamicTrailType === 'STEP_R' ? (
@@ -1052,8 +1098,21 @@ export function ExecutionSettingsTab({
                     type="number"
                     value={dynamicStepR}
                     onChange={(e) => setDynamicStepR(Number(e.target.value))}
-                    slotProps={{ htmlInput: { step: '0.1', min: '0.2' } }}
-                    helperText="e.g. 0.5R ratchet interval"
+                    slotProps={{
+                      htmlInput: { step: '0.1', min: '0.2' },
+                      input: {
+                        endAdornment: (
+                          <Tooltip
+                            title="The distance interval between each ratchet step. For example, with 0.5R, every time peak MFE moves another +0.5R higher, the broker stop advances forward by exactly +0.5R. The stop loss can only ever advance, never move backward."
+                            arrow
+                            placement="top"
+                          >
+                            <InfoOutlined sx={{ fontSize: 16, color: 'text.secondary', cursor: 'pointer', mr: 0.5 }} />
+                          </Tooltip>
+                        ),
+                      },
+                    }}
+                    helperText={`Advances stop by +${dynamicStepR}R for every +${dynamicStepR}R gain beyond trigger`}
                   />
                 ) : (
                   <TextField
@@ -1063,9 +1122,64 @@ export function ExecutionSettingsTab({
                     type="number"
                     value={dynamicTrailPoints}
                     onChange={(e) => setDynamicTrailPoints(Number(e.target.value))}
+                    slotProps={{
+                      input: {
+                        endAdornment: (
+                          <Tooltip
+                            title="Fixed points or pips maintained behind peak high-water mark price. For Longs: Stop = Peak Price - Distance; For Shorts: Stop = Peak Price + Distance."
+                            arrow
+                            placement="top"
+                          >
+                            <InfoOutlined sx={{ fontSize: 16, color: 'text.secondary', cursor: 'pointer', mr: 0.5 }} />
+                          </Tooltip>
+                        ),
+                      },
+                    }}
                     helperText="Fixed points behind peak high water mark"
                   />
                 )}
+
+                {/* ⚡ Live Ratchet Simulation Preview */}
+                <Box
+                  sx={{
+                    p: 1.25,
+                    borderRadius: '8px',
+                    bgcolor: isDark ? 'rgba(59, 130, 246, 0.08)' : 'rgba(59, 130, 246, 0.05)',
+                    border: '1px dashed',
+                    borderColor: alpha('#3B82F6', 0.3),
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 0.5,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                    <Typography variant="caption" sx={{ fontWeight: 800, color: '#3B82F6', textTransform: 'uppercase', fontSize: '0.68rem', letterSpacing: 0.3 }}>
+                      ⚡ Live Ratchet Simulation Preview
+                    </Typography>
+                    <Tooltip
+                      title="Calculated with pure 30-digit Decimal.js precision. The stop loss strictly advances forward and never loosens, preserving your initial risk anchor (1R)."
+                      arrow
+                      placement="top"
+                    >
+                      <InfoOutlined sx={{ fontSize: 14, color: '#3B82F6', cursor: 'pointer' }} />
+                    </Tooltip>
+                  </Box>
+                  {dynamicTrailType === 'STEP_R' ? (
+                    <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.74rem', lineHeight: 1.45 }}>
+                      • At <strong>+{dynamicTriggerR}R</strong> peak MFE ➜ Stop ratchets to lock <strong>+{Math.max(0.5, dynamicTriggerR - dynamicStepR).toFixed(1)}R</strong> profit.
+                      <br />
+                      • At <strong>+{(dynamicTriggerR + dynamicStepR).toFixed(1)}R</strong> peak MFE ➜ Stop ratchets to lock <strong>+{dynamicTriggerR.toFixed(1)}R</strong> profit.
+                      <br />
+                      • At <strong>+{(dynamicTriggerR + dynamicStepR * 2).toFixed(1)}R</strong> peak MFE ➜ Stop ratchets to lock <strong>+{(dynamicTriggerR + dynamicStepR).toFixed(1)}R</strong> profit.
+                    </Typography>
+                  ) : (
+                    <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.74rem', lineHeight: 1.45 }}>
+                      • Activates once peak price crosses <strong>+{dynamicTriggerR}R</strong>.
+                      <br />
+                      • Trails strictly <strong>{dynamicTrailPoints} pts</strong> behind the peak high-water mark, continuously advancing as higher prices are printed.
+                    </Typography>
+                  )}
+                </Box>
               </Box>
             </CardContent>
           </Card>

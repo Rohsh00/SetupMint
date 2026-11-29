@@ -160,6 +160,7 @@ const UserSchema = new Schema<IUserDoc>(
       targetDistributionMode: { type: String, default: 'DEFENSIVE_50_30_20' },
       beCushionTicks: { type: Number, default: 2 },
       assetProfile: { type: String, default: 'INDEX_FUTURES' },
+      profileCustomizations: { type: Object, default: {} },
       openingBellFreezeEnabled: { type: Boolean, default: false },
       openingBellFreezeMinutes: { type: Number, default: 5 },
       macroNewsLockoutEnabled: { type: Boolean, default: true },

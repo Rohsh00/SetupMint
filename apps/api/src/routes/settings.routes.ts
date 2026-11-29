@@ -249,6 +249,10 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         }
       }
 
+      if (liveWatcherSettings.profileCustomizations && typeof liveWatcherSettings.profileCustomizations === 'object') {
+        update['liveWatcherSettings.profileCustomizations'] = liveWatcherSettings.profileCustomizations;
+      }
+
       // Telegram Forex Presets (Gold XAUUSD & Ethereum ETHUSD)
       if (liveWatcherSettings.telegramForexPresets && typeof liveWatcherSettings.telegramForexPresets === 'object') {
         const p = liveWatcherSettings.telegramForexPresets;

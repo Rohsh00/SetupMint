@@ -274,6 +274,9 @@ export function SettingsPage() {
   const [assetProfile, setAssetProfile] = useState<string>(
     initialWatcher.assetProfile || 'INDEX_FUTURES'
   );
+  const [profileCustomizations, setProfileCustomizations] = useState<Record<string, any>>(
+    (initialWatcher as any).profileCustomizations || {}
+  );
   const [openingBellFreezeEnabled, setOpeningBellFreezeEnabled] = useState<boolean>(
     initialWatcher.openingBellFreezeEnabled ?? false
   );
@@ -324,6 +327,46 @@ export function SettingsPage() {
       if (s.orderRateLimitPer5Sec !== undefined) setOrderRateLimitPer5Sec(s.orderRateLimitPer5Sec);
       if (s.beCushionTicks !== undefined) setBeCushionTicks(s.beCushionTicks);
       if (s.assetProfile) setAssetProfile(s.assetProfile);
+      if (s.profileCustomizations && typeof s.profileCustomizations === 'object') {
+        setProfileCustomizations(s.profileCustomizations);
+      } else if (s.assetProfile) {
+        setProfileCustomizations((prev) => ({
+          ...prev,
+          [s.assetProfile!]: {
+            executionAlgorithm: s.executionAlgorithm,
+            maxSlippagePercent: s.maxSlippagePercent,
+            maxSlippagePoints: s.maxSlippagePoints,
+            beCushionTicks: s.beCushionTicks,
+            spreadSurgeMultiplier: s.spreadSurgeMultiplier,
+            spreadSurgeProtectionEnabled: s.spreadSurgeProtectionEnabled,
+            openingBellFreezeEnabled: s.openingBellFreezeEnabled,
+            openingBellFreezeMinutes: s.openingBellFreezeMinutes,
+            targetDistributionMode: s.targetDistributionMode,
+            defaultTargetMode: s.defaultTargetMode,
+            t1MultipleR: s.t1MultipleR,
+            t1ExitRatio: s.t1ExitRatio,
+            t1TrailingAction: s.t1TrailingAction,
+            t1TrailPoints: s.t1TrailPoints,
+            t2Enabled: s.t2Enabled,
+            t2MultipleR: s.t2MultipleR,
+            t2ExitRatio: s.t2ExitRatio,
+            t2TrailingAction: s.t2TrailingAction,
+            t2TrailPoints: s.t2TrailPoints,
+            isFreeRunner: s.isFreeRunner,
+            t3MultipleR: s.t3MultipleR,
+            dynamicTrailingEnabled: s.dynamicTrailingEnabled,
+            dynamicTriggerR: s.dynamicTriggerR,
+            dynamicTrailType: s.dynamicTrailType,
+            dynamicStepR: s.dynamicStepR,
+            dynamicTrailPoints: s.dynamicTrailPoints,
+            givebackAutoExitEnabled: s.givebackAutoExitEnabled,
+            givebackMinPeakR: s.givebackMinPeakR,
+            givebackMaxPercent: s.givebackMaxPercent,
+            misSquareOffEnabled: s.misSquareOffEnabled,
+            misSquareOffTime: s.misSquareOffTime,
+          },
+        }));
+      }
       if (s.openingBellFreezeEnabled !== undefined) setOpeningBellFreezeEnabled(s.openingBellFreezeEnabled);
       if (s.openingBellFreezeMinutes !== undefined) setOpeningBellFreezeMinutes(s.openingBellFreezeMinutes);
       if (s.macroNewsLockoutEnabled !== undefined) setMacroNewsLockoutEnabled(s.macroNewsLockoutEnabled);
@@ -579,9 +622,95 @@ export function SettingsPage() {
     toast.info('Reset live watcher settings to institutional defaults. Click "Save" to persist.');
   };
 
-  const handleApplyAssetProfile = (profile: string) => {
-    setAssetProfile(profile);
-    if (profile === 'INDEX_FUTURES') {
+  const getCurrentProfileSnapshot = () => ({
+    executionAlgorithm,
+    maxSlippagePercent: Number(maxSlippagePercent),
+    maxSlippagePoints: Number(maxSlippagePoints),
+    beCushionTicks: Number(beCushionTicks),
+    spreadSurgeMultiplier: Number(spreadSurgeMultiplier),
+    spreadSurgeProtectionEnabled: Boolean(spreadSurgeProtectionEnabled),
+    openingBellFreezeEnabled: Boolean(openingBellFreezeEnabled),
+    openingBellFreezeMinutes: Number(openingBellFreezeMinutes),
+    targetDistributionMode,
+    defaultTargetMode,
+    t1MultipleR: Number(t1MultipleR),
+    t1ExitRatio: Number(t1ExitPercent) / 100,
+    t1TrailingAction,
+    t1TrailPoints: Number(t1TrailPoints),
+    t2Enabled: Boolean(t2Enabled),
+    t2MultipleR: Number(t2MultipleR),
+    t2ExitRatio: Number(t2ExitPercent) / 100,
+    t2TrailingAction,
+    t2TrailPoints: Number(t2TrailPoints),
+    isFreeRunner: Boolean(isFreeRunner),
+    t3MultipleR: Number(t3MultipleR),
+    dynamicTrailingEnabled: Boolean(dynamicTrailingEnabled),
+    dynamicTriggerR: Number(dynamicTriggerR),
+    dynamicTrailType,
+    dynamicStepR: Number(dynamicStepR),
+    dynamicTrailPoints: Number(dynamicTrailPoints),
+    givebackAutoExitEnabled: Boolean(givebackAutoExitEnabled),
+    givebackMinPeakR: Number(givebackMinPeakR),
+    givebackMaxPercent: Number(givebackMaxPercent),
+    misSquareOffEnabled: Boolean(misSquareOffEnabled),
+    misSquareOffTime,
+  });
+
+  const handleApplyAssetProfile = (newProfile: string) => {
+    // 1. Snapshot the user's current custom edits on the outgoing profile
+    const currentSnapshot = getCurrentProfileSnapshot();
+    const updatedCustomizations = {
+      ...profileCustomizations,
+      [assetProfile]: currentSnapshot,
+    };
+    setProfileCustomizations(updatedCustomizations);
+    setAssetProfile(newProfile);
+
+    // 2. Check if the newly selected profile already has custom settings saved
+    const savedForNew = updatedCustomizations[newProfile];
+    if (savedForNew) {
+      if (savedForNew.executionAlgorithm) setExecutionAlgorithm(savedForNew.executionAlgorithm);
+      if (savedForNew.maxSlippagePercent !== undefined) setMaxSlippagePercent(savedForNew.maxSlippagePercent);
+      if (savedForNew.maxSlippagePoints !== undefined) setMaxSlippagePoints(savedForNew.maxSlippagePoints);
+      if (savedForNew.beCushionTicks !== undefined) setBeCushionTicks(savedForNew.beCushionTicks);
+      if (savedForNew.spreadSurgeMultiplier !== undefined) setSpreadSurgeMultiplier(savedForNew.spreadSurgeMultiplier);
+      if (savedForNew.spreadSurgeProtectionEnabled !== undefined) setSpreadSurgeProtectionEnabled(savedForNew.spreadSurgeProtectionEnabled);
+      if (savedForNew.openingBellFreezeEnabled !== undefined) setOpeningBellFreezeEnabled(savedForNew.openingBellFreezeEnabled);
+      if (savedForNew.openingBellFreezeMinutes !== undefined) setOpeningBellFreezeMinutes(savedForNew.openingBellFreezeMinutes);
+      if (savedForNew.targetDistributionMode) setTargetDistributionMode(savedForNew.targetDistributionMode);
+      if (savedForNew.defaultTargetMode) setDefaultTargetMode(savedForNew.defaultTargetMode);
+      if (savedForNew.t1MultipleR !== undefined) setT1MultipleR(savedForNew.t1MultipleR);
+      if (savedForNew.t1ExitRatio !== undefined) setT1ExitPercent(Math.round(savedForNew.t1ExitRatio * 100));
+      if (savedForNew.t1TrailingAction) setT1TrailingAction(savedForNew.t1TrailingAction);
+      if (savedForNew.t1TrailPoints !== undefined) setT1TrailPoints(savedForNew.t1TrailPoints);
+      if (savedForNew.t2Enabled !== undefined) setT2Enabled(savedForNew.t2Enabled);
+      if (savedForNew.t2MultipleR !== undefined) setT2MultipleR(savedForNew.t2MultipleR);
+      if (savedForNew.t2ExitRatio !== undefined) setT2ExitPercent(Math.round(savedForNew.t2ExitRatio * 100));
+      if (savedForNew.t2TrailingAction) setT2TrailingAction(savedForNew.t2TrailingAction);
+      if (savedForNew.t2TrailPoints !== undefined) setT2TrailPoints(savedForNew.t2TrailPoints);
+      if (savedForNew.isFreeRunner !== undefined) setIsFreeRunner(savedForNew.isFreeRunner);
+      if (savedForNew.t3MultipleR !== undefined) setT3MultipleR(savedForNew.t3MultipleR);
+      if (savedForNew.dynamicTrailingEnabled !== undefined) setDynamicTrailingEnabled(savedForNew.dynamicTrailingEnabled);
+      if (savedForNew.dynamicTriggerR !== undefined) setDynamicTriggerR(savedForNew.dynamicTriggerR);
+      if (savedForNew.dynamicTrailType) setDynamicTrailType(savedForNew.dynamicTrailType);
+      if (savedForNew.dynamicStepR !== undefined) setDynamicStepR(savedForNew.dynamicStepR);
+      if (savedForNew.dynamicTrailPoints !== undefined) setDynamicTrailPoints(savedForNew.dynamicTrailPoints);
+      if (savedForNew.givebackAutoExitEnabled !== undefined) setGivebackAutoExitEnabled(savedForNew.givebackAutoExitEnabled);
+      if (savedForNew.givebackMinPeakR !== undefined) setGivebackMinPeakR(savedForNew.givebackMinPeakR);
+      if (savedForNew.givebackMaxPercent !== undefined) setGivebackMaxPercent(savedForNew.givebackMaxPercent);
+      if (savedForNew.misSquareOffEnabled !== undefined) setMisSquareOffEnabled(savedForNew.misSquareOffEnabled);
+      if (savedForNew.misSquareOffTime) setMisSquareOffTime(savedForNew.misSquareOffTime);
+
+      const profileLabel =
+        newProfile === 'INDEX_FUTURES' ? 'Index F&O' :
+        newProfile === 'FOREX_COMMODITIES' ? 'Forex & Gold' :
+        newProfile === 'CRYPTO_EQUITIES' ? 'Crypto & Stocks' : 'Custom';
+      toast.success(`⚡ Restored your custom ${profileLabel} profile settings`);
+      return;
+    }
+
+    // 3. If no custom settings exist for this profile yet, apply default institutional baseline template
+    if (newProfile === 'INDEX_FUTURES') {
       setExecutionAlgorithm('PEGGED_CHASE');
       setMaxSlippagePercent(0.05);
       setMaxSlippagePoints(2);
@@ -595,7 +724,7 @@ export function SettingsPage() {
       setMisSquareOffEnabled(true);
       setMisSquareOffTime('15:14');
       toast.info('🏛️ Applied Index Futures & Options Profile (Pegged Chase, 50/30/20, 2T Cushion, 5m Open Freeze)');
-    } else if (profile === 'FOREX_COMMODITIES') {
+    } else if (newProfile === 'FOREX_COMMODITIES') {
       setExecutionAlgorithm('PEGGED_CHASE');
       setMaxSlippagePercent(0.08);
       setMaxSlippagePoints(4);
@@ -610,7 +739,7 @@ export function SettingsPage() {
       setDynamicTrailPoints(30);
       setMisSquareOffEnabled(false);
       toast.info('🌐 Applied Forex & Commodities Profile (High-Water Trail, 4T Cushion, 2.5x Surge Cap)');
-    } else if (profile === 'CRYPTO_EQUITIES') {
+    } else if (newProfile === 'CRYPTO_EQUITIES') {
       setExecutionAlgorithm('TWAP_SLICING');
       setMaxSlippagePercent(0.15);
       setMaxSlippagePoints(5);
@@ -823,6 +952,13 @@ export function SettingsPage() {
       !user?.liveWatcherSettings?.telegramBotToken
     );
 
+    const currentSnapshot = getCurrentProfileSnapshot();
+    const finalCustomizations = {
+      ...profileCustomizations,
+      [assetProfile]: currentSnapshot,
+    };
+    setProfileCustomizations(finalCustomizations);
+
     const payload: ILiveWatcherSettings = {
       defaultAutoExecute,
       defaultTargetMode,
@@ -862,6 +998,7 @@ export function SettingsPage() {
       orderRateLimitPer5Sec: Number(orderRateLimitPer5Sec),
       beCushionTicks: Number(beCushionTicks),
       assetProfile: assetProfile as any,
+      profileCustomizations: finalCustomizations,
       openingBellFreezeEnabled: Boolean(openingBellFreezeEnabled),
       openingBellFreezeMinutes: Number(openingBellFreezeMinutes),
       macroNewsLockoutEnabled: Boolean(macroNewsLockoutEnabled),

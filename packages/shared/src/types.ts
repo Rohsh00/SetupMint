@@ -2765,6 +2765,7 @@ export interface ILiveWatcherSettings {
   targetDistributionMode?: TrancheDistributionMode; // Default: 'DEFENSIVE_50_30_20'
   beCushionTicks?: number; // Default: 2
   assetProfile?: ExecutionAssetProfile; // Default: 'INDEX_FUTURES'
+  profileCustomizations?: Record<string, any>; // Persistent custom settings saved per asset profile (Crypto, Forex, Index)
   openingBellFreezeEnabled?: boolean; // Holds automated orders during session opening cross
   openingBellFreezeMinutes?: number; // Minutes to freeze after open (e.g. 5m)
   macroNewsLockoutEnabled?: boolean; // Pauses automated execution during high impact CPI/NFP releases
@@ -2940,6 +2941,7 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
   targetDistributionMode: 'DEFENSIVE_50_30_20',
   beCushionTicks: 2,
   assetProfile: 'INDEX_FUTURES',
+  profileCustomizations: {},
   openingBellFreezeEnabled: false,
   openingBellFreezeMinutes: 5,
   macroNewsLockoutEnabled: true,

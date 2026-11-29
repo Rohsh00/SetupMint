@@ -91,6 +91,8 @@ function buildInitialFormValues(
 ) {
   if (initialValues) {
     const initialEntry = Number(initialValues.simpleExecution?.entryPrice) || 0;
+    const initialExit = Number(initialValues.simpleExecution?.exitPrice) || 0;
+    const initialQty = Number(initialValues.simpleExecution?.quantity) || 1;
     const initialRisk = initialValues.risk ? { ...initialValues.risk } : {};
     // Auto-heal corrupted/truncated plannedEntryPrice (e.g. truncated keystroke '9' vs entryPrice '9233')
     if (
@@ -110,6 +112,28 @@ function buildInitialFormValues(
           timestamp: toLocalIsoDateTime(f.timestamp) || toLocalIsoDateTime(initialValues.entryTime) || currentLocalIsoDateTime(),
         }))
       : [];
+
+    // Auto-populate entry & exit fills if trade is CLOSED but fills array was empty
+    if (formattedFills.length === 0 && initialValues.status === 'CLOSED' && initialEntry > 0 && initialExit > 0) {
+      formattedFills.push({
+        fillId: `fill_entry_${Date.now()}_init`,
+        type: 'ENTRY',
+        price: initialEntry,
+        quantity: initialQty,
+        timestamp: toLocalIsoDateTime(initialValues.entryTime) || currentLocalIsoDateTime(),
+        fee: (initialValues.simpleExecution?.brokerage || 0) / 2,
+        notes: 'Initial position entry',
+      });
+      formattedFills.push({
+        fillId: `fill_exit_${Date.now()}_init`,
+        type: 'EXIT',
+        price: initialExit,
+        quantity: initialQty,
+        timestamp: toLocalIsoDateTime(initialValues.exitTime) || currentLocalIsoDateTime(),
+        fee: (initialValues.simpleExecution?.brokerage || 0) / 2,
+        notes: 'Position close exit',
+      });
+    }
 
     let initialExchange = initialValues.exchange || 'NSE';
     let initialMarketSegment = initialValues.marketSegment || 'NSE_FNO';
@@ -1462,6 +1486,33 @@ function TradeFormModalContent({
       : [];
     const sanitizedFills = sanitizeTradeFills(mappedFills).fills;
 
+    let finalFills = sanitizedFills;
+    const entryP = Number(simpleExecPayload.entryPrice);
+    const exitP = Number(simpleExecPayload.exitPrice);
+    const fillQty = Number(simpleExecPayload.quantity || 1);
+    if (finalFills.length === 0 && data.status === 'CLOSED' && entryP > 0 && exitP > 0) {
+      finalFills = [
+        {
+          fillId: `fill_entry_${Date.now()}_auto`,
+          type: 'ENTRY',
+          price: entryP,
+          quantity: fillQty,
+          timestamp: finalEntryTime,
+          fee: (Number(simpleExecPayload.brokerage) || 0) / 2,
+          notes: 'Initial position entry',
+        },
+        {
+          fillId: `fill_exit_${Date.now()}_auto`,
+          type: 'EXIT',
+          price: exitP,
+          quantity: fillQty,
+          timestamp: finalExitTime || new Date().toISOString(),
+          fee: (Number(simpleExecPayload.brokerage) || 0) / 2,
+          notes: 'Position close exit',
+        },
+      ];
+    }
+
     // Auto-harmonize exchange, marketSegment, and assetClass for MCX / Commodities
     let finalExchange = data.exchange || 'NSE';
     let finalMarketSegment = data.marketSegment || 'NSE_FNO';
@@ -1485,7 +1536,7 @@ function TradeFormModalContent({
       marketSegment: finalMarketSegment,
       assetClass: finalAssetClass,
       risk: finalRisk,
-      fills: sanitizedFills,
+      fills: finalFills,
       templateId: activeTemplate?.id || data.templateId || undefined,
       simpleExecution: simpleExecPayload,
       tags,
@@ -1795,6 +1846,7 @@ function TradeFormModalContent({
             isForexOrCfd={formCaps.fees.showCommissionSwap || selectedAccount?.baseCurrency !== 'INR' || watchedAssetClass === 'FOREX' || watchedAssetClass === 'CRYPTO'}
             spreadPoints={watchedSimple?.spreadPoints}
             spreadCost={watchedSimple?.spreadCost || (watchedSimple?.spreadPoints ? Number((Number(watchedSimple.spreadPoints) * multiplier * (Number(watchedSimple.quantity) || 1)).toFixed(2)) : undefined)}
+            excursion={initialValues?.calculated?.excursion}
           />
 
           {templateNotice && (

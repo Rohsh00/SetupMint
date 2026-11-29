@@ -458,30 +458,53 @@ export function QuickCloseTradeDialog({
           clearTimeout(workingTimer);
           return res;
         } else {
-          let updatedFills = trade.fills;
-          if (Array.isArray(trade.fills) && trade.fills.length > 0) {
-            const totalEntry = trade.fills
+          let updatedFills = Array.isArray(trade.fills) && trade.fills.length > 0 ? [...trade.fills] : [];
+          if (updatedFills.length === 0) {
+            const entryTimeStr = trade.entryTime ? new Date(trade.entryTime).toISOString() : exitIso;
+            updatedFills = [
+              {
+                fillId: `fill-entry-${trade.id || trade._id}`,
+                type: 'ENTRY',
+                price: entryPrice,
+                quantity: totalOpenQuantity,
+                timestamp: entryTimeStr,
+                brokerage: 20,
+                exchangeFee: 0,
+                taxes: 0,
+                notes: 'Initial position entry',
+              },
+              {
+                fillId: `fill-exit-${Date.now()}`,
+                type: 'EXIT',
+                price: numExitPrice,
+                quantity: totalOpenQuantity,
+                timestamp: exitIso,
+                brokerage: autoCharges?.brokerage ?? (tradeCaps.position.isHedging ? 0 : 20),
+                exchangeFee: autoCharges?.exchangeFees ?? 0,
+                taxes: autoCharges?.taxes ?? 0,
+                notes: `Full exit (${totalOpenQuantity} qty @ ${currSym}${numExitPrice})`,
+              },
+            ];
+          } else {
+            const totalEntry = updatedFills
               .filter((f: any) => f.type === 'ENTRY')
               .reduce((s: number, f: any) => s + (Number(f.quantity) || 0), 0);
-            const totalExit = trade.fills
+            const totalExit = updatedFills
               .filter((f: any) => f.type === 'EXIT')
               .reduce((s: number, f: any) => s + (Number(f.quantity) || 0), 0);
             const neededExit = Math.max(0, totalEntry - totalExit) || selectedCloseQty;
             if (neededExit > 0) {
-              updatedFills = [
-                ...trade.fills,
-                {
-                  fillId: `fill-exit-${Date.now()}`,
-                  type: 'EXIT',
-                  price: numExitPrice,
-                  quantity: neededExit,
-                  timestamp: exitIso,
-                  brokerage: autoCharges?.brokerage ?? (tradeCaps.position.isHedging ? 0 : 20),
-                  exchangeFee: autoCharges?.exchangeFees ?? 0,
-                  taxes: autoCharges?.taxes ?? 0,
-                  notes: `Full exit (${neededExit} qty @ ${currSym}${numExitPrice})`,
-                },
-              ];
+              updatedFills.push({
+                fillId: `fill-exit-${Date.now()}`,
+                type: 'EXIT',
+                price: numExitPrice,
+                quantity: neededExit,
+                timestamp: exitIso,
+                brokerage: autoCharges?.brokerage ?? (tradeCaps.position.isHedging ? 0 : 20),
+                exchangeFee: autoCharges?.exchangeFees ?? 0,
+                taxes: autoCharges?.taxes ?? 0,
+                notes: `Full exit (${neededExit} qty @ ${currSym}${numExitPrice})`,
+              });
             }
           }
 
@@ -493,7 +516,7 @@ export function QuickCloseTradeDialog({
               exitPrice: numExitPrice,
               ...feesToSave,
             },
-            ...(updatedFills ? { fills: updatedFills } : {}),
+            fills: updatedFills,
           });
           clearTimeout(workingTimer);
           return res;

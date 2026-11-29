@@ -2130,6 +2130,58 @@ export class FyersService {
 
     if (!candleResult.ok) {
       trade.calculated = trade.calculated || ({} as any);
+
+      // Fallback to real-time live telemetry if trade was tracked live
+      const liveSummary = trade.calculated?.liveMfeSummary;
+      const entryPrice = Number(trade.simpleExecution?.entryPrice ?? trade.calculated?.averageEntryPrice ?? 0);
+      const exitPrice = Number(trade.simpleExecution?.exitPrice ?? trade.calculated?.averageExitPrice ?? 0);
+      const isLong = (trade.direction || 'LONG') === 'LONG';
+      const initialStop = trade.risk?.initialStopLoss;
+      const riskPerShare = initialStop && entryPrice > 0 ? Math.abs(entryPrice - initialStop) : 0;
+
+      if (liveSummary && (liveSummary.peakFloatingNetPnL !== undefined || liveSummary.peakLtp !== undefined)) {
+        const peakPts = liveSummary.peakLtp && entryPrice > 0
+          ? Math.max(0, isLong ? (liveSummary.peakLtp - entryPrice) : (entryPrice - liveSummary.peakLtp))
+          : 0;
+        const netPnL = Number(trade.calculated?.netPnL || 0);
+        const exitPts = entryPrice > 0 && exitPrice > 0
+          ? Math.max(0, isLong ? (exitPrice - entryPrice) : (entryPrice - exitPrice))
+          : 0;
+        const mfePts = Math.max(peakPts, exitPts);
+        const mfeAmt = Math.max(Number(liveSummary.peakFloatingNetPnL || 0), netPnL, 0);
+        const mfeR = riskPerShare > 0 ? Number((mfePts / riskPerShare).toFixed(2)) : (liveSummary.peakUnrealizedR ?? undefined);
+
+        trade.calculated.excursion = {
+          status: 'COMPUTED',
+          computedAt: new Date(),
+          source: isGlobal ? 'GLOBAL_CFD_HISTORY' : 'FYERS_HISTORY',
+          provider: (isGlobal ? 'GLOBAL_CFD' : 'FYERS') as any,
+          isUnderlyingFallback: false,
+          resolution,
+          isLowResolution: false,
+          excursionVersion: 2,
+          thresholdVersion: 'v2',
+          mfePoints: Number(mfePts.toFixed(2)),
+          maePoints: 0,
+          mfeAmount: Number(mfeAmt.toFixed(2)),
+          maeAmount: 0,
+          mfeR,
+          maeR: 0,
+          exitEfficiency: mfePts > 0 ? Math.min(1, Math.max(0, Number((exitPts / mfePts).toFixed(2)))) : 1,
+          stopEfficiency: 1,
+          entryQualityScore: 1,
+          maeBeforeMfe: false,
+          timeOrdering: 'SIMULTANEOUS',
+          stopHit: false,
+          reversedAfterStopHit: false,
+          candleCount: 0,
+          excursionFlags: [],
+          warnings: ['Derived from real-time live execution telemetry'],
+        };
+        await trade.save();
+        return trade.calculated.excursion;
+      }
+
       trade.calculated.excursion = {
         status: 'UNAVAILABLE',
         failureReason: candleResult.message || `No candles available (${candleResult.reason})`,
@@ -2295,12 +2347,11 @@ export class FyersService {
 
     await trade.save();
 
-    // Trigger auto-chart screenshot generation if trade is closed and has candles
+    // Trigger auto-chart screenshot generation as per settings if trade is closed
     try {
       const { ChartGeneratorService } = await import('./chart-generator.service.js');
-      await ChartGeneratorService.createAndSaveAutoChartForTrade(trade._id, uId, {
+      await ChartGeneratorService.ensureTradeSnapshot(trade._id, uId, {
         force: false,
-        provider: options?.provider,
       });
     } catch {
       // Non-fatal if chart generation or storage fails

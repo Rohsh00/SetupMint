@@ -41,6 +41,17 @@ interface TradeCalculationBannerProps {
   isForexOrCfd?: boolean;
   spreadPoints?: number;
   spreadCost?: number;
+  excursion?: {
+    mfePoints?: number;
+    mfeR?: number;
+    mfeAmount?: number;
+    maePoints?: number;
+    maeR?: number;
+    maeAmount?: number;
+    exitEfficiency?: number;
+    status?: string;
+    [key: string]: any;
+  };
 }
 
 export function TradeCalculationBanner({
@@ -63,6 +74,7 @@ export function TradeCalculationBanner({
   isForexOrCfd = false,
   spreadPoints,
   spreadCost,
+  excursion,
 }: TradeCalculationBannerProps) {
   const muiTheme = useTheme();
   const isDark = muiTheme.palette.mode === 'dark';
@@ -250,6 +262,70 @@ export function TradeCalculationBanner({
                     }}
                   >
                     {formatR(realizedR)}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* Max Favorable Excursion (MFE) */}
+              {isClosed && (excursion?.mfePoints !== undefined || excursion?.mfeR !== undefined) && (
+                <Box
+                  sx={{
+                    px: 1.25,
+                    py: 0.5,
+                    borderRadius: 1,
+                    backgroundColor: 'background.paper',
+                    border: 1,
+                    borderColor: 'divider',
+                    fontSize: '0.75rem',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', fontSize: '0.625rem', fontWeight: 600 }}>
+                      MAX FAVORABLE (MFE)
+                    </Typography>
+                    <HelpHint hintKey="metric.mfe" />
+                  </Box>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      fontWeight: 800,
+                      fontFamily: 'inherit',
+                      color: muiTheme.palette.profit.main,
+                    }}
+                  >
+                    +{excursion.mfePoints !== undefined ? `${excursion.mfePoints} pts` : ''} {excursion.mfeR !== undefined ? `(+${excursion.mfeR}R)` : ''}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* Max Adverse Excursion (MAE) */}
+              {isClosed && (excursion?.maePoints !== undefined || excursion?.maeR !== undefined) && (
+                <Box
+                  sx={{
+                    px: 1.25,
+                    py: 0.5,
+                    borderRadius: 1,
+                    backgroundColor: 'background.paper',
+                    border: 1,
+                    borderColor: 'divider',
+                    fontSize: '0.75rem',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', fontSize: '0.625rem', fontWeight: 600 }}>
+                      MAX ADVERSE (MAE)
+                    </Typography>
+                    <HelpHint hintKey="metric.mae" />
+                  </Box>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      fontWeight: 800,
+                      fontFamily: 'inherit',
+                      color: muiTheme.palette.loss.main,
+                    }}
+                  >
+                    -{excursion.maePoints !== undefined ? `${excursion.maePoints} pts` : ''} {excursion.maeR !== undefined ? `(-${excursion.maeR}R)` : ''}
                   </Typography>
                 </Box>
               )}

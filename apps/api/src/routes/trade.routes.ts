@@ -62,6 +62,7 @@ import { Mt5CommandService } from '../services/mt5-command.service.js';
 import { GlobalCfdCandleProvider } from '../services/market-data/global-cfd.provider.js';
 import { getMt5ContractSpec } from '../services/mt5-report-parser.js';
 import { User } from '../db/models/index.js';
+import { TradeClosureService } from '../services/trade-closure.service.js';
 
 /**
  * Deterministic, multi-field trade sorting criteria builder.
@@ -868,34 +869,19 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     // Recalculate account realized P&L and balance authoritatively
     await AccountService.recalculateAccountBalances(account._id, req.user!.id);
 
-    // Telegram Notification on Trade Creation
-    User.findById(req.user!.id).lean().then((u) => {
-      if (u) {
-        if (trade.status === 'OPEN') {
+    // Telegram Notification on Trade Creation (Open trade)
+    if (trade.status === 'OPEN') {
+      User.findById(req.user!.id).lean().then((u) => {
+        if (u) {
           TelegramAlertService.notifyTradeOpened(u, trade).catch(() => {});
-        } else if (trade.status === 'CLOSED') {
-          TelegramAlertService.notifyTradeClosed(u, trade, {
-            netPnL: trade.calculated?.netPnL || 0,
-            realizedR: trade.calculated?.realizedRMultiple,
-            exitPrice: trade.simpleExecution?.exitPrice || (trade as any).exits?.[0]?.price || 0,
-          }).catch(() => {});
         }
-      }
-    }).catch(() => {});
+      }).catch(() => {});
+    }
 
-    // Auto-compute excursion, setup classification & generate snapshot if trade was created in CLOSED status
+    // Auto trade closure pipeline: ensures fills synchronization, excursion (MFE/MAE), setup classification, and multi-timeframe screenshots
     if (trade.status === 'CLOSED') {
-      FyersService.computeExcursionForTrade(trade._id, req.user!.id).catch((err: any) => {
-        req.log.warn('Auto excursion computation threw for trade %s: %s', trade._id, err.message);
-      });
-      PatternRecognitionService.classifyTrade(trade._id, req.user!.id).catch((err: any) => {
-        req.log.warn('Auto setup classification threw for trade %s: %s', trade._id, err.message);
-      });
-      ChartGeneratorService.ensureTradeSnapshot(trade._id, req.user!.id).catch((err: any) => {
-        req.log.warn('Auto snapshot generation threw for trade %s: %s', trade._id, err.message);
-      });
-      TradeAiAnalyzerService.analyzeTrade(trade._id, req.user!.id).catch((err: any) => {
-        req.log.warn('Auto AI trade analysis threw for trade %s: %s', trade._id, err.message);
+      TradeClosureService.processClosedTrade(trade._id, req.user!.id, { skipBalanceRecalc: true }).catch((err: any) => {
+        req.log.warn('Auto trade closure pipeline threw for created trade %s: %s', trade._id, err.message);
       });
     }
 
@@ -1924,28 +1910,10 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
     if (updated?.status === 'CLOSED') {
       if (existingTrade.status !== 'CLOSED') {
-        // Transitioned to CLOSED (e.g. Quick Close): compute excursion, classify setup and auto-generate snapshot
-        FyersService.computeExcursionForTrade(updated._id, req.user!.id).catch((err: any) => {
-          req.log.warn('Auto excursion computation threw for trade %s: %s', updated._id, err.message);
+        // Transitioned to CLOSED (e.g. Quick Close): auto-populates fills, excursion (MFE/MAE), setup classification, and multi-timeframe screenshots
+        TradeClosureService.processClosedTrade(updated._id, req.user!.id, { skipBalanceRecalc: true }).catch((err: any) => {
+          req.log.warn('Auto trade closure pipeline threw for updated trade %s: %s', updated._id, err.message);
         });
-        PatternRecognitionService.classifyTrade(updated._id, req.user!.id).catch((err: any) => {
-          req.log.warn('Auto setup classification threw for trade %s: %s', updated._id, err.message);
-        });
-        ChartGeneratorService.ensureTradeSnapshot(updated._id, req.user!.id).catch((err: any) => {
-          req.log.warn('Auto snapshot generation threw for trade %s: %s', updated._id, err.message);
-        });
-        TradeAutoJournalService.enqueueClosedTrade(updated._id, req.user!.id);
-
-        // Telegram Notification for Trade Closure
-        User.findById(req.user!.id).lean().then((u) => {
-          if (u) {
-            TelegramAlertService.notifyTradeClosed(u, updated, {
-              netPnL: updated.calculated?.netPnL || 0,
-              realizedR: updated.calculated?.realizedRMultiple,
-              exitPrice: updated.simpleExecution?.exitPrice || (updated as any).exits?.[0]?.price || 0,
-            }).catch(() => {});
-          }
-        }).catch(() => {});
       } else {
         // Already closed trade was edited: mark snapshots as stale
         await ChartGeneratorService.markSnapshotsStale(updated._id, req.user!.id);
@@ -2158,7 +2126,9 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     await trade.save();
     await AccountService.recalculateAccountBalances(trade.accountId, req.user!.id);
     if (trade.status === 'CLOSED') {
-      TradeAutoJournalService.enqueueClosedTrade(trade._id, req.user!.id);
+      TradeClosureService.processClosedTrade(trade._id, req.user!.id, { skipBalanceRecalc: true }).catch((err: any) => {
+        req.log.warn('Auto trade closure pipeline threw for broker exit trade %s: %s', trade._id, err.message);
+      });
     }
 
     const responsePayload = {
@@ -2447,7 +2417,9 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     await trade.save();
     await AccountService.recalculateAccountBalances(trade.accountId, req.user!.id);
     if (trade.status === 'CLOSED') {
-      TradeAutoJournalService.enqueueClosedTrade(trade._id, req.user!.id);
+      TradeClosureService.processClosedTrade(trade._id, req.user!.id, { skipBalanceRecalc: true }).catch((err: any) => {
+        req.log.warn('Auto trade closure pipeline threw for broker exit trade %s: %s', trade._id, err.message);
+      });
     }
 
     const responsePayload = {
@@ -2820,7 +2792,9 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     await trade.save();
     await AccountService.recalculateAccountBalances(trade.accountId, req.user!.id);
     if (trade.status === 'CLOSED') {
-      TradeAutoJournalService.enqueueClosedTrade(trade._id, req.user!.id);
+      TradeClosureService.processClosedTrade(trade._id, req.user!.id, { skipBalanceRecalc: true }).catch((err: any) => {
+        req.log.warn('Auto trade closure pipeline threw for broker exit trade %s: %s', trade._id, err.message);
+      });
     }
 
     // Dispatch real-time Telegram notification for executed ladder step & realized R

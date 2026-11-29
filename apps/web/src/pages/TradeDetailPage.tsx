@@ -90,6 +90,17 @@ export function TradeDetailPage() {
     queryKey: ['trade', id],
     queryFn: () => api.trades.get(id!),
     enabled: !!id,
+    refetchInterval: (query) => {
+      const t = (query.state.data as any)?.data || query.state.data;
+      if (t?.status === 'CLOSED') {
+        const isPendingExcursion = !t?.calculated?.excursion || t?.calculated?.excursion?.status === 'PENDING';
+        const hasSnapshots = Array.isArray(t?.attachments) && t.attachments.some((a: any) => a.category === 'AUTO_CHART');
+        if (isPendingExcursion || !hasSnapshots) {
+          return 2000;
+        }
+      }
+      return false;
+    },
   });
 
   const { accounts } = useAccountScope();
@@ -1548,6 +1559,78 @@ export function TradeDetailPage() {
                 <Typography variant="body2" sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>
                   No planned entry or stop loss price was set prior to fill. Provide planned prices during trade logging or when using setup templates to measure execution slippage.
                 </Typography>
+              </Box>
+            )}
+
+            {/* Execution Fills Timeline */}
+            {Array.isArray(trade.fills) && trade.fills.length > 0 && (
+              <Box sx={{ mt: 2.5, pt: 2, borderTop: `1px solid ${muiTheme.palette.divider}` }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '0.8125rem', color: 'text.secondary', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Execution Fills Timeline ({trade.fills.length} Fill{trade.fills.length > 1 ? 's' : ''})
+                  </Typography>
+                  <Chip
+                    label={trade.executionMode === 'ADVANCED' ? 'Advanced FIFO Fills' : 'Matched Execution Fills'}
+                    size="small"
+                    variant="outlined"
+                    sx={{ fontSize: '0.625rem', height: 20, fontWeight: 600 }}
+                  />
+                </Box>
+                <Box sx={{ overflowX: 'auto', borderRadius: 1.5, border: `1px solid ${muiTheme.palette.divider}` }}>
+                  <Table size="small">
+                    <TableHead sx={{ bgcolor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)' }}>
+                      <TableRow>
+                        <TableCell sx={{ py: 1, fontSize: '0.6875rem', fontWeight: 700 }}>Type</TableCell>
+                        <TableCell sx={{ py: 1, fontSize: '0.6875rem', fontWeight: 700 }}>Price</TableCell>
+                        <TableCell sx={{ py: 1, fontSize: '0.6875rem', fontWeight: 700 }}>Quantity</TableCell>
+                        <TableCell sx={{ py: 1, fontSize: '0.6875rem', fontWeight: 700 }}>Execution Time</TableCell>
+                        <TableCell sx={{ py: 1, fontSize: '0.6875rem', fontWeight: 700 }}>Fees / Taxes</TableCell>
+                        <TableCell sx={{ py: 1, fontSize: '0.6875rem', fontWeight: 700 }}>Notes</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {trade.fills.map((fill: any, idx: number) => {
+                        const isEntry = String(fill.type || '').toUpperCase() === 'ENTRY';
+                        const fillPrice = Number(fill.price || 0);
+                        const fillQty = Number(fill.quantity || 0);
+                        const fillFee = Number((fill.brokerage || 0) + (fill.exchangeFee || 0) + (fill.taxes || 0) || fill.fee || 0);
+                        return (
+                          <TableRow key={fill.fillId || fill._id || idx} hover>
+                            <TableCell sx={{ py: 0.85 }}>
+                              <Chip
+                                label={isEntry ? 'BUY / ENTRY' : 'SELL / EXIT'}
+                                size="small"
+                                sx={{
+                                  fontWeight: 800,
+                                  fontSize: '0.625rem',
+                                  height: 20,
+                                  bgcolor: isEntry ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)',
+                                  color: isEntry ? '#10b981' : '#f43f5e',
+                                  border: `1px solid ${isEntry ? 'rgba(16, 185, 129, 0.3)' : 'rgba(244, 63, 94, 0.3)'}`,
+                                }}
+                              />
+                            </TableCell>
+                            <TableCell sx={{ py: 0.85, fontWeight: 700, fontFamily: '"JetBrains Mono", monospace', fontSize: '0.75rem' }}>
+                              {formatPrice(fillPrice, tradeCurrency)}
+                            </TableCell>
+                            <TableCell sx={{ py: 0.85, fontFamily: '"JetBrains Mono", monospace', fontSize: '0.75rem' }}>
+                              {fillQty}
+                            </TableCell>
+                            <TableCell sx={{ py: 0.85, color: 'text.secondary', fontSize: '0.75rem' }}>
+                              {fill.timestamp ? new Date(fill.timestamp).toLocaleString() : '—'}
+                            </TableCell>
+                            <TableCell sx={{ py: 0.85, color: 'text.secondary', fontSize: '0.75rem' }}>
+                              {fillFee > 0 ? formatCurrency(fillFee, tradeCurrency) : '—'}
+                            </TableCell>
+                            <TableCell sx={{ py: 0.85, color: 'text.secondary', fontSize: '0.75rem' }}>
+                              {fill.notes || '—'}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </Box>
               </Box>
             )}
           </Card>

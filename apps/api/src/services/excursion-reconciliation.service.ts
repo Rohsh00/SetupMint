@@ -98,6 +98,13 @@ export class ExcursionReconciliationWorker {
             console.log(
               `[ExcursionReconciliationWorker] Finalized post-exit excursion for trade ${t._id} (${t.symbol}) -> ${res.postExitCandleCount ?? 0} post-exit candles, +${res.postExitMfePoints ?? 0} pts MFE`
             );
+            // Regenerate auto-charts with force: true so post-exit candles and padding are rendered
+            try {
+              const { ChartGeneratorService } = await import('./chart-generator.service.js');
+              await ChartGeneratorService.ensureTradeSnapshot(t._id, t.userId, { force: true });
+            } catch (snapErr: any) {
+              console.warn(`[ExcursionReconciliationWorker] Snapshot regeneration threw for trade ${t._id}:`, snapErr?.message || snapErr);
+            }
           }
         } catch (err: any) {
           console.warn(`[ExcursionReconciliationWorker] Skipped trade ${t._id} (${t.symbol}):`, err?.message || err);

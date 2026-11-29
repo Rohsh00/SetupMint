@@ -657,7 +657,13 @@ export class ChartGeneratorService {
           a.timeframe === `${res}m`
       );
 
-      if (existing && !options.force) {
+      const isMissingPostExit =
+        existing &&
+        trade.status === 'CLOSED' &&
+        (existing.chartMeta?.appliedAfter === 0 || (existing.chartMeta?.appliedAfter ?? 0) < Math.floor(paddingAfter / 2)) &&
+        ((trade.calculated?.excursion?.postExitCandleCount || 0) > 0 || (trade.exitTime && (Date.now() - new Date(trade.exitTime).getTime()) > 15 * 60_000));
+
+      if (existing && !options.force && !isMissingPostExit) {
         results.push({
           resolution: res,
           timeframe: timeframeLabel,

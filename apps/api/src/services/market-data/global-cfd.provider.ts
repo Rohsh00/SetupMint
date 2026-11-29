@@ -574,9 +574,23 @@ export class GlobalCfdCandleProvider implements ICandleProvider {
           D: '1d',
         };
         const interval = intervalMap[resolution] || '5m';
+        const intervalMins = resolution === 'D' ? 1440 : Number(resolution) || 5;
+        const entryTimeMs = params.trade?.entryTime ? new Date(params.trade.entryTime).getTime() : fromMs;
+        const exitTimeMs = params.trade?.exitTime ? new Date(params.trade.exitTime).getTime() : toMs;
+
+        let effectiveStartMs = fromMs;
+        let effectiveEndMs = toMs;
+        // If the requested span exceeds Binance's 1000-candle limit, anchor around trade execution window
+        // so entryTime and exitTime are guaranteed to be captured within the 1000 returned bars
+        const spanMinutes = (toMs - fromMs) / 60_000;
+        if (spanMinutes > 900 * intervalMins) {
+          effectiveStartMs = Math.max(fromMs, entryTimeMs - 450 * intervalMins * 60_000);
+          effectiveEndMs = Math.min(toMs, exitTimeMs + 450 * intervalMins * 60_000);
+        }
+
         const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(
           binanceSym
-        )}&interval=${interval}&startTime=${fromMs}&endTime=${toMs}&limit=1000`;
+        )}&interval=${interval}&startTime=${effectiveStartMs}&endTime=${effectiveEndMs}&limit=1000`;
 
         const res = await fetch(url);
         if (res.ok) {

@@ -349,11 +349,24 @@ export function estimateFetchRange(
   let bufferDaysAfter = 0;
 
   if (tfMins < 1440) {
-    const daysFromCandlesBefore = Math.ceil((pBefore * tfMins) / 375);
-    bufferDaysBefore = Math.ceil(pBefore / 75) + (daysFromCandlesBefore > 0 ? 2 : 0);
+    const totalMinsBefore = pBefore * tfMins;
+    const totalMinsAfter = pAfter * tfMins;
 
-    const daysFromCandlesAfter = Math.ceil((pAfter * tfMins) / 375);
-    bufferDaysAfter = Math.ceil(pAfter / 75) + (daysFromCandlesAfter > 0 ? 2 : 0);
+    // For short intraday windows (<= 375 mins / ~1 trading day), 1 buffer day safely absorbs
+    // normal day/session boundaries without exhausting 1000-candle broker API ceilings
+    if (totalMinsBefore <= 375) {
+      bufferDaysBefore = totalMinsBefore > 0 ? 1 : 0;
+    } else {
+      const daysFromCandlesBefore = Math.ceil(totalMinsBefore / 375);
+      bufferDaysBefore = Math.min(3, Math.ceil(pBefore / 75)) + (daysFromCandlesBefore > 0 ? 2 : 0);
+    }
+
+    if (totalMinsAfter <= 375) {
+      bufferDaysAfter = totalMinsAfter > 0 ? 1 : 0;
+    } else {
+      const daysFromCandlesAfter = Math.ceil(totalMinsAfter / 375);
+      bufferDaysAfter = Math.min(3, Math.ceil(pAfter / 75)) + (daysFromCandlesAfter > 0 ? 2 : 0);
+    }
   } else {
     // Daily candles
     bufferDaysBefore = Math.ceil(pBefore * 0.45) + (pBefore > 0 ? 3 : 0);

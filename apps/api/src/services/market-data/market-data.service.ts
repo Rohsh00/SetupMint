@@ -403,7 +403,24 @@ export class MarketDataService {
       const lastCandleEpoch = lastCandleT < 1e11 ? lastCandleT * 1000 : lastCandleT;
       const isSnapshotMissingPostExit = to.getTime() > lastCandleEpoch + 60_000 && nowMs > lastCandleEpoch + 60_000;
 
-      if (!forceRefetch && !isSnapshotMissingPostExit && covFrom.getTime() <= from.getTime() && covTo.getTime() >= to.getTime()) {
+      // Guard: Detect missing contiguous intraday candles right before trade entry
+      let hasPreEntryGap = false;
+      const entryTimeMs = trade?.entryTime ? new Date(trade.entryTime).getTime() : 0;
+      if (entryTimeMs > 0 && (resolution === '1' || resolution === '5') && snapshot.candles.length > 5) {
+        const entrySec = Math.floor(entryTimeMs / 1000);
+        const candleBefore = [...snapshot.candles].reverse().find((c) => c.t <= entrySec);
+        if (candleBefore) {
+          const idx = snapshot.candles.indexOf(candleBefore);
+          if (idx >= 5) {
+            const prev5 = snapshot.candles[idx - 5];
+            if (candleBefore.t - prev5.t > 4 * 3600) {
+              hasPreEntryGap = true;
+            }
+          }
+        }
+      }
+
+      if (!forceRefetch && !isSnapshotMissingPostExit && !hasPreEntryGap && covFrom.getTime() <= from.getTime() && covTo.getTime() >= to.getTime()) {
         return {
           ok: true,
           candles: snapshot.candles,

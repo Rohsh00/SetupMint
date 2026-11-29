@@ -265,10 +265,10 @@ export class TradeAiAnalyzerService {
     // 7. Save analysis to trade
     trade.aiAnalysis = finalAnalysis;
 
-    // 8. Auto-Apply if requested or if user preference enabled
+    // 8. Auto-Apply if explicitly requested, if user enabled auto-apply in settings, OR if trade has no strategy assigned yet
     const shouldAutoApply =
       options.autoApply === true ||
-      (options.autoApply !== false && user?.aiSettings?.autoApplyTradeDetails === true);
+      (options.autoApply !== false && (user?.aiSettings?.autoApplyTradeDetails === true || !trade.strategyId));
 
     if (shouldAutoApply) {
       await this.applyAnalysisToTrade(trade, finalAnalysis, { overwrite: options.force === true });
@@ -559,15 +559,21 @@ export class TradeAiAnalyzerService {
     }
     trade.tags = Array.from(existingTags);
 
-    // 5. Update aiAnalysis telemetry
-    trade.aiAnalysis = {
-      ...(trade.aiAnalysis ? (typeof trade.aiAnalysis.toObject === 'function' ? trade.aiAnalysis.toObject() : trade.aiAnalysis) : {}),
-      ...ai,
-      autoApplied: true,
-      matchedStrategyId: trade.strategyId ? trade.strategyId.toString() : undefined,
-      matchedStrategyName: trade.strategyName,
-      matchedVariantKey: trade.setup?.variantKey,
-    };
+    // 5. Update aiAnalysis telemetry safely on Mongoose document
+    if (!trade.aiAnalysis) {
+      trade.aiAnalysis = ai ? (typeof (ai as any).toObject === 'function' ? (ai as any).toObject() : { ...ai }) : ({} as any);
+    }
+    trade.aiAnalysis.autoApplied = true;
+    if (trade.strategyId) {
+      trade.aiAnalysis.matchedStrategyId = trade.strategyId;
+    }
+    if (trade.strategyName) {
+      trade.aiAnalysis.matchedStrategyName = trade.strategyName;
+    }
+    if (trade.setup?.variantKey) {
+      trade.aiAnalysis.matchedVariantKey = trade.setup.variantKey;
+    }
+    trade.markModified('aiAnalysis');
 
     trade.auditLog.push({
       action: 'AI_DETAILS_AUTO_APPLIED',

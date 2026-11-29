@@ -257,7 +257,7 @@ export function TradeAiCopilotPanel({ trade, onTradeUpdated }: TradeAiCopilotPan
             variant={ai ? 'outlined' : 'contained'}
             color="primary"
             disabled={analyzeMutation.isPending}
-            onClick={() => analyzeMutation.mutate({ force: Boolean(ai) })}
+            onClick={() => analyzeMutation.mutate({ force: Boolean(ai), autoApply: true })}
             startIcon={analyzeMutation.isPending ? <CircularProgress size={14} color="inherit" /> : <SyncRoundedIcon fontSize="small" />}
             sx={{ borderRadius: 1.5, fontSize: '0.75rem', fontWeight: 700, textTransform: 'none' }}
           >

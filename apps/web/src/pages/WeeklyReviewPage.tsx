@@ -58,6 +58,7 @@ import {
   IWeeklyReviewSnapshot,
   IFocusRule,
   IFocusRuleEvaluation,
+  IAiWeeklySummary,
 } from '@tradevault/shared';
 import { api } from '../lib/api.js';
 import { formatCurrency, formatPercent, formatR, formatDate, getCurrencySymbol } from '../lib/utils.js';
@@ -106,6 +107,35 @@ const COMMON_FOCUS_RULES = [
     metric: { type: 'MISTAKE_COUNT', tag: 'PREMATURE_EXIT', target: 0 },
   },
 ];
+
+function formatAiReflectionNotes(summary: IAiWeeklySummary): string {
+  const sections: string[] = [];
+
+  sections.push(`### Weekly Executive Summary (Grade: ${summary.weeklyGrade})`);
+  sections.push(summary.executiveSummary);
+
+  if (summary.bestExecutionTrait) {
+    sections.push(`### What Went Well (Execution Strengths)\n${summary.bestExecutionTrait}`);
+  }
+
+  if (summary.biggestLeakOfTheWeek) {
+    sections.push(`### Critical Leak & Behavioral Pitfalls\n${summary.biggestLeakOfTheWeek}`);
+  }
+
+  if (summary.capitalDisciplineReview) {
+    sections.push(`### Capital Discipline & Risk Management\n${summary.capitalDisciplineReview}`);
+  }
+
+  if (summary.coachingAdvice) {
+    sections.push(`### Institutional Coaching Directive\n${summary.coachingAdvice}`);
+  }
+
+  if (summary.recommendedFocusRule) {
+    sections.push(`### Focus Rule Commitment for Next Week\n> "${summary.recommendedFocusRule}"`);
+  }
+
+  return sections.join('\n\n').slice(0, 4900);
+}
 
 export function WeeklyReviewPage() {
   const { openDrill } = useTradeDrilldown();
@@ -186,12 +216,74 @@ export function WeeklyReviewPage() {
 
   const aiSummary = (aiSummaryRes as any)?.data ?? aiSummaryRes ?? null;
 
+  const applyAiFocusRule = (summary: IAiWeeklySummary) => {
+    setFocusRuleSource('CUSTOM');
+    setFocusRuleText(summary.recommendedFocusRule || 'Execute trade playbook with discipline');
+    setFocusRuleCode('RULE_CUSTOM_AI');
+    setFocusRuleMetric({ type: 'ALL_TRADES', target: 0 });
+  };
+
+  const ensureAiSummary = async (): Promise<IAiWeeklySummary | null> => {
+    if (aiSummary) return aiSummary;
+    try {
+      const res: any = await aiWeeklyMutation.mutateAsync();
+      return (res as any)?.data ?? res ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleAdoptAiRule = (ruleText: string) => {
     setFocusRuleSource('CUSTOM');
     setFocusRuleText(ruleText);
     setFocusRuleCode('RULE_CUSTOM_AI');
     setFocusRuleMetric({ type: 'ALL_TRADES', target: 0 });
     toast.success('AI Focus Rule adopted for next week!');
+  };
+
+  const handleAutoFillWeekForm = async (specificSummary?: IAiWeeklySummary | null) => {
+    let target = specificSummary || aiSummary;
+    if (!target) {
+      target = await ensureAiSummary();
+    }
+    if (!target) {
+      toast.error('Unable to fetch or generate AI Weekly Review.');
+      return;
+    }
+
+    applyAiFocusRule(target);
+    const notes = formatAiReflectionNotes(target);
+    setReflectionNotes(notes);
+    toast.success('Weekly Focus Rule and Reflection Notes autofilled from AI Review!');
+  };
+
+  const handleAutoFillFocusRuleOnly = async () => {
+    let target = aiSummary;
+    if (!target) {
+      target = await ensureAiSummary();
+    }
+    if (!target) {
+      toast.error('Unable to fetch AI Focus Rule.');
+      return;
+    }
+
+    applyAiFocusRule(target);
+    toast.success('AI Focus Rule applied for next week!');
+  };
+
+  const handleAutoFillReflectionOnly = async () => {
+    let target = aiSummary;
+    if (!target) {
+      target = await ensureAiSummary();
+    }
+    if (!target) {
+      toast.error('Unable to fetch AI Weekly Reflection.');
+      return;
+    }
+
+    const notes = formatAiReflectionNotes(target);
+    setReflectionNotes(notes);
+    toast.success('Weekly Reflection & Notes autofilled from AI Review!');
   };
 
   // Initialize/Sync Form State from API
@@ -439,6 +531,7 @@ export function WeeklyReviewPage() {
         isLoading={isAiSummaryLoading || aiWeeklyMutation.isPending}
         onRefresh={() => aiWeeklyMutation.mutate()}
         onAdoptRule={handleAdoptAiRule}
+        onAutoFillForm={handleAutoFillWeekForm}
       />
 
       {/* EMPTY WEEK ALERT */}
@@ -1541,7 +1634,28 @@ export function WeeklyReviewPage() {
             </Box>
           </Box>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Button
+              size="small"
+              variant={focusRuleCode === 'RULE_CUSTOM_AI' ? 'contained' : 'outlined'}
+              startIcon={<AutoAwesomeRoundedIcon sx={{ fontSize: 16 }} />}
+              onClick={handleAutoFillFocusRuleOnly}
+              disabled={aiWeeklyMutation.isPending}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 700,
+                color: focusRuleCode === 'RULE_CUSTOM_AI' ? '#fff' : '#6366f1',
+                borderColor: 'rgba(99, 102, 241, 0.4)',
+                backgroundColor: focusRuleCode === 'RULE_CUSTOM_AI' ? '#6366f1' : undefined,
+                '&:hover': {
+                  borderColor: '#6366f1',
+                  backgroundColor: focusRuleCode === 'RULE_CUSTOM_AI' ? '#4f46e5' : 'rgba(99, 102, 241, 0.08)',
+                },
+              }}
+            >
+              {aiWeeklyMutation.isPending ? 'Generating AI...' : 'AI Focus Rule'}
+            </Button>
             <Button
               size="small"
               variant={focusRuleSource === 'SUGGESTED' ? 'contained' : 'outlined'}
@@ -1559,7 +1673,7 @@ export function WeeklyReviewPage() {
             </Button>
             <Button
               size="small"
-              variant={focusRuleSource === 'CUSTOM' ? 'contained' : 'outlined'}
+              variant={focusRuleSource === 'CUSTOM' && focusRuleCode !== 'RULE_CUSTOM_AI' ? 'contained' : 'outlined'}
               onClick={() => setFocusRuleSource('CUSTOM')}
               sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}
             >
@@ -1623,16 +1737,40 @@ export function WeeklyReviewPage() {
 
       {/* 9. REFLECTION NOTES */}
       <Card variant="outlined" sx={{ p: 3, borderRadius: 3 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-          <EditNoteRoundedIcon sx={{ color: 'primary.main', fontSize: 24 }} />
-          <Box>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-              Weekly Reflection &amp; Notes
-            </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              Freeform notes, market observations, setup quality notes, and emotional state review
-            </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <EditNoteRoundedIcon sx={{ color: 'primary.main', fontSize: 24 }} />
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                Weekly Reflection &amp; Notes
+              </Typography>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                Freeform notes, market observations, setup quality notes, and emotional state review
+              </Typography>
+            </Box>
           </Box>
+
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<AutoAwesomeRoundedIcon sx={{ fontSize: 16 }} />}
+            onClick={handleAutoFillReflectionOnly}
+            disabled={aiWeeklyMutation.isPending}
+            sx={{
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 700,
+              fontSize: '0.75rem',
+              borderColor: 'rgba(99, 102, 241, 0.4)',
+              color: '#6366f1',
+              '&:hover': {
+                borderColor: '#6366f1',
+                bgcolor: 'rgba(99, 102, 241, 0.08)',
+              },
+            }}
+          >
+            {aiWeeklyMutation.isPending ? 'Generating AI...' : 'Auto-Fill with AI Reflection'}
+          </Button>
         </Box>
 
         <RichMarkdownEditor

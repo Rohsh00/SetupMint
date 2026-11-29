@@ -24,6 +24,7 @@ interface AiWeeklyReviewCardProps {
   isLoading: boolean;
   onRefresh: () => void;
   onAdoptRule?: (ruleText: string) => void;
+  onAutoFillForm?: (summary: IAiWeeklySummary) => void;
 }
 
 export function AiWeeklyReviewCard({
@@ -31,6 +32,7 @@ export function AiWeeklyReviewCard({
   isLoading,
   onRefresh,
   onAdoptRule,
+  onAutoFillForm,
 }: AiWeeklyReviewCardProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
@@ -194,20 +196,44 @@ export function AiWeeklyReviewCard({
           </Box>
         </Box>
 
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={onRefresh}
-          startIcon={<RefreshRoundedIcon />}
-          sx={{
-            borderRadius: 2,
-            textTransform: 'none',
-            fontWeight: 700,
-            fontSize: '0.75rem',
-          }}
-        >
-          Regenerate Review
-        </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          {onAutoFillForm && summary && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() => onAutoFillForm(summary)}
+              startIcon={<AutoAwesomeRoundedIcon />}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)',
+                boxShadow: '0 2px 10px rgba(99, 102, 241, 0.35)',
+                '&:hover': {
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                },
+              }}
+            >
+              Auto-Fill Form (Rule &amp; Reflection)
+            </Button>
+          )}
+
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={onRefresh}
+            startIcon={<RefreshRoundedIcon />}
+            sx={{
+              borderRadius: 2,
+              textTransform: 'none',
+              fontWeight: 700,
+              fontSize: '0.75rem',
+            }}
+          >
+            Regenerate Review
+          </Button>
+        </Box>
       </Box>
 
       {/* Executive Summary */}
@@ -268,24 +294,45 @@ export function AiWeeklyReviewCard({
             "{summary.recommendedFocusRule}"
           </Typography>
         </Box>
-        {onAdoptRule && (
-          <Button
-            size="small"
-            variant="contained"
-            onClick={() => onAdoptRule(summary.recommendedFocusRule)}
-            sx={{
-              borderRadius: 2,
-              textTransform: 'none',
-              fontWeight: 700,
-              fontSize: '0.75rem',
-              bgcolor: '#6366f1',
-              '&:hover': { bgcolor: '#4f46e5' },
-              flexShrink: 0,
-            }}
-          >
-            Adopt As Next Week's Rule
-          </Button>
-        )}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          {onAutoFillForm && (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() => onAutoFillForm(summary)}
+              startIcon={<AutoAwesomeRoundedIcon />}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)',
+                '&:hover': {
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                },
+                flexShrink: 0,
+              }}
+            >
+              Auto-Fill Form (Rule &amp; Notes)
+            </Button>
+          )}
+          {onAdoptRule && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => onAdoptRule(summary.recommendedFocusRule)}
+              sx={{
+                borderRadius: 2,
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                flexShrink: 0,
+              }}
+            >
+              Adopt Rule Only
+            </Button>
+          )}
+        </Box>
       </Box>
 
       {/* Coaching Advice */}

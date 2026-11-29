@@ -125,6 +125,82 @@ function toWeeklyReviewTrade(t: any): WeeklyReviewTradeInput {
   };
 }
 
+function extractFocusRuleFromNotes(notes?: string): string | null {
+  if (!notes) return null;
+  const match =
+    notes.match(/### Focus Rule Commitment for Next Week\s*\n+>\s*"([^"]+)"/i) ||
+    notes.match(/### Focus Rule Commitment for Next Week\s*\n+>\s*([^\n\r]+)/i) ||
+    notes.match(/### Focus Rule Commitment for Next Week\s*\n+([^\n\r#]+)/i);
+  if (match && match[1]?.trim()) {
+    return match[1].trim().replace(/^["']|["']$/g, '');
+  }
+  return null;
+}
+
+function resolveFocusRuleFromDoc(doc: any): any | null {
+  if (!doc) return null;
+  if (doc.focusRule?.text && doc.focusRule.text.trim()) {
+    return doc.focusRule;
+  }
+  if (doc.notes) {
+    const extracted = extractFocusRuleFromNotes(doc.notes);
+    if (extracted) {
+      return {
+        code: 'RULE_CUSTOM_AI',
+        text: extracted,
+        source: 'CUSTOM',
+      };
+    }
+  }
+  return null;
+}
+
+async function findPreviousReviewDoc(
+  userId: mongoose.Types.ObjectId | string,
+  prevWeek: string,
+  targetAccountId: mongoose.Types.ObjectId | null
+) {
+  const uId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
+
+  // 1. Exact match on targetAccountId
+  let doc = await WeeklyReview.findOne({
+    userId: uId,
+    week: prevWeek,
+    accountId: targetAccountId,
+  });
+
+  // 2. Fallback: if targetAccountId was specified, check global (accountId: null)
+  if (!doc && targetAccountId) {
+    doc = await WeeklyReview.findOne({
+      userId: uId,
+      week: prevWeek,
+      accountId: null,
+    });
+  }
+
+  // 3. Fallback: if in ALL mode (targetAccountId is null), or still not found, check any review for prevWeek with a focus rule or notes
+  if (!doc) {
+    doc = await WeeklyReview.findOne({
+      userId: uId,
+      week: prevWeek,
+      $or: [
+        { 'focusRule.text': { $exists: true, $ne: '' } },
+        { notes: { $exists: true, $ne: '' } },
+      ],
+    }).sort({ updatedAt: -1 });
+  }
+
+  // 4. Ultimate fallback: any review doc for prevWeek
+  if (!doc) {
+    doc = await WeeklyReview.findOne({
+      userId: uId,
+      week: prevWeek,
+    }).sort({ updatedAt: -1 });
+  }
+
+  return doc;
+}
+
 async function computeWeeklySnapshot(
   userId: mongoose.Types.ObjectId | string,
   week: string,
@@ -171,7 +247,7 @@ async function computeWeeklySnapshot(
       ),
       Strategy.find({ userId: uId, isActive: true }).select('name'),
       DailyJournal.find({ userId: uId, date: { $gte: startDate, $lte: endDate } }),
-      WeeklyReview.findOne({ userId: uId, week: prevWeek, accountId: targetAccountId }),
+      findPreviousReviewDoc(uId, prevWeek, targetAccountId),
     ]);
 
   const mappedTrades = trades.map(toWeeklyReviewTrade);
@@ -184,7 +260,7 @@ async function computeWeeklySnapshot(
   );
   const riskSettings = scopedRisk.riskSettings;
 
-  const previousFocusRule = prevReviewDoc?.focusRule || null;
+  const previousFocusRule = resolveFocusRuleFromDoc(prevReviewDoc);
   const accountCtx = await resolveAccountContext(
     uId,
     scope || (targetAccountId ? { mode: 'ACCOUNT', accountId: targetAccountId.toString() } : { mode: 'ALL' })
@@ -572,21 +648,26 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         });
       }
 
+      const effectiveAccId =
+        (req.query?.accountId as string) ||
+        (req.query?.account as string) ||
+        scope.accountId;
+
       const validTargetAccount =
-        accountId &&
-        mongoose.Types.ObjectId.isValid(accountId) &&
-        accountIds.some((id) => id.toString() === String(accountId));
+        effectiveAccId &&
+        mongoose.Types.ObjectId.isValid(effectiveAccId) &&
+        accountIds.some((id) => id.toString() === String(effectiveAccId));
       const targetAccountId = validTargetAccount
-        ? new mongoose.Types.ObjectId(accountId)
+        ? new mongoose.Types.ObjectId(effectiveAccId)
         : null;
 
       // Only look up an existing WeeklyReview document if:
       // 1) A valid owned single accountId was requested, OR
       // 2) No accountId was requested AND scope.mode === 'ALL' (where accountId: null represents ALL accounts)
       const canUseStoredReview =
-        Boolean(targetAccountId) || (!accountId && scope.mode === 'ALL');
+        Boolean(targetAccountId) || (!effectiveAccId && scope.mode === 'ALL');
 
-      const existingReview = canUseStoredReview
+      let existingReview = canUseStoredReview
         ? await WeeklyReview.findOne({
             userId,
             week,
@@ -594,14 +675,18 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           })
         : null;
 
+      if (!existingReview && targetAccountId) {
+        existingReview = await WeeklyReview.findOne({
+          userId,
+          week,
+          accountId: null,
+        });
+      }
+
       if (existingReview && existingReview.status === 'FINALIZED') {
         const prevWeek = getAdjacentIsoWeek(week, -1);
-        const prevDoc = await WeeklyReview.findOne({
-          userId,
-          week: prevWeek,
-          accountId: targetAccountId,
-        });
-        const prevFocusRule = prevDoc?.focusRule || null;
+        const prevDoc = await findPreviousReviewDoc(userId, prevWeek, targetAccountId);
+        const prevFocusRule = resolveFocusRuleFromDoc(prevDoc);
 
         return reply.send({
           success: true,
@@ -612,7 +697,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
             endDate: existingReview.endDate,
             accountId: existingReview.accountId?.toString() || null,
             snapshot: existingReview.snapshot,
-            focusRule: existingReview.focusRule,
+            focusRule: resolveFocusRuleFromDoc(existingReview),
             previousFocusRule: prevFocusRule,
             previousFocusEvaluation: existingReview.previousFocusEvaluation,
             notes: existingReview.notes || '',
@@ -633,7 +718,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           endDate: computed.endDate,
           accountId: targetAccountId?.toString() || null,
           snapshot: computed.snapshot,
-          focusRule: existingReview?.focusRule || computed.snapshot.focusRuleSuggestion,
+          focusRule: resolveFocusRuleFromDoc(existingReview) || computed.snapshot.focusRuleSuggestion,
           previousFocusRule: computed.previousFocusRule,
           previousFocusEvaluation: computed.previousFocusEvaluation,
           notes: existingReview?.notes || '',
@@ -705,18 +790,23 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       });
     }
 
+    const effectiveAccId =
+      (req.query?.accountId as string) ||
+      (req.query?.account as string) ||
+      scope.accountId;
+
     const validTargetAccount =
-      accountId &&
-      mongoose.Types.ObjectId.isValid(accountId) &&
-      accountIds.some((id) => id.toString() === String(accountId));
+      effectiveAccId &&
+      mongoose.Types.ObjectId.isValid(effectiveAccId) &&
+      accountIds.some((id) => id.toString() === String(effectiveAccId));
     const targetAccountId = validTargetAccount
-      ? new mongoose.Types.ObjectId(accountId)
+      ? new mongoose.Types.ObjectId(effectiveAccId)
       : null;
 
     const canUseStoredReview =
-      Boolean(targetAccountId) || (!accountId && scope.mode === 'ALL');
+      Boolean(targetAccountId) || (!effectiveAccId && scope.mode === 'ALL');
 
-    const existingReview = canUseStoredReview
+    let existingReview = canUseStoredReview
       ? await WeeklyReview.findOne({
           userId,
           week,
@@ -724,14 +814,18 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         })
       : null;
 
+    if (!existingReview && targetAccountId) {
+      existingReview = await WeeklyReview.findOne({
+        userId,
+        week,
+        accountId: null,
+      });
+    }
+
     if (existingReview && existingReview.status === 'FINALIZED') {
       const prevWeek = getAdjacentIsoWeek(week, -1);
-      const prevDoc = await WeeklyReview.findOne({
-        userId,
-        week: prevWeek,
-        accountId: targetAccountId,
-      });
-      const prevFocusRule = prevDoc?.focusRule || null;
+      const prevDoc = await findPreviousReviewDoc(userId, prevWeek, targetAccountId);
+      const prevFocusRule = resolveFocusRuleFromDoc(prevDoc);
 
       return reply.send({
         success: true,
@@ -742,7 +836,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           endDate: existingReview.endDate,
           accountId: existingReview.accountId?.toString() || null,
           snapshot: existingReview.snapshot,
-          focusRule: existingReview.focusRule,
+          focusRule: resolveFocusRuleFromDoc(existingReview),
           previousFocusRule: prevFocusRule,
           previousFocusEvaluation: existingReview.previousFocusEvaluation,
           notes: existingReview.notes || '',
@@ -763,7 +857,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         endDate: computed.endDate,
         accountId: targetAccountId?.toString() || null,
         snapshot: computed.snapshot,
-        focusRule: existingReview?.focusRule || computed.snapshot.focusRuleSuggestion,
+        focusRule: resolveFocusRuleFromDoc(existingReview) || computed.snapshot.focusRuleSuggestion,
         previousFocusRule: computed.previousFocusRule,
         previousFocusEvaluation: computed.previousFocusEvaluation,
         notes: existingReview?.notes || '',
@@ -800,15 +894,26 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
     const scope = AccountScopeService.parseAccountScope({ ...(req.query || {}), ...bodyParsed.data });
     const accountIds = await AccountScopeService.resolveAccountScope(userId, scope);
 
+    const rawAccountId =
+      accountId ||
+      (req.query?.accountId as string) ||
+      (req.query?.account as string) ||
+      (req.body?.accountId as string) ||
+      (req.body?.account as string) ||
+      scope.accountId;
+
     const validTargetAccount =
-      accountId &&
-      mongoose.Types.ObjectId.isValid(accountId) &&
-      accountIds.some((id) => id.toString() === String(accountId));
+      rawAccountId &&
+      mongoose.Types.ObjectId.isValid(rawAccountId) &&
+      accountIds.some((id) => id.toString() === String(rawAccountId));
     const targetAccountId = validTargetAccount
-      ? new mongoose.Types.ObjectId(accountId)
+      ? new mongoose.Types.ObjectId(rawAccountId)
       : null;
 
-    const existing = await WeeklyReview.findOne({ userId, week, accountId: targetAccountId });
+    let existing = await WeeklyReview.findOne({ userId, week, accountId: targetAccountId });
+    if (!existing && targetAccountId) {
+      existing = await WeeklyReview.findOne({ userId, week, accountId: null });
+    }
 
     let snapshotToSave: any;
     let previousFocusEvaluation: any;
@@ -834,6 +939,27 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
 
     const range = isoWeekToRange(week);
 
+    // Extract focus rule from notes if not provided or empty
+    let finalFocusRule = focusRule;
+    if (!finalFocusRule?.text || !finalFocusRule.text.trim()) {
+      if (notes) {
+        const extracted = extractFocusRuleFromNotes(notes);
+        if (extracted) {
+          finalFocusRule = {
+            code: 'RULE_CUSTOM_AI',
+            text: extracted,
+            source: 'CUSTOM',
+          };
+        }
+      }
+    }
+    if (!finalFocusRule?.text && existing?.focusRule?.text) {
+      finalFocusRule = existing.focusRule;
+    }
+    if (!finalFocusRule?.text) {
+      finalFocusRule = snapshotToSave.focusRuleSuggestion;
+    }
+
     const updateFields: any = {
       userId,
       week,
@@ -844,7 +970,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       snapshot: snapshotToSave,
       status,
       notes: notes !== undefined ? notes : existing?.notes,
-      focusRule: focusRule || existing?.focusRule || snapshotToSave.focusRuleSuggestion,
+      focusRule: finalFocusRule,
       previousFocusEvaluation,
     };
 

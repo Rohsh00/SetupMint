@@ -506,5 +506,36 @@ describe('Weekly Review API Integration & Invariant Tests', () => {
     const data = overrideRes.json().data;
     expect(data.previousFocusEvaluation.followed).toBe(false);
   });
+
+  it('resolves previous focus rule across accounts and notes fallback when querying next week', async () => {
+    // 1. Save Week 48 review with notes containing AI focus rule commitment and account query param
+    const saveRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/review/weekly/2026-W48?scope=ACCOUNT&account=${accountAId}`,
+      headers: { cookie: userACookie },
+      payload: {
+        status: 'DRAFT',
+        notes: `### Weekly Executive Summary (Grade: B)\nGood trading week.\n\n### Focus Rule Commitment for Next Week\n> "Zero tolerance for premature profit-taking next week; let winning positions run to their predetermined structural targets."`,
+      },
+    });
+    expect(saveRes.statusCode).toBe(200);
+    const savedDoc = saveRes.json().data;
+    expect(savedDoc.focusRule).toBeDefined();
+    expect(savedDoc.focusRule.text).toContain('Zero tolerance for premature profit-taking');
+
+    // 2. Query Week 49 with account query param
+    const getRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/review/weekly/2026-W49?scope=ACCOUNT&account=${accountAId}`,
+      headers: { cookie: userACookie },
+    });
+    expect(getRes.statusCode).toBe(200);
+    const nextWeekData = getRes.json().data;
+
+    expect(nextWeekData.previousFocusRule).toBeDefined();
+    expect(nextWeekData.previousFocusRule?.text).toBe(
+      'Zero tolerance for premature profit-taking next week; let winning positions run to their predetermined structural targets.'
+    );
+  });
 });
 

@@ -281,6 +281,11 @@ export function WeeklyReviewPage() {
       return;
     }
 
+    // Keep focus rule synced if not manually customized
+    if (!focusRuleText || focusRuleCode === 'RULE_CUSTOM_AI' || focusRuleSource === 'SUGGESTED') {
+      applyAiFocusRule(target);
+    }
+
     const notes = formatAiReflectionNotes(target);
     setReflectionNotes(notes);
     toast.success('Weekly Reflection & Notes autofilled from AI Review!');
@@ -290,7 +295,7 @@ export function WeeklyReviewPage() {
   useEffect(() => {
     if (!snapshot) return;
 
-    if (review?.focusRule) {
+    if (review?.focusRule?.text) {
       setFocusRuleSource(review.focusRule.source || 'CUSTOM');
       setFocusRuleCode(review.focusRule.code || '');
       setFocusRuleText(review.focusRule.text || '');
@@ -304,6 +309,17 @@ export function WeeklyReviewPage() {
 
     if (review?.notes !== undefined) {
       setReflectionNotes(review.notes || '');
+      // If review has no focusRule text but notes has a focus rule commitment, sync it
+      if (!review?.focusRule?.text && review?.notes) {
+        const match =
+          review.notes.match(/### Focus Rule Commitment for Next Week\s*\n+>\s*"([^"]+)"/i) ||
+          review.notes.match(/### Focus Rule Commitment for Next Week\s*\n+>\s*([^\n\r]+)/i);
+        if (match && match[1]?.trim()) {
+          setFocusRuleSource('CUSTOM');
+          setFocusRuleCode('RULE_CUSTOM_AI');
+          setFocusRuleText(match[1].trim().replace(/^["']|["']$/g, ''));
+        }
+      }
     } else {
       setReflectionNotes('');
     }
@@ -335,10 +351,22 @@ export function WeeklyReviewPage() {
   // Save Mutation
   const saveMutation = useMutation({
     mutationFn: async (targetStatus: 'DRAFT' | 'FINALIZED') => {
+      // If focusRuleText is empty, but reflectionNotes contains an AI Focus Rule Commitment, extract it
+      let effectiveRuleText = focusRuleText;
+      if (!effectiveRuleText || !effectiveRuleText.trim()) {
+        const match =
+          reflectionNotes.match(/### Focus Rule Commitment for Next Week\s*\n+>\s*"([^"]+)"/i) ||
+          reflectionNotes.match(/### Focus Rule Commitment for Next Week\s*\n+>\s*([^\n\r]+)/i);
+        if (match && match[1]?.trim()) {
+          effectiveRuleText = match[1].trim().replace(/^["']|["']$/g, '');
+        }
+      }
+
       const payload = {
+        accountId: selectedAccId && selectedAccId !== 'ALL' ? selectedAccId : undefined,
         focusRule: {
-          code: focusRuleCode || 'CUSTOM_FOCUS',
-          text: focusRuleText || 'Execute trade playbook with discipline',
+          code: focusRuleCode || (effectiveRuleText ? 'RULE_CUSTOM_AI' : 'CUSTOM_FOCUS'),
+          text: effectiveRuleText || 'Execute trade playbook with discipline',
           metric: focusRuleMetric,
           source: focusRuleSource,
         },
@@ -349,7 +377,7 @@ export function WeeklyReviewPage() {
       return api.review.saveWeekly(currentWeek, payload, queryParams);
     },
     onSuccess: (_, targetStatus) => {
-      queryClient.invalidateQueries({ queryKey: ['weekly-review', currentWeek] });
+      queryClient.invalidateQueries({ queryKey: ['weekly-review'] });
       queryClient.invalidateQueries({ queryKey: ['weekly-reviews'] });
       setIsFinalizeDialogOpen(false);
       if (targetStatus === 'FINALIZED') {

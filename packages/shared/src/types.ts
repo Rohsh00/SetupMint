@@ -1063,7 +1063,30 @@ export type AttachmentCategory =
   | 'BEFORE_ENTRY'
   | 'ANNOTATED'
   | 'ATTACHMENT'
-  | 'AUTO_CHART';
+  | 'AUTO_CHART'
+  | 'VOICE_NOTE';
+
+export type VoiceNoteSource = 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD';
+export type VoiceNotePhase = 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY';
+export type VoiceTranscriptionStatus = 'COMPLETED' | 'FAILED' | 'PENDING';
+
+export interface IAttachmentVoiceMeta {
+  durationSeconds?: number;
+  source?: VoiceNoteSource;
+  recordedPhase?: VoiceNotePhase;
+  transcript?: string;
+  transcriptionStatus?: VoiceTranscriptionStatus;
+  transcriptionError?: string;
+  emotionalState?: string;
+  disciplineScore?: number;
+  lessonsLearned?: string;
+  identifiedMistakes?: string[];
+  isPinned?: boolean;
+  title?: string;
+  tags?: string[];
+  journalDate?: string; // YYYY-MM-DD
+  modelUsed?: string;
+}
 
 export interface IChartMeta {
   resolution: string;
@@ -1080,6 +1103,7 @@ export interface IChartMeta {
 export interface IAttachment {
   id: string;
   userId: string;
+  accountId?: string;
   tradeId?: string;
   originalName: string;
   storedFilename?: string;
@@ -1091,8 +1115,81 @@ export interface IAttachment {
   timeframe?: string;
   chartTimestamp?: string;
   chartMeta?: IChartMeta;
+  voiceMeta?: IAttachmentVoiceMeta;
   downloadUrl?: string;
   createdAt: string;
+}
+
+export interface IVoiceNoteTradeSnapshot {
+  id: string;
+  symbol: string;
+  direction: Direction;
+  status: TradeStatus;
+  outcome?: TradeOutcome;
+  netPnL?: number;
+  realizedRMultiple?: number;
+  currency?: string;
+  tradeDate?: string;
+  entryTime?: string;
+  strategyName?: string;
+  accountId?: string;
+  accountName?: string;
+}
+
+export interface IVoiceNote {
+  id: string;
+  userId: string;
+  accountId?: string;
+  accountName?: string;
+  tradeId?: string;
+  trade?: IVoiceNoteTradeSnapshot | null;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  streamUrl: string;
+  downloadUrl: string;
+  description?: string;
+  durationSeconds: number;
+  source: VoiceNoteSource;
+  recordedPhase: VoiceNotePhase;
+  transcript: string;
+  transcriptionStatus: VoiceTranscriptionStatus;
+  transcriptionError?: string;
+  emotionalState?: string;
+  disciplineScore?: number;
+  lessonsLearned?: string;
+  identifiedMistakes: string[];
+  isPinned: boolean;
+  title?: string;
+  tags: string[];
+  journalDate: string;
+  modelUsed?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IVoiceNotesSummary {
+  totalCount: number;
+  pinnedCount: number;
+  unlinkedCount: number;
+  failedTranscriptionCount: number;
+  topEmotion: string | null;
+  winCount: number;
+  lossCount: number;
+  openCount: number;
+  dailyCount: number;
+  emotionBreakdown: Array<{ emotion: string; count: number }>;
+}
+
+export interface IVoiceNotesListResponse {
+  voiceNotes: IVoiceNote[];
+  summary: IVoiceNotesSummary;
+  pagination: {
+    page: number;
+    limit: number;
+    totalCount: number;
+    totalPages: number;
+  };
 }
 
 export interface IChartGenerateResult {
@@ -1162,6 +1259,7 @@ export interface ITrade {
   calculated: ICalculatedDetails;
 
   screenshotIds: string[];
+  voiceNoteCount?: number;
   attachments?: IAttachment[];
   setup?: ITradeSetup;
   stopLossMoveEvents?: IStopLossMoveEvent[];

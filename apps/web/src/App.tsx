@@ -10,6 +10,7 @@ const DashboardPage = React.lazy(() => import('./pages/DashboardPage.js').then(m
 const TradesPage = React.lazy(() => import('./pages/TradesPage.js').then(m => ({ default: m.TradesPage })));
 const TradeDetailPage = React.lazy(() => import('./pages/TradeDetailPage.js').then(m => ({ default: m.TradeDetailPage })));
 const JournalCalendarPage = React.lazy(() => import('./pages/JournalCalendarPage.js').then(m => ({ default: m.JournalCalendarPage })));
+const VoiceNotesPage = React.lazy(() => import('./pages/VoiceNotesPage.js').then(m => ({ default: m.VoiceNotesPage })));
 const WeeklyReviewPage = React.lazy(() => import('./pages/WeeklyReviewPage.js').then(m => ({ default: m.WeeklyReviewPage })));
 const AnalyticsPage = React.lazy(() => import('./pages/AnalyticsPage.js').then(m => ({ default: m.AnalyticsPage })));
 const StrategyPlaybookPage = React.lazy(() => import('./pages/StrategyPlaybookPage.js').then(m => ({ default: m.StrategyPlaybookPage })));
@@ -78,6 +79,7 @@ export function App() {
                 <Route path="trades" element={<TradesPage />} />
                 <Route path="trades/:id" element={<TradeDetailPage />} />
                 <Route path="journal" element={<JournalCalendarPage />} />
+                <Route path="voice-notes" element={<VoiceNotesPage />} />
                 <Route path="review/weekly" element={<WeeklyReviewPage />} />
                 <Route path="analytics" element={<AnalyticsPage />} />
                 <Route path="strategies" element={<StrategyPlaybookPage />} />

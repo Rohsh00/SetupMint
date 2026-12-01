@@ -46,6 +46,7 @@ export function buildTradeMongooseFilter(
     date,
     dateRange,
     tags,
+    hasVoiceNotes,
     variantKey,
     variantStatus,
     entryModel,
@@ -384,6 +385,14 @@ export function buildTradeMongooseFilter(
         $expr: { $eq: [{ $dayOfWeek: { date: '$tradeDate', timezone: 'Asia/Kolkata' } }, mongoDay] },
       });
     }
+  }
+
+  if (hasVoiceNotes === true) {
+    filter.voiceNoteCount = { $gt: 0 };
+  } else if (hasVoiceNotes === false) {
+    andClauses.push({
+      $or: [{ voiceNoteCount: { $exists: false } }, { voiceNoteCount: 0 }, { voiceNoteCount: null }],
+    });
   }
 
   if (andClauses.length > 0) {

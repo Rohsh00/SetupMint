@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams, useOutletContext } from 'react-router-dom';
+import { useSearchParams, useOutletContext, Link as RouterLink } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
@@ -49,6 +49,9 @@ import RuleRoundedIcon from '@mui/icons-material/RuleRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import EditNoteRoundedIcon from '@mui/icons-material/EditNoteRounded';
+import MicRoundedIcon from '@mui/icons-material/MicRounded';
+import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded';
+import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
 
 import {
   isoWeekToRange,
@@ -68,6 +71,7 @@ import { useAccountScope } from '../context/AccountScopeContext.js';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog.js';
 import { HelpHint } from '../components/help/index.js';
 import { RichMarkdownEditor } from '../components/journal/RichMarkdownEditor.js';
+import { VoiceNoteCard } from '../components/voice/VoiceNoteCard.js';
 import { AiWeeklyReviewCard } from '../components/review/AiWeeklyReviewCard.js';
 
 const COMMON_FOCUS_RULES = [
@@ -176,6 +180,7 @@ export function WeeklyReviewPage() {
   const [focusRuleText, setFocusRuleText] = useState<string>('');
   const [focusRuleMetric, setFocusRuleMetric] = useState<any>(undefined);
   const [reflectionNotes, setReflectionNotes] = useState<string>('');
+  const [weeklyReelIndex, setWeeklyReelIndex] = useState<number | null>(null);
   const [overrideFollowed, setOverrideFollowed] = useState<boolean | null>(null);
   const [isFinalizeDialogOpen, setIsFinalizeDialogOpen] = useState<boolean>(false);
 
@@ -1769,6 +1774,80 @@ export function WeeklyReviewPage() {
           </Box>
         )}
       </Card>
+
+      {/* 8.5. WEEK'S VOICE REFLECTIONS REEL */}
+      {Array.isArray((data as any)?.voiceNotes) && (data as any).voiceNotes.length > 0 && (
+        <Card variant="outlined" sx={{ p: 3, borderRadius: 3, borderColor: 'rgba(168, 85, 247, 0.35)' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <MicRoundedIcon sx={{ color: '#a855f7', fontSize: 24 }} />
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  Week&apos;s Voice Reflections ({(data as any).voiceNotes.length})
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                  Listen back to your raw in-trade &amp; post-trade voice notes from this week
+                </Typography>
+              </Box>
+            </Box>
+
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Button
+                size="small"
+                variant={weeklyReelIndex !== null ? 'contained' : 'outlined'}
+                color="secondary"
+                startIcon={weeklyReelIndex !== null ? <StopCircleOutlinedIcon /> : <PlayCircleOutlineRoundedIcon />}
+                onClick={() =>
+                  setWeeklyReelIndex((prev) => (prev !== null ? null : 0))
+                }
+                sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700, fontSize: '0.75rem' }}
+              >
+                {weeklyReelIndex !== null
+                  ? `Stop Reel (${weeklyReelIndex + 1}/${(data as any).voiceNotes.length})`
+                  : 'Play Weekly Reel'}
+              </Button>
+              <Button
+                component={RouterLink}
+                to="/voice-notes"
+                size="small"
+                variant="text"
+                endIcon={<OpenInNewRoundedIcon sx={{ fontSize: 14 }} />}
+                sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.75rem', color: '#a855f7' }}
+              >
+                Open Voice Vault
+              </Button>
+            </Box>
+          </Box>
+
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            {((data as any).voiceNotes as any[]).map((vn, idx) => (
+              <VoiceNoteCard
+                key={vn.id}
+                voiceNote={vn}
+                compact
+                isActiveReel={weeklyReelIndex === idx}
+                onReelEnded={
+                  weeklyReelIndex === idx
+                    ? () => {
+                        if (idx + 1 < (data as any).voiceNotes.length) {
+                          setWeeklyReelIndex(idx + 1);
+                        } else {
+                          setWeeklyReelIndex(null);
+                          toast.success('Finished weekly voice reflections reel.');
+                        }
+                      }
+                    : undefined
+                }
+                onRetryTranscribe={async (vnId) => {
+                  await api.voiceNotes.retryTranscribe(vnId);
+                  refetch();
+                  toast.success('Transcription refreshed.');
+                }}
+              />
+            ))}
+          </Box>
+        </Card>
+      )}
 
       {/* 9. REFLECTION NOTES */}
       <Card variant="outlined" sx={{ p: 3, borderRadius: 3 }}>

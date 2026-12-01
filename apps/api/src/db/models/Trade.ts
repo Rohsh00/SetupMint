@@ -244,6 +244,7 @@ export interface ITradeDoc extends Document {
   customLadderRules?: ICustomLadderRules;
   executedLadderSteps?: string[];
   screenshotIds: mongoose.Types.ObjectId[];
+  voiceNoteCount?: number;
   aiAnalysis?: ITradeAiAnalysis;
   auditLog: Array<{
     action: string;
@@ -601,6 +602,7 @@ const TradeSchema = new Schema<ITradeDoc>(
     ],
 
     screenshotIds: [{ type: Schema.Types.ObjectId, ref: 'Attachment' }],
+    voiceNoteCount: { type: Number, default: 0, index: true },
     customLadderRules: { type: Schema.Types.Mixed },
     executedLadderSteps: [{ type: String }],
     aiAnalysis: {

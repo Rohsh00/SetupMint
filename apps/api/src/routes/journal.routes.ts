@@ -6,6 +6,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateDateParam } from '../middleware/validate.js';
 import { AccountScopeService, resolveAccountContext } from '../services/account-scope.service.js';
 import { AiCoachService } from '../services/ai-coach.service.js';
+import { VoiceNoteService } from '../services/voice-note.service.js';
 import Decimal from 'decimal.js';
 
 export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
@@ -96,6 +97,16 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     // Build day items
     const days: any[] = [];
     const numDays = new Date(year, month, 0).getDate();
+    const isAllAccountsScope = scope.mode === 'ALL' && !req.query.accountId && !req.query.account;
+    const monthStartStr = `${currentYM}-01`;
+    const monthEndStr = `${currentYM}-${numDays < 10 ? `0${numDays}` : `${numDays}`}`;
+    const voiceCountsByDate = await VoiceNoteService.getVoiceNoteCountsByDate({
+      userId: req.user!.id,
+      startDate: monthStartStr,
+      endDate: monthEndStr,
+      accountIds: accountCtx.accountIds,
+      isAllAccountsScope,
+    });
 
     for (let d = 1; d <= numDays; d++) {
       const dayFormatted = d < 10 ? `0${d}` : `${d}`;
@@ -119,6 +130,7 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         tradesCount: dayData.tradesCount,
         winCount: dayData.winCount,
         lossCount: dayData.lossCount,
+        voiceNotesCount: voiceCountsByDate.get(dateStr) || 0,
         hasJournal: !!journalEntry,
         disciplineRating: journalEntry?.disciplineRating,
         marketBias: journalEntry?.marketBias,
@@ -230,6 +242,13 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     }));
 
     const prefill = calculateDailySessionSummary(date, tradeSummaries, scopedRisk.riskSettings);
+    const isAllAccountsScope = scope.mode === 'ALL' && !req.query.accountId && !req.query.account;
+    const voiceNotes = await VoiceNoteService.getVoiceNotesForDate({
+      userId: req.user!.id,
+      date,
+      accountIds: accountCtx.accountIds,
+      isAllAccountsScope,
+    });
 
     return reply.send({
       success: true,
@@ -237,6 +256,7 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         date,
         journal: scopedJournal,
         trades,
+        voiceNotes,
         summary: {
           tradesCount: trades.length,
           netPnL: accountCtx.isMultiCurrency ? 0 : Number(totalNetPnL.toFixed(2)),

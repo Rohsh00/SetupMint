@@ -64,6 +64,7 @@ import { useAccountScope, useAccountCapabilities } from '../context/AccountScope
 import { resolveAccountUiCapabilities } from '@tradevault/financial-engine';
 import { TradeFormModal } from '../components/trades/TradeFormModal.js';
 import { TradeScreenshotGallery } from '../components/trades/attachments/TradeScreenshotGallery.js';
+import { TradeVoiceReflectionsSection } from '../components/voice/TradeVoiceReflectionsSection.js';
 import { TradeInteractiveChart } from '../components/trades/TradeInteractiveChart.js';
 import { TradeAiCopilotPanel } from '../components/trades/TradeAiCopilotPanel.js';
 import { QuickCloseTradeDialog } from '../components/trades/QuickCloseTradeDialog.js';
@@ -2843,10 +2844,24 @@ export function TradeDetailPage() {
 
 
 
+      {/* Dedicated Trade Voice Reflections Section */}
+      <TradeVoiceReflectionsSection
+        tradeId={id!}
+        accountId={trade.accountId}
+        symbol={trade.symbol}
+        direction={trade.direction}
+        status={trade.status}
+        readOnly={caps.isArchived}
+      />
+
       {/* Chart Screenshots & Visual Review Gallery */}
       <TradeScreenshotGallery
         tradeId={id!}
-        attachments={trade.attachments || []}
+        attachments={(trade.attachments || []).filter(
+          (a: any) =>
+            a.category !== 'VOICE_NOTE' &&
+            !String(a.mimeType || '').toLowerCase().startsWith('audio/')
+        )}
         symbol={trade.symbol}
         isMt5Trade={isMt5Trade}
         onCaptureMt5={() => captureMt5ScreenshotMutation.mutate()}

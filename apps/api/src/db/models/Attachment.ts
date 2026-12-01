@@ -12,18 +12,38 @@ export interface IAttachmentChartMetaDoc {
   isStale?: boolean;
 }
 
+export interface IAttachmentVoiceMetaDoc {
+  durationSeconds?: number;
+  source?: 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD';
+  recordedPhase?: 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY';
+  transcript?: string;
+  transcriptionStatus?: 'COMPLETED' | 'FAILED' | 'PENDING';
+  transcriptionError?: string;
+  emotionalState?: string;
+  disciplineScore?: number;
+  lessonsLearned?: string;
+  identifiedMistakes?: string[];
+  isPinned?: boolean;
+  title?: string;
+  tags?: string[];
+  journalDate?: string;
+  modelUsed?: string;
+}
+
 export interface IAttachmentDoc extends Document {
   userId: mongoose.Types.ObjectId;
+  accountId?: mongoose.Types.ObjectId;
   tradeId?: mongoose.Types.ObjectId;
   originalName: string;
   storedFilename: string;
   mimeType: string;
   sizeBytes: number;
-  category: 'SETUP' | 'ENTRY' | 'EXIT' | 'REVIEW' | 'OTHER' | 'BEFORE_ENTRY' | 'ANNOTATED' | 'ATTACHMENT' | 'AUTO_CHART';
+  category: 'SETUP' | 'ENTRY' | 'EXIT' | 'REVIEW' | 'OTHER' | 'BEFORE_ENTRY' | 'ANNOTATED' | 'ATTACHMENT' | 'AUTO_CHART' | 'VOICE_NOTE';
   description?: string;
   timeframe?: string;
   chartTimestamp?: string;
   chartMeta?: IAttachmentChartMetaDoc;
+  voiceMeta?: IAttachmentVoiceMetaDoc;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -34,6 +54,11 @@ const AttachmentSchema = new Schema<IAttachmentDoc>(
       type: Schema.Types.ObjectId,
       ref: 'User',
       required: true,
+      index: true,
+    },
+    accountId: {
+      type: Schema.Types.ObjectId,
+      ref: 'TradingAccount',
       index: true,
     },
     tradeId: {
@@ -47,7 +72,7 @@ const AttachmentSchema = new Schema<IAttachmentDoc>(
     sizeBytes: { type: Number, required: true },
     category: {
       type: String,
-      enum: ['SETUP', 'ENTRY', 'EXIT', 'REVIEW', 'OTHER', 'BEFORE_ENTRY', 'ANNOTATED', 'ATTACHMENT', 'AUTO_CHART'],
+      enum: ['SETUP', 'ENTRY', 'EXIT', 'REVIEW', 'OTHER', 'BEFORE_ENTRY', 'ANNOTATED', 'ATTACHMENT', 'AUTO_CHART', 'VOICE_NOTE'],
       default: 'ENTRY',
     },
     description: { type: String },
@@ -64,6 +89,23 @@ const AttachmentSchema = new Schema<IAttachmentDoc>(
       settingsSource: { type: String },
       isStale: { type: Boolean, default: false },
     },
+    voiceMeta: {
+      durationSeconds: { type: Number, default: 0 },
+      source: { type: String, enum: ['TELEGRAM', 'WEB_MIC', 'UPLOAD'], default: 'TELEGRAM' },
+      recordedPhase: { type: String, enum: ['PRE_TRADE', 'IN_TRADE', 'POST_TRADE', 'DAILY'], default: 'POST_TRADE' },
+      transcript: { type: String },
+      transcriptionStatus: { type: String, enum: ['COMPLETED', 'FAILED', 'PENDING'], default: 'PENDING' },
+      transcriptionError: { type: String },
+      emotionalState: { type: String },
+      disciplineScore: { type: Number },
+      lessonsLearned: { type: String },
+      identifiedMistakes: [{ type: String }],
+      isPinned: { type: Boolean, default: false },
+      title: { type: String },
+      tags: [{ type: String }],
+      journalDate: { type: String },
+      modelUsed: { type: String },
+    },
   },
   { timestamps: true }
 );
@@ -71,6 +113,9 @@ const AttachmentSchema = new Schema<IAttachmentDoc>(
 AttachmentSchema.index({ userId: 1, tradeId: 1 });
 AttachmentSchema.index({ tradeId: 1, category: 1 });
 AttachmentSchema.index({ tradeId: 1, category: 1, timeframe: 1 });
+AttachmentSchema.index({ userId: 1, category: 1, createdAt: -1 });
+AttachmentSchema.index({ userId: 1, accountId: 1, category: 1, createdAt: -1 });
+AttachmentSchema.index({ userId: 1, 'voiceMeta.journalDate': 1 });
 
 export const Attachment = mongoose.model<IAttachmentDoc>('Attachment', AttachmentSchema);
 

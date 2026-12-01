@@ -83,6 +83,7 @@ import { LiveScalingLadder } from './LiveScalingLadder.js';
 import { LiveUnifiedPriceLadder } from './LiveUnifiedPriceLadder.js';
 import { ExecuteLadderStepDialog } from './ExecuteLadderStepDialog.js';
 import { LiveCustomRulesDialog } from './LiveCustomRulesDialog.js';
+import { VoiceRecorderButton } from '../../voice/VoiceRecorderButton.js';
 import { LivePriceGauge } from './LivePriceGauge.js';
 import { LiveSparkline } from './LiveSparkline.js';
 import { LiveOptionsGreeksCard } from './LiveOptionsGreeksCard.js';
@@ -3615,6 +3616,17 @@ export function LiveOpenTradeWatcher({
 
                           {/* Top-Right Quick Expand / Open Trade Detail Controls */}
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto' }}>
+                            <VoiceRecorderButton
+                              tradeId={pos.tradeId}
+                              defaultPhase="IN_TRADE"
+                              tradeLabel={`${pos.symbol} ${pos.direction}`}
+                              variant="icon"
+                              buttonLabel="Record Live In-Trade Voice Thought"
+                              onCreated={() => {
+                                queryClient.invalidateQueries({ queryKey: ['voice-notes'] });
+                                queryClient.invalidateQueries({ queryKey: ['trades'] });
+                              }}
+                            />
                             <Tooltip title="Open full trade review" arrow>
                               <IconButton
                                 size="small"

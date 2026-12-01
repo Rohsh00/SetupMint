@@ -1,0 +1,799 @@
+/**
+ * SetupMint - Unified Voice Notes Service
+ *
+ * Single source of truth for storing, querying, linking, re-transcribing,
+ * and managing voice notes across Trades, Daily Journals, Weekly Reviews,
+ * Telegram, and the central Voice Vault (/voice-notes).
+ */
+
+import crypto from 'crypto';
+import mongoose from 'mongoose';
+import type {
+  IVoiceNote,
+  IVoiceNotesListResponse,
+  IVoiceNotesSummary,
+  VoiceNotePhase,
+  VoiceNoteSource,
+  VoiceTranscriptionStatus,
+} from '@tradevault/shared';
+import { Attachment, Trade, TradingAccount, IAttachmentDoc } from '../db/models/index.js';
+import { getStorage } from '../storage/index.js';
+import { AiVoiceJournalService } from './ai-voice-journal.service.js';
+
+const PLACEHOLDER_TRANSCRIPT = 'Voice reflection recorded.';
+
+export function isVoiceAttachmentDoc(att: any): boolean {
+  if (!att) return false;
+  if (att.category === 'VOICE_NOTE') return true;
+  if (typeof att.mimeType === 'string' && att.mimeType.toLowerCase().startsWith('audio/')) return true;
+  if (typeof att.originalName === 'string' && /\.(oga|ogg|mp3|wav|m4a|aac|webm)$/i.test(att.originalName)) {
+    return true;
+  }
+  return false;
+}
+
+export function getVoiceAttachmentMongoCondition() {
+  return {
+    $or: [
+      { category: 'VOICE_NOTE' },
+      { mimeType: { $regex: /^audio\//i } },
+      { originalName: { $regex: /\.(oga|ogg|mp3|wav|m4a|aac)$/i } },
+    ],
+  };
+}
+
+function parseDurationFromDescription(desc?: string): number {
+  if (!desc) return 0;
+  const match = desc.match(/\((\d+)\s*s\)/i);
+  return match ? Number(match[1]) || 0 : 0;
+}
+
+function extFromMime(mimeType: string, fallback = '.webm'): string {
+  const base = (mimeType || '').split(';')[0].trim().toLowerCase();
+  if (base === 'audio/ogg' || base === 'audio/oga' || base === 'audio/opus') return '.oga';
+  if (base === 'audio/mpeg' || base === 'audio/mp3') return '.mp3';
+  if (base === 'audio/mp4' || base === 'audio/m4a' || base === 'audio/x-m4a') return '.m4a';
+  if (base === 'audio/wav' || base === 'audio/x-wav') return '.wav';
+  if (base === 'audio/aac') return '.aac';
+  if (base === 'audio/webm' || base === 'video/webm') return '.webm';
+  return fallback;
+}
+
+async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+export class VoiceNoteService {
+  /**
+   * Recomputes and persists the exact voiceNoteCount on a Trade document.
+   */
+  static async syncTradeVoiceNoteCount(tradeId: string | mongoose.Types.ObjectId): Promise<number> {
+    if (!tradeId || !mongoose.Types.ObjectId.isValid(tradeId)) return 0;
+    const tOid = typeof tradeId === 'string' ? new mongoose.Types.ObjectId(tradeId) : tradeId;
+    const count = await Attachment.countDocuments({
+      tradeId: tOid,
+      ...getVoiceAttachmentMongoCondition(),
+    });
+    await Trade.updateOne({ _id: tOid }, { $set: { voiceNoteCount: count } }).catch(() => {});
+    return count;
+  }
+
+  /**
+   * Formats a raw Attachment document + optional linked Trade & Account into an IVoiceNote.
+   */
+  static formatVoiceNote(
+    att: any,
+    tradeMap: Map<string, any>,
+    accountMap: Map<string, any>
+  ): IVoiceNote {
+    const id = att._id.toString();
+    const tradeIdStr = att.tradeId ? att.tradeId.toString() : undefined;
+    const trade = tradeIdStr ? tradeMap.get(tradeIdStr) : undefined;
+
+    const resolvedAccountId =
+      att.accountId?.toString() ||
+      (trade?.accountId?._id ? trade.accountId._id.toString() : trade?.accountId?.toString()) ||
+      undefined;
+    const account = resolvedAccountId ? accountMap.get(resolvedAccountId) : undefined;
+    const accountName = account?.name || trade?.accountId?.name || undefined;
+
+    const vm = att.voiceMeta || {};
+    const durationSeconds =
+      typeof vm.durationSeconds === 'number' && vm.durationSeconds > 0
+        ? vm.durationSeconds
+        : parseDurationFromDescription(att.description);
+
+    const source: VoiceNoteSource =
+      vm.source ||
+      (typeof att.description === 'string' && att.description.toLowerCase().includes('telegram')
+        ? 'TELEGRAM'
+        : 'WEB_MIC');
+
+    const recordedPhase: VoiceNotePhase =
+      vm.recordedPhase || (trade ? (trade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY');
+
+    const transcript = (vm.transcript || '').trim();
+    const hasRealTranscript = Boolean(transcript && transcript !== PLACEHOLDER_TRANSCRIPT);
+    const transcriptionStatus: VoiceTranscriptionStatus =
+      vm.transcriptionStatus || (hasRealTranscript ? 'COMPLETED' : 'FAILED');
+
+    const createdAtIso = att.createdAt ? new Date(att.createdAt).toISOString() : new Date().toISOString();
+    const updatedAtIso = att.updatedAt ? new Date(att.updatedAt).toISOString() : createdAtIso;
+    const journalDate =
+      vm.journalDate ||
+      (trade?.tradeDate ? new Date(trade.tradeDate).toISOString().slice(0, 10) : createdAtIso.slice(0, 10));
+
+    return {
+      id,
+      userId: att.userId.toString(),
+      accountId: resolvedAccountId,
+      accountName,
+      tradeId: tradeIdStr,
+      trade: trade
+        ? {
+            id: trade._id.toString(),
+            symbol: trade.symbol,
+            direction: trade.direction,
+            status: trade.status,
+            outcome: trade.calculated?.outcome,
+            netPnL: trade.calculated?.netPnL,
+            realizedRMultiple: trade.calculated?.realizedRMultiple,
+            currency: trade.currency || account?.baseCurrency,
+            tradeDate: trade.tradeDate ? new Date(trade.tradeDate).toISOString().slice(0, 10) : undefined,
+            entryTime: trade.entryTime ? new Date(trade.entryTime).toISOString() : undefined,
+            strategyName: trade.strategyId?.name || trade.strategyName,
+            accountId: resolvedAccountId,
+            accountName,
+          }
+        : null,
+      originalName: att.originalName,
+      mimeType: att.mimeType,
+      sizeBytes: att.sizeBytes,
+      streamUrl: `/api/v1/attachments/${id}/stream`,
+      downloadUrl: `/api/v1/attachments/${id}/download`,
+      description: att.description,
+      durationSeconds,
+      source,
+      recordedPhase,
+      transcript: transcript || PLACEHOLDER_TRANSCRIPT,
+      transcriptionStatus,
+      transcriptionError: vm.transcriptionError,
+      emotionalState: vm.emotionalState || trade?.psychology?.emotionAfter || undefined,
+      disciplineScore:
+        typeof vm.disciplineScore === 'number'
+          ? vm.disciplineScore
+          : typeof trade?.psychology?.disciplineScore === 'number'
+          ? trade.psychology.disciplineScore
+          : undefined,
+      lessonsLearned: vm.lessonsLearned || undefined,
+      identifiedMistakes: Array.isArray(vm.identifiedMistakes) ? vm.identifiedMistakes : [],
+      isPinned: Boolean(vm.isPinned),
+      title: vm.title || undefined,
+      tags: Array.isArray(vm.tags) ? vm.tags : [],
+      journalDate,
+      modelUsed: vm.modelUsed,
+      createdAt: createdAtIso,
+      updatedAt: updatedAtIso,
+    };
+  }
+
+  /**
+   * Hydrates an array of Attachment docs with their linked Trades & Accounts into IVoiceNote[].
+   */
+  static async hydrateVoiceNotes(userId: string | mongoose.Types.ObjectId, docs: any[]): Promise<IVoiceNote[]> {
+    if (!docs || docs.length === 0) return [];
+    const uId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
+
+    const tradeIds = Array.from(
+      new Set(docs.map((d) => (d.tradeId ? d.tradeId.toString() : null)).filter(Boolean))
+    ).map((id) => new mongoose.Types.ObjectId(id!));
+
+    const [trades, accounts] = await Promise.all([
+      tradeIds.length > 0
+        ? Trade.find({ _id: { $in: tradeIds }, userId: uId })
+            .select(
+              'symbol direction status calculated.outcome calculated.netPnL calculated.realizedRMultiple currency tradeDate entryTime strategyId strategyName accountId psychology.emotionAfter psychology.disciplineScore'
+            )
+            .populate('strategyId', 'name')
+            .lean()
+        : Promise.resolve([]),
+      TradingAccount.find({ userId: uId }).select('name baseCurrency broker').lean(),
+    ]);
+
+    const tradeMap = new Map<string, any>();
+    for (const t of trades) tradeMap.set(t._id.toString(), t);
+
+    const accountMap = new Map<string, any>();
+    for (const a of accounts) accountMap.set(a._id.toString(), a);
+
+    return docs.map((d) => this.formatVoiceNote(d, tradeMap, accountMap));
+  }
+
+  /**
+   * Lists voice notes for the Voice Vault hub with account-scope isolation,
+   * full-text search, multi-facet filtering, summary stats, and pagination.
+   */
+  static async listVoiceNotes(params: {
+    userId: string | mongoose.Types.ObjectId;
+    accountIds?: mongoose.Types.ObjectId[];
+    isAllAccountsScope?: boolean;
+    tradeId?: string;
+    symbol?: string;
+    emotion?: string;
+    source?: string;
+    phase?: string;
+    outcome?: string;
+    pinnedOnly?: boolean;
+    needsReviewOnly?: boolean;
+    search?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<IVoiceNotesListResponse> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const baseFilter: any = {
+      userId: uId,
+      ...getVoiceAttachmentMongoCondition(),
+    };
+
+    if (params.tradeId && mongoose.Types.ObjectId.isValid(params.tradeId)) {
+      baseFilter.tradeId = new mongoose.Types.ObjectId(params.tradeId);
+    }
+
+    if (params.startDate || params.endDate) {
+      const dateCond: any = {};
+      if (params.startDate) dateCond.$gte = new Date(`${params.startDate}T00:00:00.000Z`);
+      if (params.endDate) dateCond.$lte = new Date(`${params.endDate}T23:59:59.999Z`);
+      baseFilter.createdAt = dateCond;
+    }
+
+    // Fetch matching voice attachments sorted newest first (pinned sorting handled cleanly or chronological)
+    const rawDocs = await Attachment.find(baseFilter).sort({ createdAt: -1 }).lean();
+    let hydrated = await this.hydrateVoiceNotes(uId, rawDocs);
+
+    // Account Scope filter:
+    // - If specific account(s) are selected (not ALL), include notes belonging to those accountIds
+    //   OR standalone daily notes with no accountId when user isn't filtering strictly to a trade.
+    if (Array.isArray(params.accountIds) && params.accountIds.length > 0 && !params.isAllAccountsScope) {
+      const allowedSet = new Set(params.accountIds.map((id) => id.toString()));
+      hydrated = hydrated.filter((vn) => {
+        if (vn.accountId) return allowedSet.has(vn.accountId);
+        // Keep unlinked general daily notes only if they have no accountId
+        return !vn.tradeId;
+      });
+    }
+
+    // Compute scoped summary BEFORE narrow UI facet filters so KPIs reflect the account/date scope
+    const emotionCounts = new Map<string, number>();
+    let pinnedCount = 0;
+    let unlinkedCount = 0;
+    let failedTranscriptionCount = 0;
+    let winCount = 0;
+    let lossCount = 0;
+    let openCount = 0;
+    let dailyCount = 0;
+
+    for (const vn of hydrated) {
+      if (vn.isPinned) pinnedCount++;
+      if (!vn.tradeId) {
+        unlinkedCount++;
+        dailyCount++;
+      } else if (vn.trade) {
+        if (vn.trade.status === 'OPEN') openCount++;
+        else if (vn.trade.outcome === 'WIN') winCount++;
+        else if (vn.trade.outcome === 'LOSS') lossCount++;
+      }
+      if (vn.transcriptionStatus === 'FAILED') failedTranscriptionCount++;
+      if (vn.emotionalState) {
+        const key = vn.emotionalState.toUpperCase();
+        emotionCounts.set(key, (emotionCounts.get(key) || 0) + 1);
+      }
+    }
+
+    const emotionBreakdown = Array.from(emotionCounts.entries())
+      .map(([emotion, count]) => ({ emotion, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const summary: IVoiceNotesSummary = {
+      totalCount: hydrated.length,
+      pinnedCount,
+      unlinkedCount,
+      failedTranscriptionCount,
+      topEmotion: emotionBreakdown.length > 0 ? emotionBreakdown[0].emotion : null,
+      winCount,
+      lossCount,
+      openCount,
+      dailyCount,
+      emotionBreakdown,
+    };
+
+    // Apply narrow facet filters
+    let filtered = hydrated;
+
+    if (params.symbol) {
+      const symLower = params.symbol.trim().toLowerCase();
+      filtered = filtered.filter((vn) => vn.trade?.symbol?.toLowerCase().includes(symLower));
+    }
+
+    if (params.emotion) {
+      const emo = params.emotion.trim().toUpperCase();
+      filtered = filtered.filter((vn) => (vn.emotionalState || '').toUpperCase() === emo);
+    }
+
+    if (params.source) {
+      const src = params.source.trim().toUpperCase();
+      filtered = filtered.filter((vn) => vn.source === src);
+    }
+
+    if (params.phase) {
+      const ph = params.phase.trim().toUpperCase();
+      filtered = filtered.filter((vn) => vn.recordedPhase === ph);
+    }
+
+    if (params.outcome) {
+      const out = params.outcome.trim().toUpperCase();
+      if (out === 'UNLINKED' || out === 'DAILY') {
+        filtered = filtered.filter((vn) => !vn.tradeId);
+      } else if (out === 'OPEN') {
+        filtered = filtered.filter((vn) => vn.trade?.status === 'OPEN');
+      } else {
+        filtered = filtered.filter((vn) => vn.trade?.outcome === out);
+      }
+    }
+
+    if (params.pinnedOnly) {
+      filtered = filtered.filter((vn) => vn.isPinned);
+    }
+
+    if (params.needsReviewOnly) {
+      filtered = filtered.filter((vn) => !vn.tradeId || vn.transcriptionStatus === 'FAILED');
+    }
+
+    if (params.search && params.search.trim()) {
+      const q = params.search.trim().toLowerCase();
+      filtered = filtered.filter((vn) => {
+        const hay = [
+          vn.title,
+          vn.transcript,
+          vn.lessonsLearned,
+          vn.description,
+          vn.emotionalState,
+          vn.trade?.symbol,
+          vn.trade?.strategyName,
+          ...(vn.identifiedMistakes || []),
+          ...(vn.tags || []),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    const page = Math.max(1, Number(params.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(params.limit) || 30));
+    const totalCount = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const startIdx = (page - 1) * limit;
+    const paginated = filtered.slice(startIdx, startIdx + limit);
+
+    return {
+      voiceNotes: paginated,
+      summary,
+      pagination: {
+        page,
+        limit,
+        totalCount,
+        totalPages,
+      },
+    };
+  }
+
+  /**
+   * Returns all voice notes for a specific calendar date (YYYY-MM-DD) within account scope.
+   */
+  static async getVoiceNotesForDate(params: {
+    userId: string | mongoose.Types.ObjectId;
+    date: string;
+    accountIds?: mongoose.Types.ObjectId[];
+    isAllAccountsScope?: boolean;
+  }): Promise<IVoiceNote[]> {
+    const res = await this.listVoiceNotes({
+      userId: params.userId,
+      accountIds: params.accountIds,
+      isAllAccountsScope: params.isAllAccountsScope,
+      limit: 100,
+    });
+    return res.voiceNotes.filter(
+      (vn) => vn.journalDate === params.date || vn.createdAt.slice(0, 10) === params.date
+    );
+  }
+
+  /**
+   * Returns voice note counts grouped by YYYY-MM-DD for a month or date range (for Journal Calendar dots).
+   */
+  static async getVoiceNoteCountsByDate(params: {
+    userId: string | mongoose.Types.ObjectId;
+    startDate: string;
+    endDate: string;
+    accountIds?: mongoose.Types.ObjectId[];
+    isAllAccountsScope?: boolean;
+  }): Promise<Map<string, number>> {
+    const res = await this.listVoiceNotes({
+      userId: params.userId,
+      accountIds: params.accountIds,
+      isAllAccountsScope: params.isAllAccountsScope,
+      limit: 100,
+    });
+    const counts = new Map<string, number>();
+    for (const vn of res.voiceNotes) {
+      const d = vn.journalDate || vn.createdAt.slice(0, 10);
+      if (d >= params.startDate && d <= params.endDate) {
+        counts.set(d, (counts.get(d) || 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * Returns voice notes within an inclusive YYYY-MM-DD range (for Weekly Review).
+   */
+  static async getVoiceNotesForDateRange(params: {
+    userId: string | mongoose.Types.ObjectId;
+    startDate: string;
+    endDate: string;
+    accountIds?: mongoose.Types.ObjectId[];
+    isAllAccountsScope?: boolean;
+  }): Promise<IVoiceNote[]> {
+    const res = await this.listVoiceNotes({
+      userId: params.userId,
+      accountIds: params.accountIds,
+      isAllAccountsScope: params.isAllAccountsScope,
+      limit: 100,
+    });
+    return res.voiceNotes.filter((vn) => {
+      const d = vn.journalDate || vn.createdAt.slice(0, 10);
+      return d >= params.startDate && d <= params.endDate;
+    });
+  }
+
+  /**
+   * Creates a new voice note: stores audio in Cloudflare R2, creates Attachment(category='VOICE_NOTE'),
+   * links to Trade (if specified) & syncs voiceNoteCount, runs AI transcription & sentiment analysis,
+   * and returns the hydrated IVoiceNote.
+   */
+  static async createVoiceNote(params: {
+    userId: string | mongoose.Types.ObjectId;
+    audioBuffer: Buffer;
+    mimeType: string;
+    originalName?: string;
+    durationSeconds?: number;
+    source: VoiceNoteSource;
+    recordedPhase?: VoiceNotePhase;
+    tradeId?: string | mongoose.Types.ObjectId;
+    accountId?: string | mongoose.Types.ObjectId;
+    title?: string;
+    caption?: string;
+    tags?: string[];
+    skipAi?: boolean;
+  }): Promise<IVoiceNote> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+
+    let linkedTrade: any = null;
+    if (params.tradeId && mongoose.Types.ObjectId.isValid(params.tradeId)) {
+      linkedTrade = await Trade.findOne({ _id: params.tradeId, userId: uId });
+    }
+
+    const resolvedAccountId =
+      linkedTrade?.accountId ||
+      (params.accountId && mongoose.Types.ObjectId.isValid(params.accountId)
+        ? new mongoose.Types.ObjectId(params.accountId)
+        : undefined);
+
+    const ext = extFromMime(params.mimeType);
+    const safeFilename = `voice_${linkedTrade ? linkedTrade._id.toString() : uId.toString()}_${Date.now()}_${crypto
+      .randomBytes(4)
+      .toString('hex')}${ext}`;
+
+    const storage = getStorage();
+    await storage.save(safeFilename, params.audioBuffer, params.mimeType);
+
+    const durationSeconds = Math.max(0, Math.round(Number(params.durationSeconds) || 0));
+    const durationText = durationSeconds > 0 ? `${durationSeconds}s` : 'Audio';
+    const sourceLabel =
+      params.source === 'TELEGRAM' ? 'Telegram' : params.source === 'UPLOAD' ? 'Upload' : 'Web Mic';
+
+    const recordedPhase: VoiceNotePhase =
+      params.recordedPhase || (linkedTrade ? (linkedTrade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY');
+
+    const journalDate = linkedTrade?.tradeDate
+      ? new Date(linkedTrade.tradeDate).toISOString().slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+    let attachment: IAttachmentDoc;
+    try {
+      attachment = await Attachment.create({
+        userId: uId,
+        accountId: resolvedAccountId,
+        tradeId: linkedTrade?._id,
+        originalName: params.originalName || `voice-reflection-${Date.now()}${ext}`,
+        storedFilename: safeFilename,
+        mimeType: params.mimeType,
+        sizeBytes: params.audioBuffer.length,
+        category: 'VOICE_NOTE',
+        description: `🎙️ Voice Reflection (${durationText}) recorded via ${sourceLabel}`,
+        voiceMeta: {
+          durationSeconds,
+          source: params.source,
+          recordedPhase,
+          transcript: params.caption?.trim() || '',
+          transcriptionStatus: params.skipAi ? 'COMPLETED' : 'PENDING',
+          title: params.title?.trim() || undefined,
+          tags: Array.isArray(params.tags) ? params.tags : [],
+          journalDate,
+          isPinned: false,
+        },
+      });
+    } catch (dbErr) {
+      await storage.delete(safeFilename).catch(() => {});
+      throw dbErr;
+    }
+
+    if (linkedTrade) {
+      if (!linkedTrade.screenshotIds.some((id: any) => id.toString() === attachment._id.toString())) {
+        linkedTrade.screenshotIds.push(attachment._id as any);
+      }
+      const timeIST = new Date().toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const noteText = `[${timeIST} IST] 🎙️ Voice Note (${durationText}) recorded via ${sourceLabel}.`;
+      if (!linkedTrade.psychology) linkedTrade.psychology = {} as any;
+      const existingNotes = linkedTrade.psychology.notes || '';
+      linkedTrade.psychology.notes = existingNotes ? `${existingNotes}\n${noteText}` : noteText;
+
+      linkedTrade.auditLog.push({
+        action: 'VOICE_REFLECTION_ATTACHED',
+        timestamp: new Date(),
+        details: {
+          attachmentId: attachment._id.toString(),
+          duration: durationSeconds,
+          sizeBytes: params.audioBuffer.length,
+          source: params.source,
+        },
+        changedBy: params.source === 'TELEGRAM' ? 'telegram' : 'user',
+      });
+      await linkedTrade.save();
+      await this.syncTradeVoiceNoteCount(linkedTrade._id);
+    }
+
+    if (!params.skipAi) {
+      try {
+        const aiResult = await AiVoiceJournalService.processVoiceMessage({
+          userId: uId,
+          audioBuffer: params.audioBuffer,
+          mimeType: params.mimeType,
+          caption: params.caption,
+          tradeId: linkedTrade?._id,
+        });
+
+        attachment.voiceMeta = {
+          ...(attachment.voiceMeta || {}),
+          durationSeconds,
+          source: params.source,
+          recordedPhase,
+          transcript: aiResult.transcription,
+          transcriptionStatus: aiResult.transcriptionStatus,
+          transcriptionError: aiResult.transcriptionError,
+          emotionalState: aiResult.emotionalState,
+          disciplineScore: aiResult.disciplineScore,
+          lessonsLearned: aiResult.lessonsLearned,
+          identifiedMistakes: aiResult.identifiedMistakes,
+          journalDate,
+          modelUsed: aiResult.modelUsed,
+          title: params.title?.trim() || attachment.voiceMeta?.title,
+          tags: Array.isArray(params.tags) ? params.tags : attachment.voiceMeta?.tags || [],
+          isPinned: Boolean(attachment.voiceMeta?.isPinned),
+        };
+        attachment.markModified('voiceMeta');
+        await attachment.save();
+      } catch (aiErr: any) {
+        attachment.voiceMeta = {
+          ...(attachment.voiceMeta || {}),
+          transcriptionStatus: 'FAILED',
+          transcriptionError: aiErr?.message || 'AI transcription error',
+        };
+        attachment.markModified('voiceMeta');
+        await attachment.save();
+      }
+    }
+
+    const hydrated = await this.hydrateVoiceNotes(uId, [attachment.toObject()]);
+    return hydrated[0];
+  }
+
+  /**
+   * Updates voice note metadata (title, transcript, lessons, emotion, discipline, pin, tags, phase)
+   * and cleanly supports linking / re-linking / unlinking a Trade.
+   */
+  static async updateVoiceNote(params: {
+    userId: string | mongoose.Types.ObjectId;
+    id: string;
+    patch: {
+      title?: string;
+      transcript?: string;
+      lessonsLearned?: string;
+      emotionalState?: string;
+      disciplineScore?: number;
+      identifiedMistakes?: string[];
+      recordedPhase?: VoiceNotePhase;
+      isPinned?: boolean;
+      tags?: string[];
+      tradeId?: string | null;
+    };
+  }): Promise<IVoiceNote | null> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const att = await Attachment.findOne({ _id: params.id, userId: uId });
+    if (!att) return null;
+
+    const oldTradeId = att.tradeId ? att.tradeId.toString() : null;
+    let newTradeId = oldTradeId;
+
+    if (params.patch.tradeId !== undefined) {
+      if (params.patch.tradeId === null || params.patch.tradeId === '') {
+        newTradeId = null;
+        att.tradeId = undefined;
+      } else if (mongoose.Types.ObjectId.isValid(params.patch.tradeId)) {
+        const targetTrade = await Trade.findOne({ _id: params.patch.tradeId, userId: uId });
+        if (!targetTrade) {
+          throw new Error('TARGET_TRADE_NOT_FOUND');
+        }
+        newTradeId = targetTrade._id.toString();
+        att.tradeId = targetTrade._id as any;
+        att.accountId = targetTrade.accountId as any;
+      }
+    }
+
+    // Ensure upgraded category
+    att.category = 'VOICE_NOTE';
+    const vm = { ...(att.voiceMeta || {}) };
+
+    if (params.patch.title !== undefined) vm.title = params.patch.title.trim() || undefined;
+    if (params.patch.transcript !== undefined) {
+      vm.transcript = params.patch.transcript.trim();
+      if (vm.transcript && vm.transcript !== PLACEHOLDER_TRANSCRIPT) {
+        vm.transcriptionStatus = 'COMPLETED';
+        vm.transcriptionError = undefined;
+      }
+    }
+    if (params.patch.lessonsLearned !== undefined) vm.lessonsLearned = params.patch.lessonsLearned.trim();
+    if (params.patch.emotionalState !== undefined) vm.emotionalState = params.patch.emotionalState.toUpperCase().trim();
+    if (params.patch.disciplineScore !== undefined) {
+      const s = Number(params.patch.disciplineScore);
+      if (Number.isFinite(s)) vm.disciplineScore = Math.min(5, Math.max(1, Math.round(s)));
+    }
+    if (params.patch.identifiedMistakes !== undefined) vm.identifiedMistakes = params.patch.identifiedMistakes;
+    if (params.patch.recordedPhase !== undefined) vm.recordedPhase = params.patch.recordedPhase;
+    if (params.patch.isPinned !== undefined) vm.isPinned = Boolean(params.patch.isPinned);
+    if (params.patch.tags !== undefined) vm.tags = params.patch.tags;
+
+    att.voiceMeta = vm as any;
+    att.markModified('voiceMeta');
+    await att.save();
+
+    // Update Trade.screenshotIds & voiceNoteCount if trade link changed
+    if (oldTradeId !== newTradeId) {
+      if (oldTradeId) {
+        await Trade.updateOne({ _id: oldTradeId, userId: uId }, { $pull: { screenshotIds: att._id } });
+        await this.syncTradeVoiceNoteCount(oldTradeId);
+      }
+      if (newTradeId) {
+        await Trade.updateOne({ _id: newTradeId, userId: uId }, { $addToSet: { screenshotIds: att._id } });
+        await this.syncTradeVoiceNoteCount(newTradeId);
+      }
+    }
+
+    const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
+    return hydrated[0];
+  }
+
+  /**
+   * Streams the stored audio back from Cloudflare R2 and re-runs Gemini AI transcription.
+   */
+  static async retryTranscribe(params: {
+    userId: string | mongoose.Types.ObjectId;
+    id: string;
+  }): Promise<IVoiceNote | null> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const att = await Attachment.findOne({ _id: params.id, userId: uId });
+    if (!att) return null;
+
+    const storage = getStorage();
+    const stream = await storage.read(att.storedFilename);
+    const audioBuffer = await streamToBuffer(stream);
+
+    const aiResult = await AiVoiceJournalService.transcribeAudioBuffer({
+      userId: uId,
+      audioBuffer,
+      mimeType: att.mimeType,
+    });
+
+    att.category = 'VOICE_NOTE';
+    att.voiceMeta = {
+      ...(att.voiceMeta || {}),
+      transcript: aiResult.transcription,
+      transcriptionStatus: aiResult.transcriptionStatus,
+      transcriptionError: aiResult.transcriptionError,
+      emotionalState: aiResult.emotionalState,
+      disciplineScore: aiResult.disciplineScore,
+      lessonsLearned: aiResult.lessonsLearned,
+      identifiedMistakes: aiResult.identifiedMistakes,
+      modelUsed: aiResult.modelUsed,
+    };
+    att.markModified('voiceMeta');
+    await att.save();
+
+    // If linked to a trade and transcription succeeded, enrich the trade psychology too
+    if (att.tradeId && aiResult.transcriptionStatus === 'COMPLETED') {
+      const linkedTrade = await Trade.findOne({ _id: att.tradeId, userId: uId });
+      if (linkedTrade) {
+        if (!linkedTrade.psychology) linkedTrade.psychology = {} as any;
+        const timeIST = new Date().toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        const tradeNote = `[${timeIST} IST] 🎙️ **Voice Reflection (Re-transcribed):** "${aiResult.transcription}"\n• Sentiment: ${aiResult.emotionalState} | Lesson: ${aiResult.lessonsLearned}`;
+        const existingNotes = linkedTrade.psychology.notes || '';
+        linkedTrade.psychology.notes = existingNotes ? `${existingNotes}\n\n${tradeNote}` : tradeNote;
+        linkedTrade.psychology.emotionAfter = aiResult.emotionalState;
+        linkedTrade.psychology.disciplineScore = aiResult.disciplineScore;
+        linkedTrade.psychology.lessonsLearned = aiResult.lessonsLearned;
+        if (aiResult.identifiedMistakes.length > 0) {
+          linkedTrade.psychology.mistakes = Array.from(
+            new Set([...(linkedTrade.psychology.mistakes || []), ...aiResult.identifiedMistakes])
+          );
+        }
+        await linkedTrade.save();
+      }
+    }
+
+    const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
+    return hydrated[0];
+  }
+
+  /**
+   * Deletes a voice note cleanly from Cloudflare R2, Trade.screenshotIds, voiceNoteCount, and MongoDB.
+   */
+  static async deleteVoiceNote(params: {
+    userId: string | mongoose.Types.ObjectId;
+    id: string;
+  }): Promise<boolean> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const att = await Attachment.findOne({ _id: params.id, userId: uId });
+    if (!att) return false;
+
+    const storage = getStorage();
+    try {
+      await storage.delete(att.storedFilename);
+    } catch {
+      // Ignore missing object in R2 during cleanup
+    }
+
+    const linkedTradeId = att.tradeId;
+    await Attachment.deleteOne({ _id: att._id });
+
+    if (linkedTradeId) {
+      await Trade.updateOne({ _id: linkedTradeId, userId: uId }, { $pull: { screenshotIds: att._id } });
+      await this.syncTradeVoiceNoteCount(linkedTradeId);
+    }
+
+    return true;
+  }
+}

@@ -47,6 +47,7 @@ import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import MicRoundedIcon from '@mui/icons-material/MicRounded';
 
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
@@ -56,6 +57,7 @@ import { TradeFormModal } from '../components/trades/TradeFormModal.js';
 import { QuickCloseTradeDialog } from '../components/trades/QuickCloseTradeDialog.js';
 import { BatchAiAnalyzeDialog } from '../components/trades/BatchAiAnalyzeDialog.js';
 import { TradeInstrumentBadge } from '../components/trades/TradeInstrumentBadge.js';
+import { TradeVoiceBadgePopover } from '../components/voice/TradeVoiceBadgePopover.js';
 import { DateRangeFilter } from '../components/ui/DateRangeFilter.js';
 import { useDateRange } from '../context/DateRangeContext.js';
 import { useAccountScope, useAccountCapabilities } from '../context/AccountScopeContext.js';
@@ -93,6 +95,7 @@ export function TradesPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [strategyFilter, setStrategyFilter] = useState('');
   const [variantFilter, setVariantFilter] = useState('');
+  const [hasVoiceNotesFilter, setHasVoiceNotesFilter] = useState(false);
   const [sortBy, setSortBy] = useState('tradeDate');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
@@ -156,6 +159,7 @@ export function TradesPage() {
       statusFilter,
       strategyFilter,
       variantFilter,
+      hasVoiceNotesFilter,
       sortBy,
       sortOrder,
       startDate,
@@ -174,6 +178,7 @@ export function TradesPage() {
         status: statusFilter || undefined,
         strategyId: strategyFilter || undefined,
         variantKey: variantFilter || undefined,
+        hasVoiceNotes: hasVoiceNotesFilter ? true : undefined,
         sortBy,
         sortOrder,
         startDate,
@@ -307,7 +312,7 @@ export function TradesPage() {
   };
 
   const hasActiveFilters = Boolean(
-    search || directionFilter || outcomeFilter || statusFilter || assetClassFilter || strategyFilter || variantFilter
+    search || directionFilter || outcomeFilter || statusFilter || assetClassFilter || strategyFilter || variantFilter || hasVoiceNotesFilter
   );
 
   const clearFilters = () => {
@@ -318,6 +323,7 @@ export function TradesPage() {
     setAssetClassFilter('');
     setStrategyFilter('');
     setVariantFilter('');
+    setHasVoiceNotesFilter(false);
     setPage(1);
     toast.info('Filters reset.');
   };
@@ -583,6 +589,33 @@ export function TradesPage() {
               )}
             </Select>
           </FormControl>
+
+          {/* Voice Notes Filter Chip */}
+          <Chip
+            icon={<MicRoundedIcon sx={{ fontSize: '15px !important', color: hasVoiceNotesFilter ? '#fff !important' : '#a855f7 !important' }} />}
+            label="With Voice Notes"
+            clickable
+            onClick={() => {
+              setHasVoiceNotesFilter((prev) => !prev);
+              setPage(1);
+            }}
+            sx={{
+              height: 36,
+              borderRadius: 1.5,
+              fontWeight: 700,
+              fontSize: '0.78rem',
+              backgroundColor: hasVoiceNotesFilter
+                ? '#9333ea'
+                : isDark
+                ? 'rgba(168, 85, 247, 0.12)'
+                : 'rgba(147, 51, 234, 0.08)',
+              color: hasVoiceNotesFilter ? '#fff' : isDark ? '#d8b4fe' : '#6b21a8',
+              border: `1px solid ${hasVoiceNotesFilter ? '#9333ea' : 'rgba(168, 85, 247, 0.35)'}`,
+              '&:hover': {
+                backgroundColor: hasVoiceNotesFilter ? '#7e22ce' : 'rgba(168, 85, 247, 0.2)',
+              },
+            }}
+          />
 
           {hasActiveFilters && (
             <Button
@@ -1001,20 +1034,29 @@ export function TradesPage() {
                         {t.accountName}
                       </TableCell>
                       <TableCell sx={{ minWidth: 150 }}>
-                        <TradeInstrumentBadge
-                          trade={t}
-                          linkToTrade={true}
-                          size="small"
-                          onFilterUnderlying={(und) => {
-                            setSearch(und);
-                            setPage(1);
-                            setSearchParams((prev) => {
-                              const next = new URLSearchParams(prev);
-                              next.set('search', und);
-                              return next;
-                            });
-                          }}
-                        />
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                          <TradeInstrumentBadge
+                            trade={t}
+                            linkToTrade={true}
+                            size="small"
+                            onFilterUnderlying={(und) => {
+                              setSearch(und);
+                              setPage(1);
+                              setSearchParams((prev) => {
+                                const next = new URLSearchParams(prev);
+                                next.set('search', und);
+                                return next;
+                              });
+                            }}
+                          />
+                          {Number(t.voiceNoteCount || 0) > 0 && (
+                            <TradeVoiceBadgePopover
+                              tradeId={tradeId}
+                              symbol={t.symbol}
+                              count={Number(t.voiceNoteCount)}
+                            />
+                          )}
+                        </Box>
                       </TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>
                         <Chip

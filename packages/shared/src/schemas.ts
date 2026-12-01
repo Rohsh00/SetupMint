@@ -627,6 +627,7 @@ export const tradeFilterQueryBaseSchema = z.object({
       .optional()
   ),
   tags: z.preprocess(emptyStringToUndefined, z.string().optional()), // Comma-separated
+  hasVoiceNotes: z.preprocess((v) => (v === 'true' || v === true ? true : v === 'false' || v === false ? false : undefined), z.boolean().optional()),
   variantKey: z.preprocess(emptyStringToUndefined, z.string().optional()),
   variantStatus: z.preprocess(emptyStringToUndefined, z.enum(['CLASSIFIED', 'UNCLASSIFIED', 'NOT_APPLICABLE']).optional()),
   entryModel: z.preprocess(emptyStringToUndefined, z.enum(['CONFIRMATION_CANDLE', 'RETEST', 'OTHER']).optional()),

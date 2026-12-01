@@ -1,0 +1,480 @@
+import React, { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import Box from '@mui/material/Box';
+import Card from '@mui/material/Card';
+import CardContent from '@mui/material/CardContent';
+import Typography from '@mui/material/Typography';
+import Chip from '@mui/material/Chip';
+import IconButton from '@mui/material/IconButton';
+import Button from '@mui/material/Button';
+import TextField from '@mui/material/TextField';
+import Select from '@mui/material/Select';
+import MenuItem from '@mui/material/MenuItem';
+import Tooltip from '@mui/material/Tooltip';
+import CircularProgress from '@mui/material/CircularProgress';
+import Divider from '@mui/material/Divider';
+import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
+import StarRounded from '@mui/icons-material/StarRounded';
+import StarBorderRounded from '@mui/icons-material/StarBorderRounded';
+import EditRounded from '@mui/icons-material/EditRounded';
+import CheckRounded from '@mui/icons-material/CheckRounded';
+import CloseRounded from '@mui/icons-material/CloseRounded';
+import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
+import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import LinkRounded from '@mui/icons-material/LinkRounded';
+import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
+import TelegramIcon from '@mui/icons-material/Telegram';
+import MicRounded from '@mui/icons-material/MicRounded';
+import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
+import TipsAndUpdatesRounded from '@mui/icons-material/TipsAndUpdatesRounded';
+import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
+import type { IVoiceNote } from '@tradevault/shared';
+import { VoiceAudioPlayer } from './VoiceAudioPlayer.js';
+import { formatCurrency } from '../../lib/utils.js';
+
+interface VoiceNoteCardProps {
+  voiceNote: IVoiceNote;
+  compact?: boolean;
+  hideTradeChip?: boolean;
+  isActiveReel?: boolean;
+  onReelEnded?: () => void;
+  onUpdate?: (
+    id: string,
+    patch: {
+      title?: string;
+      transcript?: string;
+      lessonsLearned?: string;
+      emotionalState?: string;
+      disciplineScore?: number;
+      isPinned?: boolean;
+    }
+  ) => Promise<void>;
+  onRetryTranscribe?: (id: string) => Promise<void>;
+  onOpenRelink?: (voiceNote: IVoiceNote) => void;
+  onDelete?: (id: string) => Promise<void>;
+}
+
+const EMOTION_COLORS: Record<string, string> = {
+  DISCIPLINED: '#10b981',
+  CONFIDENT: '#3b82f6',
+  CALM: '#06b6d4',
+  FEARFUL: '#f59e0b',
+  FRUSTRATED: '#f97316',
+  GREEDY: '#eab308',
+  TILTED: '#ef4444',
+};
+
+const PHASE_LABELS: Record<string, string> = {
+  PRE_TRADE: 'Pre-Trade',
+  IN_TRADE: 'In-Trade',
+  POST_TRADE: 'Post-Trade',
+  DAILY: 'Daily Note',
+};
+
+export function VoiceNoteCard({
+  voiceNote,
+  compact = false,
+  hideTradeChip = false,
+  isActiveReel = false,
+  onReelEnded,
+  onUpdate,
+  onRetryTranscribe,
+  onOpenRelink,
+  onDelete,
+}: VoiceNoteCardProps) {
+  const muiTheme = useMuiTheme();
+  const isDark = muiTheme.palette.mode === 'dark';
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(voiceNote.title || '');
+  const [editTranscript, setEditTranscript] = useState(voiceNote.transcript || '');
+  const [editLesson, setEditLesson] = useState(voiceNote.lessonsLearned || '');
+  const [editEmotion, setEditEmotion] = useState(voiceNote.emotionalState || 'DISCIPLINED');
+  const [isBusy, setIsBusy] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+
+  const emotionColor = EMOTION_COLORS[(voiceNote.emotionalState || '').toUpperCase()] || '#a855f7';
+  const needsRetry =
+    voiceNote.transcriptionStatus === 'FAILED' ||
+    voiceNote.transcript === 'Voice reflection recorded.';
+
+  const handleSaveEdit = async () => {
+    if (!onUpdate) return;
+    setIsBusy(true);
+    try {
+      await onUpdate(voiceNote.id, {
+        title: editTitle,
+        transcript: editTranscript,
+        lessonsLearned: editLesson,
+        emotionalState: editEmotion,
+      });
+      setIsEditing(false);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleTogglePin = async () => {
+    if (!onUpdate) return;
+    setIsBusy(true);
+    try {
+      await onUpdate(voiceNote.id, { isPinned: !voiceNote.isPinned });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleRetry = async () => {
+    if (!onRetryTranscribe || isRetrying) return;
+    setIsRetrying(true);
+    try {
+      await onRetryTranscribe(voiceNote.id);
+    } finally {
+      setIsRetrying(false);
+    }
+  };
+
+  const formattedDate = new Date(voiceNote.createdAt).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const trade = voiceNote.trade;
+  const pnlPositive = typeof trade?.netPnL === 'number' ? trade.netPnL >= 0 : null;
+
+  return (
+    <Card
+      variant="outlined"
+      sx={{
+        borderRadius: 2.5,
+        borderColor: isActiveReel
+          ? '#a855f7'
+          : voiceNote.isPinned
+          ? alpha('#f59e0b', 0.45)
+          : muiTheme.palette.divider,
+        boxShadow: isActiveReel ? `0 0 0 2px ${alpha('#a855f7', 0.35)}` : 'none',
+        backgroundColor: isDark
+          ? voiceNote.isPinned
+            ? alpha('#f59e0b', 0.04)
+            : muiTheme.palette.background.paper
+          : voiceNote.isPinned
+          ? alpha('#f59e0b', 0.03)
+          : muiTheme.palette.background.paper,
+        transition: 'border-color 0.2s, box-shadow 0.2s',
+      }}
+    >
+      <CardContent sx={{ p: compact ? 1.5 : 2, '&:last-child': { pb: compact ? 1.5 : 2 } }}>
+        {/* Header Row: Trade Context + Metadata Badges + Actions */}
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1, mb: 1.25, flexWrap: 'wrap' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+            {!hideTradeChip && trade ? (
+              <Chip
+                component={RouterLink}
+                to={`/trades/${trade.id}`}
+                clickable
+                size="small"
+                icon={<OpenInNewRounded sx={{ fontSize: '13px !important' }} />}
+                label={
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                    <span style={{ fontWeight: 800 }}>{trade.symbol}</span>
+                    <span style={{ opacity: 0.8 }}>{trade.direction}</span>
+                    {typeof trade.netPnL === 'number' && (
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          color: pnlPositive ? '#10b981' : '#ef4444',
+                        }}
+                      >
+                        {pnlPositive ? '+' : ''}
+                        {formatCurrency(trade.netPnL, trade.currency || 'USD')}
+                      </span>
+                    )}
+                    {typeof trade.realizedRMultiple === 'number' && (
+                      <span style={{ opacity: 0.85 }}>
+                        ({trade.realizedRMultiple >= 0 ? '+' : ''}
+                        {trade.realizedRMultiple.toFixed(2)}R)
+                      </span>
+                    )}
+                  </Box>
+                }
+                sx={{
+                  height: 24,
+                  fontSize: '0.72rem',
+                  backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)',
+                  border: `1px solid ${muiTheme.palette.divider}`,
+                }}
+              />
+            ) : !hideTradeChip ? (
+              <Chip
+                size="small"
+                label="Unlinked / Daily Note"
+                sx={{
+                  height: 22,
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  backgroundColor: alpha('#64748b', 0.14),
+                  color: 'text.secondary',
+                }}
+              />
+            ) : null}
+
+            <Chip
+              size="small"
+              icon={
+                voiceNote.source === 'TELEGRAM' ? (
+                  <TelegramIcon sx={{ fontSize: '13px !important' }} />
+                ) : voiceNote.source === 'UPLOAD' ? (
+                  <UploadFileRounded sx={{ fontSize: '13px !important' }} />
+                ) : (
+                  <MicRounded sx={{ fontSize: '13px !important' }} />
+                )
+              }
+              label={PHASE_LABELS[voiceNote.recordedPhase] || 'Post-Trade'}
+              sx={{
+                height: 22,
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                backgroundColor: alpha('#a855f7', 0.12),
+                color: isDark ? '#d8b4fe' : '#7e22ce',
+              }}
+            />
+
+            {voiceNote.emotionalState && (
+              <Chip
+                size="small"
+                label={voiceNote.emotionalState}
+                sx={{
+                  height: 22,
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                  backgroundColor: alpha(emotionColor, 0.14),
+                  color: emotionColor,
+                }}
+              />
+            )}
+
+            {typeof voiceNote.disciplineScore === 'number' && (
+              <Typography variant="caption" sx={{ fontSize: '0.7rem', fontWeight: 700, color: '#f59e0b' }}>
+                {'★'.repeat(voiceNote.disciplineScore)}
+                <span style={{ opacity: 0.3 }}>{'★'.repeat(Math.max(0, 5 - voiceNote.disciplineScore))}</span>
+              </Typography>
+            )}
+
+            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
+              {formattedDate}
+              {voiceNote.accountName ? ` · ${voiceNote.accountName}` : ''}
+            </Typography>
+          </Box>
+
+          {/* Action Icons */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+            {onUpdate && (
+              <Tooltip title={voiceNote.isPinned ? 'Unpin Golden Lesson' : 'Pin as Golden Lesson'}>
+                <IconButton size="small" onClick={handleTogglePin} disabled={isBusy}>
+                  {voiceNote.isPinned ? (
+                    <StarRounded sx={{ fontSize: 18, color: '#f59e0b' }} />
+                  ) : (
+                    <StarBorderRounded sx={{ fontSize: 18, color: 'text.secondary' }} />
+                  )}
+                </IconButton>
+              </Tooltip>
+            )}
+            {onOpenRelink && (
+              <Tooltip title={trade ? 'Reassign to another Trade' : 'Link to a Trade'}>
+                <IconButton size="small" onClick={() => onOpenRelink(voiceNote)} sx={{ color: 'text.secondary' }}>
+                  <LinkRounded sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+            )}
+            {onUpdate && !isEditing && (
+              <Tooltip title="Edit transcript & lesson">
+                <IconButton
+                  size="small"
+                  onClick={() => {
+                    setEditTitle(voiceNote.title || '');
+                    setEditTranscript(voiceNote.transcript || '');
+                    setEditLesson(voiceNote.lessonsLearned || '');
+                    setEditEmotion(voiceNote.emotionalState || 'DISCIPLINED');
+                    setIsEditing(true);
+                  }}
+                  sx={{ color: 'text.secondary' }}
+                >
+                  <EditRounded sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+            )}
+            {onDelete && (
+              <Tooltip title="Delete voice note">
+                <IconButton
+                  size="small"
+                  onClick={() => onDelete(voiceNote.id)}
+                  sx={{ color: 'text.secondary', '&:hover': { color: 'error.main' } }}
+                >
+                  <DeleteOutlineRounded sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+        </Box>
+
+        {/* Optional Custom Title */}
+        {voiceNote.title && !isEditing && (
+          <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1 }}>
+            {voiceNote.title}
+          </Typography>
+        )}
+
+        {/* Inline Audio Player */}
+        <VoiceAudioPlayer
+          attachmentId={voiceNote.id}
+          durationSeconds={voiceNote.durationSeconds}
+          compact={compact}
+          autoPlay={isActiveReel}
+          onEnded={onReelEnded}
+        />
+
+        {/* Transcript & AI Insights OR Edit Form */}
+        {isEditing ? (
+          <Box sx={{ mt: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+            <TextField
+              label="Title"
+              size="small"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              fullWidth
+            />
+            <TextField
+              label="Transcript"
+              size="small"
+              multiline
+              minRows={2}
+              value={editTranscript}
+              onChange={(e) => setEditTranscript(e.target.value)}
+              fullWidth
+            />
+            <TextField
+              label="Key Lesson Learned"
+              size="small"
+              value={editLesson}
+              onChange={(e) => setEditLesson(e.target.value)}
+              fullWidth
+            />
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+              <Select
+                size="small"
+                value={editEmotion}
+                onChange={(e) => setEditEmotion(e.target.value)}
+                sx={{ minWidth: 160 }}
+              >
+                {Object.keys(EMOTION_COLORS).map((emo) => (
+                  <MenuItem key={emo} value={emo}>
+                    {emo}
+                  </MenuItem>
+                ))}
+              </Select>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                <Button size="small" startIcon={<CloseRounded />} onClick={() => setIsEditing(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<CheckRounded />}
+                  onClick={handleSaveEdit}
+                  disabled={isBusy}
+                >
+                  Save
+                </Button>
+              </Box>
+            </Box>
+          </Box>
+        ) : (
+          <Box sx={{ mt: 1.25 }}>
+            {needsRetry ? (
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1,
+                  p: 1,
+                  borderRadius: 1.5,
+                  backgroundColor: alpha('#f59e0b', 0.08),
+                  border: `1px solid ${alpha('#f59e0b', 0.25)}`,
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                  <WarningAmberRounded sx={{ fontSize: 16, color: '#f59e0b' }} />
+                  <Typography variant="caption" color="text.secondary">
+                    AI transcript unavailable or pending — click retry to transcribe from cloud audio.
+                  </Typography>
+                </Box>
+                {onRetryTranscribe && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="warning"
+                    disabled={isRetrying}
+                    startIcon={isRetrying ? <CircularProgress size={13} /> : <RefreshRounded sx={{ fontSize: 15 }} />}
+                    onClick={handleRetry}
+                    sx={{ flexShrink: 0, textTransform: 'none', fontWeight: 700, fontSize: '0.72rem' }}
+                  >
+                    {isRetrying ? 'Transcribing...' : 'Retry AI Transcribe'}
+                  </Button>
+                )}
+              </Box>
+            ) : (
+              <Typography
+                variant="body2"
+                sx={{
+                  fontStyle: 'italic',
+                  color: 'text.primary',
+                  lineHeight: 1.5,
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                “{voiceNote.transcript}”
+              </Typography>
+            )}
+
+            {(voiceNote.lessonsLearned || (voiceNote.identifiedMistakes && voiceNote.identifiedMistakes.length > 0)) && (
+              <>
+                <Divider sx={{ my: 1 }} />
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                  {voiceNote.lessonsLearned && (
+                    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
+                      <TipsAndUpdatesRounded sx={{ fontSize: 15, color: '#10b981', mt: 0.2, flexShrink: 0 }} />
+                      <Typography variant="caption" sx={{ color: 'text.secondary', lineHeight: 1.45 }}>
+                        <strong style={{ color: muiTheme.palette.text.primary }}>Lesson:</strong> {voiceNote.lessonsLearned}
+                      </Typography>
+                    </Box>
+                  )}
+                  {voiceNote.identifiedMistakes && voiceNote.identifiedMistakes.length > 0 && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                      {voiceNote.identifiedMistakes.map((m) => (
+                        <Chip
+                          key={m}
+                          size="small"
+                          label={m.replace(/_/g, ' ')}
+                          sx={{
+                            height: 20,
+                            fontSize: '0.65rem',
+                            fontWeight: 700,
+                            backgroundColor: alpha('#ef4444', 0.12),
+                            color: '#ef4444',
+                          }}
+                        />
+                      ))}
+                    </Box>
+                  )}
+                </Box>
+              </>
+            )}
+          </Box>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

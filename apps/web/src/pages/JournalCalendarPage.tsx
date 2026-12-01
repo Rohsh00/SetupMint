@@ -44,6 +44,7 @@ import ShowChartRoundedIcon from '@mui/icons-material/ShowChartRounded';
 import PsychologyRoundedIcon from '@mui/icons-material/PsychologyRounded';
 import TipsAndUpdatesRoundedIcon from '@mui/icons-material/TipsAndUpdatesRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import MicRoundedIcon from '@mui/icons-material/MicRounded';
 
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
@@ -55,6 +56,8 @@ import { useTradeDrilldown } from '../context/TradeDrillContext.js';
 import { useAccountScope, useAccountCapabilities } from '../context/AccountScopeContext.js';
 import { HelpHint } from '../components/help/index.js';
 import { RichMarkdownEditor } from '../components/journal/RichMarkdownEditor.js';
+import { VoiceNoteCard } from '../components/voice/VoiceNoteCard.js';
+import { VoiceRecorderButton } from '../components/voice/VoiceRecorderButton.js';
 
 export function JournalCalendarPage() {
   const { openDrill } = useTradeDrilldown();
@@ -903,6 +906,28 @@ export function JournalCalendarPage() {
                             </Tooltip>
                           )}
 
+                          {dayItem.voiceNotesCount > 0 && (
+                            <Tooltip title={`${dayItem.voiceNotesCount} Voice Reflection${dayItem.voiceNotesCount > 1 ? 's' : ''} recorded`} arrow>
+                              <Box
+                                sx={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 0.25,
+                                  px: 0.5,
+                                  py: 0.1,
+                                  borderRadius: 0.75,
+                                  fontSize: '0.625rem',
+                                  fontWeight: 800,
+                                  backgroundColor: isDark ? 'rgba(168, 85, 247, 0.22)' : 'rgba(147, 51, 234, 0.12)',
+                                  color: isDark ? '#d8b4fe' : '#7e22ce',
+                                  border: '1px solid rgba(168, 85, 247, 0.35)',
+                                }}
+                              >
+                                🎙️ {dayItem.voiceNotesCount}
+                              </Box>
+                            </Tooltip>
+                          )}
+
                           {dayItem.hasJournal && (
                             <Tooltip
                               title={
@@ -1284,6 +1309,65 @@ export function JournalCalendarPage() {
                   ))}
                 </Box>
               )}
+
+              {/* Voice Reflections Recorded on this Day */}
+              <Box sx={{ mt: 2.5 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.25 }}>
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                      color: '#a855f7',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.5,
+                    }}
+                  >
+                    <MicRoundedIcon sx={{ fontSize: 15 }} />
+                    Voice Notes ({dayDetails?.voiceNotes?.length || 0})
+                  </Typography>
+                  {!caps.isArchived && (
+                    <VoiceRecorderButton
+                      accountId={selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
+                      defaultPhase="DAILY"
+                      variant="compact"
+                      buttonLabel="Record"
+                      onCreated={() => {
+                        queryClient.invalidateQueries({ queryKey: ['journal-day', selectedDate] });
+                        queryClient.invalidateQueries({ queryKey: ['journal-calendar', ymString] });
+                        queryClient.invalidateQueries({ queryKey: ['voice-notes'] });
+                      }}
+                    />
+                  )}
+                </Box>
+
+                {dayDetails?.voiceNotes && dayDetails.voiceNotes.length > 0 ? (
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                    {dayDetails.voiceNotes.map((vn: any) => (
+                      <VoiceNoteCard
+                        key={vn.id}
+                        voiceNote={vn}
+                        compact
+                        onRetryTranscribe={
+                          caps.isArchived
+                            ? undefined
+                            : async (vnId) => {
+                                await api.voiceNotes.retryTranscribe(vnId);
+                                queryClient.invalidateQueries({ queryKey: ['journal-day', selectedDate] });
+                                toast.success('Transcription refreshed.');
+                              }
+                        }
+                      />
+                    ))}
+                  </Box>
+                ) : (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    No voice reflections recorded on this day.
+                  </Typography>
+                )}
+              </Box>
             </Grid>
 
             {/* Right: Daily Reflection Form */}

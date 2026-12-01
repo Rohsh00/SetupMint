@@ -80,6 +80,7 @@ Trading Vault/
 - `/trades` — Master Trade Ledger with filtering & bulk actions (`TradesPage`)
 - `/trades/:id` — In-Depth Trade Review & Chart Gallery (`TradeDetailPage`)
 - `/journal` — Monthly P&L Calendar Heatmap & Daily Reflection (`JournalCalendarPage`)
+- `/voice-notes` — Centralized Voice Vault Hub (`/api/v1/voice-notes`, audio playback reel, AI transcripts, trade linking & web mic recording) (`VoiceNotesPage`)
 - `/analytics` — Psychology, Session Analytics & Execution Quality MAE/MFE (`AnalyticsPage`)
 - `/strategies` — Strategy Playbooks & Statistical Scores (`StrategyPlaybookPage`)
 - `/strategies/:id/analytics` — Strategy Setup Variant Analytics & Performance Buckets (`StrategyVariantAnalyticsPage`)

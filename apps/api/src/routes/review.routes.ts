@@ -34,6 +34,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateDateParam } from '../middleware/validate.js';
 import { AccountScopeService, resolveAccountContext } from '../services/account-scope.service.js';
 import { AiWeeklyReviewService } from '../services/ai-weekly-review.service.js';
+import { VoiceNoteService } from '../services/voice-note.service.js';
 
 
 function toTradeSummary(t: ITradeDoc): ITradeSummaryForDetection {
@@ -688,6 +689,15 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         const prevDoc = await findPreviousReviewDoc(userId, prevWeek, targetAccountId);
         const prevFocusRule = resolveFocusRuleFromDoc(prevDoc);
 
+        const isAllAccountsScope = scope.mode === 'ALL' && !targetAccountId;
+        const weekVoiceNotes = await VoiceNoteService.getVoiceNotesForDateRange({
+          userId,
+          startDate: existingReview.startDate,
+          endDate: existingReview.endDate,
+          accountIds: targetAccountId ? [targetAccountId] : accountIds,
+          isAllAccountsScope,
+        });
+
         return reply.send({
           success: true,
           data: {
@@ -703,12 +713,21 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
             notes: existingReview.notes || '',
             status: existingReview.status,
             generatedAt: existingReview.generatedAt,
+            voiceNotes: weekVoiceNotes,
           },
         });
       }
 
       const computed = await computeWeeklySnapshot(userId, week, targetAccountId, accountIds, scope);
       const effectiveDocForNotes = existingReview || fallbackDoc;
+      const isAllAccountsScope = scope.mode === 'ALL' && !targetAccountId;
+      const weekVoiceNotes = await VoiceNoteService.getVoiceNotesForDateRange({
+        userId,
+        startDate: computed.startDate,
+        endDate: computed.endDate,
+        accountIds: targetAccountId ? [targetAccountId] : accountIds,
+        isAllAccountsScope,
+      });
 
       return reply.send({
         success: true,
@@ -726,6 +745,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           notes: effectiveDocForNotes?.notes || '',
           status: existingReview?.status || 'DRAFT',
           generatedAt: existingReview?.generatedAt || new Date().toISOString(),
+          voiceNotes: weekVoiceNotes,
         },
       });
     }
@@ -828,6 +848,14 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       const prevWeek = getAdjacentIsoWeek(week, -1);
       const prevDoc = await findPreviousReviewDoc(userId, prevWeek, targetAccountId);
       const prevFocusRule = resolveFocusRuleFromDoc(prevDoc);
+      const isAllAccountsScope = scope.mode === 'ALL' && !targetAccountId;
+      const weekVoiceNotes = await VoiceNoteService.getVoiceNotesForDateRange({
+        userId,
+        startDate: existingReview.startDate,
+        endDate: existingReview.endDate,
+        accountIds: targetAccountId ? [targetAccountId] : accountIds,
+        isAllAccountsScope,
+      });
 
       return reply.send({
         success: true,
@@ -844,12 +872,21 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           notes: existingReview.notes || '',
           status: existingReview.status,
           generatedAt: existingReview.generatedAt,
+          voiceNotes: weekVoiceNotes,
         },
       });
     }
 
     const computed = await computeWeeklySnapshot(userId, week, targetAccountId, accountIds, scope);
     const effectiveDocForNotes = existingReview || fallbackDoc;
+    const isAllAccountsScope = scope.mode === 'ALL' && !targetAccountId;
+    const weekVoiceNotes = await VoiceNoteService.getVoiceNotesForDateRange({
+      userId,
+      startDate: computed.startDate,
+      endDate: computed.endDate,
+      accountIds: targetAccountId ? [targetAccountId] : accountIds,
+      isAllAccountsScope,
+    });
 
     return reply.send({
       success: true,
@@ -867,6 +904,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         notes: effectiveDocForNotes?.notes || '',
         status: existingReview?.status || 'DRAFT',
         generatedAt: existingReview?.generatedAt || new Date().toISOString(),
+        voiceNotes: weekVoiceNotes,
       },
     });
   });

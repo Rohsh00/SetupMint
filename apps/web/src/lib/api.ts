@@ -1234,5 +1234,76 @@ export const api = {
       return request<import('@tradevault/shared').IAiEdgeMiningReport>(`/ai/edge-mining?${q.toString()}`);
     },
   },
+
+  // Unified Voice Vault & Trade Voice Reflections
+  voiceNotes: {
+    list: (params: Record<string, any> = {}) => {
+      const q = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') {
+          q.set(k, String(v));
+        }
+      });
+      const qs = q.toString();
+      return request<import('@tradevault/shared').IVoiceNotesListResponse>(`/voice-notes${qs ? `?${qs}` : ''}`);
+    },
+    createFromBlob: (input: {
+      blob: Blob;
+      filename?: string;
+      durationSeconds?: number;
+      tradeId?: string;
+      accountId?: string;
+      recordedPhase?: import('@tradevault/shared').VoiceNotePhase;
+      title?: string;
+      caption?: string;
+      source?: import('@tradevault/shared').VoiceNoteSource;
+      tags?: string[];
+    }) => {
+      const formData = new FormData();
+      const fname = input.filename || `voice-note-${Date.now()}.webm`;
+      formData.append('file', input.blob, fname);
+      if (input.durationSeconds !== undefined) formData.append('durationSeconds', String(input.durationSeconds));
+      if (input.tradeId) formData.append('tradeId', input.tradeId);
+      if (input.accountId) formData.append('accountId', input.accountId);
+      if (input.recordedPhase) formData.append('recordedPhase', input.recordedPhase);
+      if (input.title) formData.append('title', input.title);
+      if (input.caption) formData.append('caption', input.caption);
+      if (input.source) formData.append('source', input.source);
+      if (input.tags && input.tags.length > 0) formData.append('tags', JSON.stringify(input.tags));
+      return request<import('@tradevault/shared').IVoiceNote>('/voice-notes', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+    update: (
+      id: string,
+      patch: {
+        title?: string;
+        transcript?: string;
+        lessonsLearned?: string;
+        emotionalState?: string;
+        disciplineScore?: number;
+        identifiedMistakes?: string[];
+        recordedPhase?: import('@tradevault/shared').VoiceNotePhase;
+        isPinned?: boolean;
+        tags?: string[];
+        tradeId?: string | null;
+      }
+    ) =>
+      request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }),
+    retryTranscribe: (id: string) =>
+      request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}/retry-transcribe`, {
+        method: 'POST',
+      }),
+    delete: (id: string) =>
+      request<{ message?: string }>(`/voice-notes/${id}`, {
+        method: 'DELETE',
+      }),
+    streamUrl: (id: string) => `${BASE_URL}/attachments/${id}/stream`,
+    downloadUrl: (id: string) => `${BASE_URL}/attachments/${id}/download`,
+  },
 };
 

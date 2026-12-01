@@ -50,6 +50,7 @@ import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
 import RateReviewIcon from '@mui/icons-material/RateReviewRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import MicRoundedIcon from '@mui/icons-material/MicRounded';
 
 import { useAuth } from '../../context/AuthContext.js';
 import { useTheme } from '../../context/ThemeContext.js';
@@ -256,6 +257,7 @@ export function AppLayout() {
     { to: '/', label: 'Overview', icon: LayoutDashboardIcon },
     { to: '/trades', label: 'Trades', icon: TableViewIcon },
     { to: '/journal', label: 'Journal Calendar', icon: CalendarMonthIcon },
+    { to: '/voice-notes', label: 'Voice Vault', icon: MicRoundedIcon },
     { to: '/review/weekly', label: 'Weekly Review', icon: RateReviewIcon },
     { to: '/analytics', label: 'Analytics', icon: ShowChartIcon },
     { to: '/strategies', label: 'Strategy Playbook', icon: MenuBookIcon },

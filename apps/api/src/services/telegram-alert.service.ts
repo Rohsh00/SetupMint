@@ -43,6 +43,7 @@ import {
 } from '../db/models/index.js';
 import { getStorage } from '../storage/index.js';
 import { config } from '../config.js';
+import { VoiceNoteService } from './voice-note.service.js';
 import { decryptSecret, safeDecryptSecret } from './crypto.service.js';
 import { FyersService } from './fyers.service.js';
 import { Mt5CommandService } from './mt5-command.service.js';
@@ -3771,45 +3772,7 @@ export class TelegramAlertService {
         targetTrade = await Trade.findOne({ userId: user._id }).sort({ exitTime: -1, entryTime: -1 });
       }
 
-      // If no trade exists for this user, process as a general daily session voice reflection
-      if (!targetTrade) {
-        const fileId = msg.voice?.file_id || msg.audio?.file_id;
-        if (fileId) {
-          await this.sendMessage(botToken, chatId, '🎙️ <i>Processing your daily session voice reflection with AI...</i>');
-          try {
-            const result = await AiVoiceJournalService.processVoiceMessage({
-              userId: user._id,
-              botToken,
-              fileId,
-              caption: msg.caption,
-            });
-            const stars = '⭐'.repeat(result.disciplineScore);
-            await this.sendMessage(
-              botToken,
-              chatId,
-              `✅ <b>Voice Reflection Saved to Journal</b>\n` +
-                `📅 <b>Date:</b> <code>${result.journalDate}</code>\n` +
-                `🧠 <b>Emotional Tone:</b> <code>${result.emotionalState}</code> | <b>Discipline:</b> ${stars}\n\n` +
-                `📝 <b>Transcribed Notes:</b>\n<i>"${result.transcription}"</i>\n\n` +
-                `💡 <b>Key Lesson Extracted:</b>\n${result.lessonsLearned}`,
-              [
-                [
-                  { text: '📅 Daily Summary', callback_data: 'cmd_summary' },
-                  { text: '🧠 AI Coach', callback_data: 'cmd_coach' },
-                ],
-                [
-                  { text: '📌 Live Cockpit', callback_data: 'cmd_refresh_cockpit' },
-                ],
-              ]
-            );
-          } catch (vErr: any) {
-            await this.sendMessage(botToken, chatId, `❌ Failed to process voice reflection: ${vErr.message}`);
-          }
-        }
-        return;
-      }
-
-      // 3. Download the audio file from Telegram Bot API
+      // 3. Download the audio file from Telegram Bot API (for BOTH trade-linked and standalone daily voice notes)
       const fileId = voice.file_id;
       const getFileRes = await fetch(
         `${this.TELEGRAM_API_BASE}/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`
@@ -3838,86 +3801,46 @@ export class TelegramAlertService {
         return;
       }
 
-      // 5. Store in Cloudflare R2 via storage provider
+      // 5. Persist via unified VoiceNoteService (Cloudflare R2 + Attachment(category='VOICE_NOTE') + voiceMeta + Trade.voiceNoteCount + AI transcription)
       const ext = path.extname(filePath) || (msg.voice ? '.oga' : '.mp3');
-      const safeFilename = `voice_${targetTrade ? targetTrade._id.toString() : user._id.toString()}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
       const mimeType = voice.mime_type || (ext === '.oga' ? 'audio/ogg' : 'audio/mpeg');
-
-      const storage = getStorage();
-      await storage.save(safeFilename, audioBuffer, mimeType);
-
-      // 6. Create Attachment Document in MongoDB
       const duration = voice.duration || 0;
       const durationText = duration > 0 ? `${duration}s` : 'Audio';
-      const attachment = await Attachment.create({
+
+      const createdVoiceNote = await VoiceNoteService.createVoiceNote({
         userId: user._id,
-        tradeId: targetTrade?._id,
+        audioBuffer,
+        mimeType,
         originalName: `voice-reflection-${Date.now()}${ext}`,
-        storedFilename: safeFilename,
-        mimeType: mimeType,
-        sizeBytes: audioBuffer.length,
-        category: 'REVIEW',
-        description: `🎙️ Voice Reflection (${durationText}) recorded via Telegram`,
+        durationSeconds: duration,
+        source: 'TELEGRAM',
+        recordedPhase: targetTrade ? (targetTrade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY',
+        tradeId: targetTrade?._id,
+        accountId: targetTrade?.accountId,
+        caption: msg.caption,
       });
 
-      // 7. Link to Trade & Process with AI Voice Sentiment Engine
-      const sizeKb = Math.round(audioBuffer.length / 1024);
+      const score = createdVoiceNote.disciplineScore || 4;
+      const stars = '⭐'.repeat(score) + '☆'.repeat(5 - score);
+      const emotionalState = createdVoiceNote.emotionalState || 'DISCIPLINED';
+      const transcription = createdVoiceNote.transcript || 'Voice reflection recorded.';
+      const lesson = createdVoiceNote.lessonsLearned || 'Consistent post-trade reflection logged.';
+      const mistakes = createdVoiceNote.identifiedMistakes || [];
+      const retryNote =
+        createdVoiceNote.transcriptionStatus === 'FAILED'
+          ? `\n⚠️ <i>AI transcription temporarily unavailable — tap "Retry Transcribe" inside Voice Vault.</i>\n`
+          : '';
+
+      let mistakesHtml = '';
+      if (mistakes.length > 0) {
+        mistakesHtml = `⚠️ <b>Detected Mistakes:</b> <i>${mistakes.join(', ')}</i>\n`;
+      }
+
       if (targetTrade) {
-        targetTrade.screenshotIds.push(attachment._id);
-        const timeIST = new Date().toLocaleTimeString('en-IN', {
-          timeZone: 'Asia/Kolkata',
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-        const noteText = `[${timeIST} IST] 🎙️ Voice Note (${durationText}) recorded via Telegram.`;
-        if (!targetTrade.psychology) {
-          targetTrade.psychology = {} as any;
-        }
-        const existingNotes = targetTrade.psychology.notes || '';
-        targetTrade.psychology.notes = existingNotes ? `${existingNotes}\n${noteText}` : noteText;
-
-        targetTrade.auditLog.push({
-          action: 'VOICE_REFLECTION_ATTACHED',
-          timestamp: new Date(),
-          details: {
-            attachmentId: attachment._id.toString(),
-            duration,
-            sizeBytes: audioBuffer.length,
-          },
-          changedBy: 'telegram',
-        });
-        await targetTrade.save();
-
-        let aiResult: any = null;
-        try {
-          aiResult = await AiVoiceJournalService.processVoiceMessage({
-            userId: user._id,
-            audioBuffer,
-            mimeType,
-            caption: msg.caption,
-            tradeId: targetTrade._id,
-          });
-        } catch (vErr: any) {
-          console.warn('[TelegramAlertService] AI voice transcription failed, falling back to manual entry:', vErr.message);
-        }
-
-        // Re-fetch updated trade to reflect AI modifications
         const refreshedTrade = await Trade.findById(targetTrade._id).lean();
         const sym = TelegramAlertService.getTradeCurrencySymbol(targetTrade);
         const pnl = refreshedTrade?.calculated?.netPnL ?? targetTrade.calculated?.netPnL;
         const pnlStr = pnl !== undefined ? ` • Net PnL: ${pnl >= 0 ? '+' : ''}${sym}${pnl.toFixed(2)}` : '';
-
-        const score = aiResult?.disciplineScore || 4;
-        const stars = '⭐'.repeat(score) + '☆'.repeat(5 - score);
-        const emotionalState = aiResult?.emotionalState || 'DISCIPLINED';
-        const transcription = aiResult?.transcription || 'Voice reflection recorded.';
-        const lesson = aiResult?.lessonsLearned || 'Consistent post-trade reflection logged.';
-        const mistakes = aiResult?.identifiedMistakes || [];
-
-        let mistakesHtml = '';
-        if (mistakes.length > 0) {
-          mistakesHtml = `⚠️ <b>Detected Mistakes:</b> <i>${mistakes.join(', ')}</i>\n`;
-        }
 
         const replyHtml =
           `🎙️ <b>AI Voice Reflection Attached to Trade!</b>\n` +
@@ -3926,19 +3849,21 @@ export class TelegramAlertService {
           `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
           `🧠 <b>Emotional State:</b> <code>${emotionalState}</code>\n\n` +
           `📝 <b>Transcribed Reflection:</b>\n` +
-          `<i>"${transcription}"</i>\n\n` +
+          `<i>"${transcription}"</i>\n` +
+          retryNote +
+          `\n` +
           mistakesHtml +
           `💡 <b>Key Lesson Extracted:</b>\n` +
           `<i>${lesson}</i>\n\n` +
-          `💾 <i>Saved to Cloudflare R2, Trade Review Gallery & Today's Daily Journal.</i>`;
+          `💾 <i>Saved to Voice Vault, Trade Review & Today's Daily Journal.</i>`;
 
         const buttons: ITelegramInlineButton[][] = [
           [
-            { text: '🔗 View in SetupMint', url: `${config.webAppUrl}/trades/${targetTrade._id}` },
-            { text: '📊 Live /pnl', callback_data: 'cmd_pnl' },
+            { text: '🎙️ Open Voice Vault', url: `${config.webAppUrl}/voice-notes` },
+            { text: '🔗 View Trade', url: `${config.webAppUrl}/trades/${targetTrade._id}` },
           ],
           [
-            { text: '🧠 Ask AI Coach', callback_data: 'cmd_coach' },
+            { text: '📊 Live /pnl', callback_data: 'cmd_pnl' },
             { text: '📅 Daily Summary', callback_data: 'cmd_summary' },
           ],
         ];
@@ -3946,13 +3871,28 @@ export class TelegramAlertService {
         await this.sendMessage(botToken, chatId, replyHtml, buttons);
       } else {
         const replyHtml =
-          `🎙️ <b>Voice Reflection Saved!</b>\n` +
+          `🎙️ <b>Daily Voice Reflection Saved to Voice Vault!</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `⏱️ <b>Duration:</b> ${durationText} • <b>Size:</b> ${sizeKb} KB\n\n` +
-          `💾 <i>Saved to your Cloudflare R2 storage vault.</i>\n\n` +
-          `💡 <i>Tip: Reply directly to any trade alert message on Telegram to attach your voice note to that exact trade!</i>`;
+          `📅 <b>Date:</b> <code>${createdVoiceNote.journalDate}</code>\n` +
+          `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
+          `🧠 <b>Emotional State:</b> <code>${emotionalState}</code>\n\n` +
+          `📝 <b>Transcribed Notes:</b>\n` +
+          `<i>"${transcription}"</i>\n` +
+          retryNote +
+          `\n` +
+          mistakesHtml +
+          `💡 <b>Key Lesson Extracted:</b>\n` +
+          `<i>${lesson}</i>\n\n` +
+          `💡 <i>Tip: Reply directly to any trade alert message on Telegram to link your voice note to that exact trade, or assign it in Voice Vault.</i>`;
 
-        await this.sendMessage(botToken, chatId, replyHtml);
+        const buttons: ITelegramInlineButton[][] = [
+          [
+            { text: '🎙️ Open Voice Vault', url: `${config.webAppUrl}/voice-notes` },
+            { text: '📅 Daily Summary', callback_data: 'cmd_summary' },
+          ],
+        ];
+
+        await this.sendMessage(botToken, chatId, replyHtml, buttons);
       }
     } catch (err: any) {
       console.error('[TelegramAlertService] handleVoiceMessage error:', err);

@@ -6,6 +6,7 @@ import { getStorage, optimizeImage } from '../storage/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { config } from '../config.js';
+import { VoiceNoteService, isVoiceAttachmentDoc } from '../services/voice-note.service.js';
 
 /**
  * Validates file signature (magic bytes) directly against the in-memory buffer
@@ -196,6 +197,7 @@ export const attachmentRoutes: FastifyPluginAsync = async (app: FastifyInstance)
     const formatted = attachments.map((att) => ({
       id: att._id.toString(),
       tradeId: trade._id.toString(),
+      accountId: att.accountId ? att.accountId.toString() : undefined,
       originalName: att.originalName,
       category: att.category,
       caption: att.description,
@@ -204,6 +206,7 @@ export const attachmentRoutes: FastifyPluginAsync = async (app: FastifyInstance)
       chartTimestamp: att.chartTimestamp,
       sizeBytes: att.sizeBytes,
       mimeType: att.mimeType,
+      voiceMeta: att.voiceMeta,
       downloadUrl: `/api/v1/attachments/${att._id}/download`,
       uploadedAt: att.createdAt.toISOString(),
     }));
@@ -303,13 +306,18 @@ export const attachmentRoutes: FastifyPluginAsync = async (app: FastifyInstance)
     }
 
     // Remove reference from trade
-    if (attachment.tradeId) {
-      await Trade.findByIdAndUpdate(attachment.tradeId, {
+    const wasVoice = isVoiceAttachmentDoc(attachment);
+    const linkedTradeId = attachment.tradeId;
+    if (linkedTradeId) {
+      await Trade.findByIdAndUpdate(linkedTradeId, {
         $pull: { screenshotIds: attachment._id },
       });
     }
 
     await Attachment.deleteOne({ _id: req.params.id });
+    if (wasVoice && linkedTradeId) {
+      await VoiceNoteService.syncTradeVoiceNoteCount(linkedTradeId);
+    }
     return reply.send({ success: true, message: 'Attachment deleted successfully' });
   });
 };

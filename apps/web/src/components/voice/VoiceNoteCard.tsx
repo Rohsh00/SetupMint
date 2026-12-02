@@ -28,6 +28,8 @@ import MicRounded from '@mui/icons-material/MicRounded';
 import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
 import TipsAndUpdatesRounded from '@mui/icons-material/TipsAndUpdatesRounded';
 import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
+import NightsStayRounded from '@mui/icons-material/NightsStayRounded';
+import FlagRounded from '@mui/icons-material/FlagRounded';
 import type { IVoiceNote } from '@tradevault/shared';
 import { VoiceAudioPlayer } from './VoiceAudioPlayer.js';
 import { formatCurrency } from '../../lib/utils.js';
@@ -44,6 +46,7 @@ interface VoiceNoteCardProps {
       title?: string;
       transcript?: string;
       lessonsLearned?: string;
+      nextDayPlan?: string;
       emotionalState?: string;
       disciplineScore?: number;
       isPinned?: boolean;
@@ -65,6 +68,7 @@ const EMOTION_COLORS: Record<string, string> = {
 };
 
 const PHASE_LABELS: Record<string, string> = {
+  EOD_BRIEF: '🌙 EOD Brief',
   PRE_TRADE: 'Pre-Trade',
   IN_TRADE: 'In-Trade',
   POST_TRADE: 'Post-Trade',
@@ -89,10 +93,12 @@ export function VoiceNoteCard({
   const [editTitle, setEditTitle] = useState(voiceNote.title || '');
   const [editTranscript, setEditTranscript] = useState(voiceNote.transcript || '');
   const [editLesson, setEditLesson] = useState(voiceNote.lessonsLearned || '');
+  const [editNextDayPlan, setEditNextDayPlan] = useState(voiceNote.nextDayPlan || '');
   const [editEmotion, setEditEmotion] = useState(voiceNote.emotionalState || 'DISCIPLINED');
   const [isBusy, setIsBusy] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
 
+  const isEodBrief = voiceNote.recordedPhase === 'EOD_BRIEF';
   const emotionColor = EMOTION_COLORS[(voiceNote.emotionalState || '').toUpperCase()] || '#a855f7';
   const needsRetry =
     voiceNote.transcriptionStatus === 'FAILED' ||
@@ -106,6 +112,7 @@ export function VoiceNoteCard({
         title: editTitle,
         transcript: editTranscript,
         lessonsLearned: editLesson,
+        ...(isEodBrief ? { nextDayPlan: editNextDayPlan } : {}),
         emotionalState: editEmotion,
       });
       setIsEditing(false);
@@ -151,14 +158,20 @@ export function VoiceNoteCard({
         borderRadius: 2.5,
         borderColor: isActiveReel
           ? '#a855f7'
+          : isEodBrief
+          ? alpha('#6366f1', 0.5)
           : voiceNote.isPinned
           ? alpha('#f59e0b', 0.45)
           : muiTheme.palette.divider,
         boxShadow: isActiveReel ? `0 0 0 2px ${alpha('#a855f7', 0.35)}` : 'none',
         backgroundColor: isDark
-          ? voiceNote.isPinned
+          ? isEodBrief
+            ? alpha('#6366f1', 0.06)
+            : voiceNote.isPinned
             ? alpha('#f59e0b', 0.04)
             : muiTheme.palette.background.paper
+          : isEodBrief
+          ? alpha('#6366f1', 0.035)
           : voiceNote.isPinned
           ? alpha('#f59e0b', 0.03)
           : muiTheme.palette.background.paper,
@@ -169,7 +182,54 @@ export function VoiceNoteCard({
         {/* Header Row: Trade Context + Metadata Badges + Actions */}
         <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1, mb: 1.25, flexWrap: 'wrap' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-            {!hideTradeChip && trade ? (
+            {isEodBrief ? (
+              <>
+                <Chip
+                  component={RouterLink}
+                  to="/journal"
+                  clickable
+                  size="small"
+                  icon={<NightsStayRounded sx={{ fontSize: '14px !important', color: '#818cf8 !important' }} />}
+                  label={
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7 }}>
+                      <span style={{ fontWeight: 900 }}>EOD BRIEF · {voiceNote.journalDate}</span>
+                      {voiceNote.eodSummary && (
+                        <>
+                          <span style={{ opacity: 0.85 }}>
+                            {voiceNote.eodSummary.tradesCount}T ({voiceNote.eodSummary.winCount}W/{voiceNote.eodSummary.lossCount}L)
+                          </span>
+                          {Object.entries(voiceNote.eodSummary.byCurrency || {}).map(([curr, amt]) => (
+                            <span
+                              key={curr}
+                              style={{
+                                fontWeight: 800,
+                                color: amt >= 0 ? '#10b981' : '#ef4444',
+                              }}
+                            >
+                              {amt >= 0 ? '+' : ''}
+                              {formatCurrency(amt, curr)}
+                            </span>
+                          ))}
+                          {voiceNote.eodSummary.tradesCount > 0 && (
+                            <span style={{ opacity: 0.85 }}>
+                              ({voiceNote.eodSummary.totalR >= 0 ? '+' : ''}
+                              {voiceNote.eodSummary.totalR.toFixed(2)}R)
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </Box>
+                  }
+                  sx={{
+                    height: 25,
+                    fontSize: '0.72rem',
+                    backgroundColor: isDark ? alpha('#6366f1', 0.2) : alpha('#4f46e5', 0.1),
+                    color: isDark ? '#e0e7ff' : '#312e81',
+                    border: `1px solid ${alpha('#6366f1', 0.45)}`,
+                  }}
+                />
+              </>
+            ) : !hideTradeChip && trade ? (
               <Chip
                 component={RouterLink}
                 to={`/trades/${trade.id}`}
@@ -296,6 +356,7 @@ export function VoiceNoteCard({
                     setEditTitle(voiceNote.title || '');
                     setEditTranscript(voiceNote.transcript || '');
                     setEditLesson(voiceNote.lessonsLearned || '');
+                    setEditNextDayPlan(voiceNote.nextDayPlan || '');
                     setEditEmotion(voiceNote.emotionalState || 'DISCIPLINED');
                     setIsEditing(true);
                   }}
@@ -361,6 +422,15 @@ export function VoiceNoteCard({
               onChange={(e) => setEditLesson(e.target.value)}
               fullWidth
             />
+            {isEodBrief && (
+              <TextField
+                label="Tomorrow's Game Plan"
+                size="small"
+                value={editNextDayPlan}
+                onChange={(e) => setEditNextDayPlan(e.target.value)}
+                fullWidth
+              />
+            )}
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
               <Select
                 size="small"
@@ -439,15 +509,34 @@ export function VoiceNoteCard({
               </Typography>
             )}
 
-            {(voiceNote.lessonsLearned || (voiceNote.identifiedMistakes && voiceNote.identifiedMistakes.length > 0)) && (
+            {(voiceNote.lessonsLearned ||
+              voiceNote.nextDayPlan ||
+              voiceNote.marketConditions ||
+              (voiceNote.identifiedMistakes && voiceNote.identifiedMistakes.length > 0)) && (
               <>
                 <Divider sx={{ my: 1 }} />
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                  {voiceNote.marketConditions && (
+                    <Typography variant="caption" sx={{ color: 'text.secondary', lineHeight: 1.45 }}>
+                      <strong style={{ color: muiTheme.palette.text.primary }}>Session Conditions:</strong>{' '}
+                      {voiceNote.marketConditions}
+                      {voiceNote.marketBias ? ` (${voiceNote.marketBias})` : ''}
+                    </Typography>
+                  )}
                   {voiceNote.lessonsLearned && (
                     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
                       <TipsAndUpdatesRounded sx={{ fontSize: 15, color: '#10b981', mt: 0.2, flexShrink: 0 }} />
                       <Typography variant="caption" sx={{ color: 'text.secondary', lineHeight: 1.45 }}>
                         <strong style={{ color: muiTheme.palette.text.primary }}>Lesson:</strong> {voiceNote.lessonsLearned}
+                      </Typography>
+                    </Box>
+                  )}
+                  {voiceNote.nextDayPlan && (
+                    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
+                      <FlagRounded sx={{ fontSize: 15, color: '#6366f1', mt: 0.2, flexShrink: 0 }} />
+                      <Typography variant="caption" sx={{ color: 'text.secondary', lineHeight: 1.45 }}>
+                        <strong style={{ color: muiTheme.palette.text.primary }}>Tomorrow&apos;s Plan:</strong>{' '}
+                        {voiceNote.nextDayPlan}
                       </Typography>
                     </Box>
                   )}

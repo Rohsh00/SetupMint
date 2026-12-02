@@ -44,6 +44,7 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       phase,
       outcome,
       pinnedOnly,
+      eodOnly,
       needsReviewOnly,
       search,
       startDate,
@@ -63,6 +64,7 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       phase,
       outcome,
       pinnedOnly: pinnedOnly === 'true' || pinnedOnly === true,
+      eodOnly: eodOnly === 'true' || eodOnly === true,
       needsReviewOnly: needsReviewOnly === 'true' || needsReviewOnly === true,
       search,
       startDate,
@@ -86,6 +88,7 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     let durationSeconds = 0;
     let tradeId: string | undefined;
     let accountId: string | undefined;
+    let journalDate: string | undefined;
     let recordedPhase: VoiceNotePhase | undefined;
     let title: string | undefined;
     let caption: string | undefined;
@@ -118,6 +121,7 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       durationSeconds = Number(fields.durationSeconds?.value || 0) || 0;
       tradeId = fields.tradeId?.value || undefined;
       accountId = fields.accountId?.value || undefined;
+      journalDate = fields.journalDate?.value || undefined;
       recordedPhase = fields.recordedPhase?.value || undefined;
       title = fields.title?.value || undefined;
       caption = fields.caption?.value || undefined;
@@ -153,6 +157,7 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       durationSeconds = Number(body.durationSeconds || 0) || 0;
       tradeId = body.tradeId || undefined;
       accountId = body.accountId || undefined;
+      journalDate = body.journalDate || undefined;
       recordedPhase = body.recordedPhase || undefined;
       title = body.title || undefined;
       caption = body.caption || undefined;
@@ -187,6 +192,7 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       recordedPhase,
       tradeId,
       accountId,
+      journalDate,
       title,
       caption,
       tags,

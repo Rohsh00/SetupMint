@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
@@ -30,6 +31,7 @@ import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
 import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
 import GraphicEqRounded from '@mui/icons-material/GraphicEqRounded';
 import LinkRounded from '@mui/icons-material/LinkRounded';
+import NightsStayRounded from '@mui/icons-material/NightsStayRounded';
 import type { IVoiceNote } from '@tradevault/shared';
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
@@ -48,15 +50,26 @@ export function VoiceNotesPage() {
   const { queryParams, selectedAccountId, scopeLabel } = useAccountScope();
   const caps = useAccountCapabilities();
   const { startDate, endDate } = useDateRange();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [search, setSearch] = useState('');
   const [emotionFilter, setEmotionFilter] = useState('');
   const [outcomeFilter, setOutcomeFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [phaseFilter, setPhaseFilter] = useState('');
+  const [eodOnly, setEodOnly] = useState(searchParams.get('eodOnly') === 'true');
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const paramEod = searchParams.get('eodOnly') === 'true';
+    if (paramEod !== eodOnly) {
+      setEodOnly(paramEod);
+      setPage(1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   // Session Reel sequential playback state
   const [reelIndex, setReelIndex] = useState<number | null>(null);
@@ -76,12 +89,13 @@ export function VoiceNotesPage() {
       outcome: outcomeFilter || undefined,
       source: sourceFilter || undefined,
       phase: phaseFilter || undefined,
+      eodOnly: eodOnly ? 'true' : undefined,
       pinnedOnly: pinnedOnly ? 'true' : undefined,
       needsReviewOnly: needsReviewOnly ? 'true' : undefined,
       page,
       limit: 20,
     }),
-    [queryParams, startDate, endDate, search, emotionFilter, outcomeFilter, sourceFilter, phaseFilter, pinnedOnly, needsReviewOnly, page]
+    [queryParams, startDate, endDate, search, emotionFilter, outcomeFilter, sourceFilter, phaseFilter, eodOnly, pinnedOnly, needsReviewOnly, page]
   );
 
   const { data, isLoading } = useQuery({
@@ -111,8 +125,20 @@ export function VoiceNotesPage() {
   const pagination = data?.pagination;
 
   const hasFilters = Boolean(
-    search || emotionFilter || outcomeFilter || sourceFilter || phaseFilter || pinnedOnly || needsReviewOnly
+    search || emotionFilter || outcomeFilter || sourceFilter || phaseFilter || eodOnly || pinnedOnly || needsReviewOnly
   );
+
+  const toggleEodOnly = (nextVal?: boolean) => {
+    const val = nextVal !== undefined ? nextVal : !eodOnly;
+    setEodOnly(val);
+    setPage(1);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (val) next.set('eodOnly', 'true');
+      else next.delete('eodOnly');
+      return next;
+    });
+  };
 
   const clearFilters = () => {
     setSearch('');
@@ -120,6 +146,7 @@ export function VoiceNotesPage() {
     setOutcomeFilter('');
     setSourceFilter('');
     setPhaseFilter('');
+    toggleEodOnly(false);
     setPinnedOnly(false);
     setNeedsReviewOnly(false);
     setPage(1);
@@ -250,16 +277,77 @@ export function VoiceNotesPage() {
             {reelIndex !== null ? `Stop Reel (${reelIndex + 1}/${voiceNotes.length})` : 'Play Session Reel'}
           </Button>
           {!caps.isArchived && (
-            <VoiceRecorderButton
-              accountId={selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
-              allowTradePicker
-              recentTrades={recentTrades}
-              defaultPhase="POST_TRADE"
-              buttonLabel="Record Voice Note"
-              onCreated={invalidateAll}
-            />
+            <>
+              <VoiceRecorderButton
+                accountId={selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
+                defaultPhase="EOD_BRIEF"
+                tone="indigo"
+                buttonLabel="Record EOD Brief"
+                onCreated={invalidateAll}
+              />
+              <VoiceRecorderButton
+                accountId={selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
+                allowTradePicker
+                recentTrades={recentTrades}
+                defaultPhase="POST_TRADE"
+                buttonLabel="Record Trade Note"
+                onCreated={invalidateAll}
+              />
+            </>
           )}
         </Box>
+      </Box>
+
+      {/* Quick-View Mode Chips (All / EOD Closing Briefs / Golden Lessons / Needs Attention) */}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2, flexWrap: 'wrap' }}>
+        <Chip
+          label={`All Voice Notes (${summary?.totalCount ?? 0})`}
+          clickable
+          onClick={() => {
+            toggleEodOnly(false);
+            setPinnedOnly(false);
+            setNeedsReviewOnly(false);
+          }}
+          sx={{
+            fontWeight: 800,
+            backgroundColor: !eodOnly && !pinnedOnly && !needsReviewOnly ? '#9333ea' : undefined,
+            color: !eodOnly && !pinnedOnly && !needsReviewOnly ? '#fff' : undefined,
+          }}
+        />
+        <Chip
+          icon={<NightsStayRounded sx={{ fontSize: '15px !important', color: eodOnly ? '#fff !important' : '#6366f1 !important' }} />}
+          label={`EOD Closing Briefs (${summary?.eodBriefCount ?? 0})`}
+          clickable
+          onClick={() => {
+            const next = !eodOnly;
+            toggleEodOnly(next);
+            if (next) {
+              setPinnedOnly(false);
+              setNeedsReviewOnly(false);
+            }
+          }}
+          sx={{
+            fontWeight: 800,
+            backgroundColor: eodOnly ? '#4f46e5' : alpha('#6366f1', 0.12),
+            color: eodOnly ? '#fff' : isDark ? '#c7d2fe' : '#3730a3',
+            border: `1px solid ${alpha('#6366f1', 0.4)}`,
+          }}
+        />
+        <Chip
+          icon={<StarRounded sx={{ fontSize: '15px !important', color: pinnedOnly ? '#fff !important' : '#f59e0b !important' }} />}
+          label={`Golden Lessons (${summary?.pinnedCount ?? 0})`}
+          clickable
+          onClick={() => {
+            setPinnedOnly((p) => !p);
+            setPage(1);
+          }}
+          sx={{
+            fontWeight: 800,
+            backgroundColor: pinnedOnly ? '#d97706' : alpha('#f59e0b', 0.12),
+            color: pinnedOnly ? '#fff' : isDark ? '#fde68a' : '#92400e',
+            border: `1px solid ${alpha('#f59e0b', 0.35)}`,
+          }}
+        />
       </Box>
 
       {/* KPI Summary Strip */}
@@ -404,6 +492,7 @@ export function VoiceNotesPage() {
                 }}
               >
                 <MenuItem value="">All</MenuItem>
+                <MenuItem value="EOD_BRIEF">🌙 EOD Closing Briefs</MenuItem>
                 <MenuItem value="WIN">Winning Trades</MenuItem>
                 <MenuItem value="LOSS">Losing Trades</MenuItem>
                 <MenuItem value="OPEN">Open Trades</MenuItem>
@@ -458,6 +547,7 @@ export function VoiceNotesPage() {
                 }}
               >
                 <MenuItem value="">All Phases</MenuItem>
+                <MenuItem value="EOD_BRIEF">🌙 EOD Closing Brief</MenuItem>
                 <MenuItem value="PRE_TRADE">Pre-Trade</MenuItem>
                 <MenuItem value="IN_TRADE">In-Trade</MenuItem>
                 <MenuItem value="POST_TRADE">Post-Trade</MenuItem>

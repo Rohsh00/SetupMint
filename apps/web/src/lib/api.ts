@@ -1253,6 +1253,7 @@ export const api = {
       durationSeconds?: number;
       tradeId?: string;
       accountId?: string;
+      journalDate?: string;
       recordedPhase?: import('@tradevault/shared').VoiceNotePhase;
       title?: string;
       caption?: string;
@@ -1265,6 +1266,7 @@ export const api = {
       if (input.durationSeconds !== undefined) formData.append('durationSeconds', String(input.durationSeconds));
       if (input.tradeId) formData.append('tradeId', input.tradeId);
       if (input.accountId) formData.append('accountId', input.accountId);
+      if (input.journalDate) formData.append('journalDate', input.journalDate);
       if (input.recordedPhase) formData.append('recordedPhase', input.recordedPhase);
       if (input.title) formData.append('title', input.title);
       if (input.caption) formData.append('caption', input.caption);
@@ -1281,6 +1283,9 @@ export const api = {
         title?: string;
         transcript?: string;
         lessonsLearned?: string;
+        nextDayPlan?: string;
+        marketConditions?: string;
+        marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
         emotionalState?: string;
         disciplineScore?: number;
         identifiedMistakes?: string[];

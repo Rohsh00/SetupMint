@@ -100,7 +100,7 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     const isAllAccountsScope = scope.mode === 'ALL' && !req.query.accountId && !req.query.account;
     const monthStartStr = `${currentYM}-01`;
     const monthEndStr = `${currentYM}-${numDays < 10 ? `0${numDays}` : `${numDays}`}`;
-    const voiceCountsByDate = await VoiceNoteService.getVoiceNoteCountsByDate({
+    const voiceMetaByDate = await VoiceNoteService.getVoiceNoteDayMetaByDate({
       userId: req.user!.id,
       startDate: monthStartStr,
       endDate: monthEndStr,
@@ -120,6 +120,7 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         byCurrency: {},
       };
       const journalEntry = journalMap.get(dateStr);
+      const vMeta = voiceMetaByDate.get(dateStr);
 
       days.push({
         date: dateStr,
@@ -130,7 +131,8 @@ export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         tradesCount: dayData.tradesCount,
         winCount: dayData.winCount,
         lossCount: dayData.lossCount,
-        voiceNotesCount: voiceCountsByDate.get(dateStr) || 0,
+        voiceNotesCount: vMeta?.count || 0,
+        hasEodVoiceBrief: Boolean(vMeta?.hasEodBrief),
         hasJournal: !!journalEntry,
         disciplineRating: journalEntry?.disciplineRating,
         marketBias: journalEntry?.marketBias,

@@ -41,6 +41,9 @@ export interface IUserDoc extends Document {
     morningBriefingTime?: string;
     scheduledEodDebriefEnabled?: boolean;
     eodDebriefTime?: string;
+    eodVoicePromptEnabled?: boolean;
+    eodVoicePromptTime?: string;
+    eodVoicePromptSkipZeroTradeDays?: boolean;
     userTimezone?: string;
   };
   createdAt: Date;
@@ -246,6 +249,9 @@ const UserSchema = new Schema<IUserDoc>(
       morningBriefingTime: { type: String, default: '08:30' },
       scheduledEodDebriefEnabled: { type: Boolean, default: true },
       eodDebriefTime: { type: String, default: '18:00' },
+      eodVoicePromptEnabled: { type: Boolean, default: true },
+      eodVoicePromptTime: { type: String, default: '21:30' },
+      eodVoicePromptSkipZeroTradeDays: { type: Boolean, default: true },
       userTimezone: { type: String, default: 'Asia/Kolkata' },
     },
   },

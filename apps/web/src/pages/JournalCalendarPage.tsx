@@ -486,6 +486,22 @@ export function JournalCalendarPage() {
               <ChevronRightIcon fontSize="small" />
             </IconButton>
           </Box>
+
+          {!caps.isArchived && (
+            <VoiceRecorderButton
+              accountId={selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
+              journalDate={new Date().toISOString().slice(0, 10)}
+              defaultPhase="EOD_BRIEF"
+              tone="indigo"
+              variant="compact"
+              buttonLabel="Record Today's EOD Brief"
+              onCreated={() => {
+                queryClient.invalidateQueries({ queryKey: ['journal-calendar', ymString] });
+                queryClient.invalidateQueries({ queryKey: ['journal-day'] });
+                queryClient.invalidateQueries({ queryKey: ['voice-notes'] });
+              }}
+            />
+          )}
         </Box>
       </Box>
 
@@ -902,6 +918,28 @@ export function JournalCalendarPage() {
                                 }}
                               >
                                 ⚠️ {dayItem.mistakesCount}
+                              </Box>
+                            </Tooltip>
+                          )}
+
+                          {dayItem.hasEodVoiceBrief && (
+                            <Tooltip title="End-of-Day Closing Voice Brief recorded" arrow>
+                              <Box
+                                sx={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 0.25,
+                                  px: 0.5,
+                                  py: 0.1,
+                                  borderRadius: 0.75,
+                                  fontSize: '0.625rem',
+                                  fontWeight: 800,
+                                  backgroundColor: isDark ? 'rgba(99, 102, 241, 0.25)' : 'rgba(79, 70, 229, 0.12)',
+                                  color: isDark ? '#c7d2fe' : '#3730a3',
+                                  border: '1px solid rgba(99, 102, 241, 0.45)',
+                                }}
+                              >
+                                🌙 EOD
                               </Box>
                             </Tooltip>
                           )}
@@ -1331,9 +1369,11 @@ export function JournalCalendarPage() {
                   {!caps.isArchived && (
                     <VoiceRecorderButton
                       accountId={selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
-                      defaultPhase="DAILY"
+                      journalDate={selectedDate || undefined}
+                      defaultPhase="EOD_BRIEF"
+                      tone="indigo"
                       variant="compact"
-                      buttonLabel="Record"
+                      buttonLabel="Record EOD Brief"
                       onCreated={() => {
                         queryClient.invalidateQueries({ queryKey: ['journal-day', selectedDate] });
                         queryClient.invalidateQueries({ queryKey: ['journal-calendar', ymString] });

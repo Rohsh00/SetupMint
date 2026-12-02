@@ -65,6 +65,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           morningBriefingTime: user.aiSettings.morningBriefingTime || '08:30',
           scheduledEodDebriefEnabled: user.aiSettings.scheduledEodDebriefEnabled ?? true,
           eodDebriefTime: user.aiSettings.eodDebriefTime || '18:00',
+          eodVoicePromptEnabled: user.aiSettings.eodVoicePromptEnabled ?? true,
+          eodVoicePromptTime: user.aiSettings.eodVoicePromptTime || '21:30',
+          eodVoicePromptSkipZeroTradeDays: user.aiSettings.eodVoicePromptSkipZeroTradeDays ?? true,
           userTimezone: user.aiSettings.userTimezone || 'Asia/Kolkata',
         } : {
           enabled: true,
@@ -80,6 +83,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           morningBriefingTime: '08:30',
           scheduledEodDebriefEnabled: true,
           eodDebriefTime: '18:00',
+          eodVoicePromptEnabled: true,
+          eodVoicePromptTime: '21:30',
+          eodVoicePromptSkipZeroTradeDays: true,
           userTimezone: 'Asia/Kolkata',
         },
       },
@@ -325,6 +331,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       if (aiSettings.morningBriefingTime !== undefined) update['aiSettings.morningBriefingTime'] = String(aiSettings.morningBriefingTime).trim();
       if (aiSettings.scheduledEodDebriefEnabled !== undefined) update['aiSettings.scheduledEodDebriefEnabled'] = Boolean(aiSettings.scheduledEodDebriefEnabled);
       if (aiSettings.eodDebriefTime !== undefined) update['aiSettings.eodDebriefTime'] = String(aiSettings.eodDebriefTime).trim();
+      if (aiSettings.eodVoicePromptEnabled !== undefined) update['aiSettings.eodVoicePromptEnabled'] = Boolean(aiSettings.eodVoicePromptEnabled);
+      if (aiSettings.eodVoicePromptTime !== undefined) update['aiSettings.eodVoicePromptTime'] = String(aiSettings.eodVoicePromptTime).trim();
+      if (aiSettings.eodVoicePromptSkipZeroTradeDays !== undefined) update['aiSettings.eodVoicePromptSkipZeroTradeDays'] = Boolean(aiSettings.eodVoicePromptSkipZeroTradeDays);
       if (aiSettings.userTimezone !== undefined) update['aiSettings.userTimezone'] = String(aiSettings.userTimezone).trim();
       if (aiSettings.clearGeminiApiKey === true) {
         update['aiSettings.geminiApiKey'] = '';
@@ -379,6 +388,9 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           autoApplyTradeDetails: user!.aiSettings.autoApplyTradeDetails ?? false,
           hasGeminiApiKey: Boolean(user!.aiSettings.geminiApiKey || config.geminiApiKey),
           geminiApiKey: user!.aiSettings.geminiApiKey ? '••••••••' : (config.geminiApiKey ? '•••••••• (Server Default)' : ''),
+          eodVoicePromptEnabled: user!.aiSettings.eodVoicePromptEnabled ?? true,
+          eodVoicePromptTime: user!.aiSettings.eodVoicePromptTime || '21:30',
+          eodVoicePromptSkipZeroTradeDays: user!.aiSettings.eodVoicePromptSkipZeroTradeDays ?? true,
         } : {
           enabled: true,
           model: 'gemini-3.5-flash-lite',

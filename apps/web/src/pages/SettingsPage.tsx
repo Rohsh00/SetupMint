@@ -1568,6 +1568,8 @@ export function SettingsPage() {
   const [morningBriefingTime, setMorningBriefingTime] = useState((user as any)?.aiSettings?.morningBriefingTime || '08:30');
   const [scheduledEodDebriefEnabled, setScheduledEodDebriefEnabled] = useState((user as any)?.aiSettings?.scheduledEodDebriefEnabled ?? true);
   const [eodDebriefTime, setEodDebriefTime] = useState((user as any)?.aiSettings?.eodDebriefTime || '18:00');
+  const [eodVoicePromptEnabled, setEodVoicePromptEnabled] = useState((user as any)?.aiSettings?.eodVoicePromptEnabled ?? true);
+  const [eodVoicePromptTime, setEodVoicePromptTime] = useState((user as any)?.aiSettings?.eodVoicePromptTime || '21:30');
   const [userTimezone, setUserTimezone] = useState((user as any)?.aiSettings?.userTimezone || (user?.baseCurrency === 'INR' ? 'Asia/Kolkata' : 'America/New_York'));
   const [profileSuccess, setProfileSuccess] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -1625,6 +1627,12 @@ export function SettingsPage() {
       }
       if ((user as any).aiSettings.eodDebriefTime) {
         setEodDebriefTime((user as any).aiSettings.eodDebriefTime);
+      }
+      if ((user as any).aiSettings.eodVoicePromptEnabled !== undefined) {
+        setEodVoicePromptEnabled((user as any).aiSettings.eodVoicePromptEnabled);
+      }
+      if ((user as any).aiSettings.eodVoicePromptTime) {
+        setEodVoicePromptTime((user as any).aiSettings.eodVoicePromptTime);
       }
       if ((user as any).aiSettings.userTimezone) {
         setUserTimezone((user as any).aiSettings.userTimezone);
@@ -1741,6 +1749,8 @@ export function SettingsPage() {
         morningBriefingTime,
         scheduledEodDebriefEnabled,
         eodDebriefTime,
+        eodVoicePromptEnabled,
+        eodVoicePromptTime,
         userTimezone,
       },
     });
@@ -1761,6 +1771,8 @@ export function SettingsPage() {
         morningBriefingTime,
         scheduledEodDebriefEnabled,
         eodDebriefTime,
+        eodVoicePromptEnabled,
+        eodVoicePromptTime,
         userTimezone,
       },
     });
@@ -2278,6 +2290,10 @@ export function SettingsPage() {
           setScheduledEodDebriefEnabled={setScheduledEodDebriefEnabled}
           eodDebriefTime={eodDebriefTime}
           setEodDebriefTime={setEodDebriefTime}
+          eodVoicePromptEnabled={eodVoicePromptEnabled}
+          setEodVoicePromptEnabled={setEodVoicePromptEnabled}
+          eodVoicePromptTime={eodVoicePromptTime}
+          setEodVoicePromptTime={setEodVoicePromptTime}
           userTimezone={userTimezone}
           setUserTimezone={setUserTimezone}
           hasGeminiKey={Boolean((user as any)?.aiSettings?.hasGeminiApiKey || (user as any)?.aiSettings?.geminiApiKey)}

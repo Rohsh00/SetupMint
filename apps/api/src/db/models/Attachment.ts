@@ -15,13 +15,16 @@ export interface IAttachmentChartMetaDoc {
 export interface IAttachmentVoiceMetaDoc {
   durationSeconds?: number;
   source?: 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD';
-  recordedPhase?: 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY';
+  recordedPhase?: 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY' | 'EOD_BRIEF';
   transcript?: string;
   transcriptionStatus?: 'COMPLETED' | 'FAILED' | 'PENDING';
   transcriptionError?: string;
   emotionalState?: string;
   disciplineScore?: number;
   lessonsLearned?: string;
+  nextDayPlan?: string;
+  marketConditions?: string;
+  marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   identifiedMistakes?: string[];
   isPinned?: boolean;
   title?: string;
@@ -92,13 +95,16 @@ const AttachmentSchema = new Schema<IAttachmentDoc>(
     voiceMeta: {
       durationSeconds: { type: Number, default: 0 },
       source: { type: String, enum: ['TELEGRAM', 'WEB_MIC', 'UPLOAD'], default: 'TELEGRAM' },
-      recordedPhase: { type: String, enum: ['PRE_TRADE', 'IN_TRADE', 'POST_TRADE', 'DAILY'], default: 'POST_TRADE' },
+      recordedPhase: { type: String, enum: ['PRE_TRADE', 'IN_TRADE', 'POST_TRADE', 'DAILY', 'EOD_BRIEF'], default: 'POST_TRADE' },
       transcript: { type: String },
       transcriptionStatus: { type: String, enum: ['COMPLETED', 'FAILED', 'PENDING'], default: 'PENDING' },
       transcriptionError: { type: String },
       emotionalState: { type: String },
       disciplineScore: { type: Number },
       lessonsLearned: { type: String },
+      nextDayPlan: { type: String },
+      marketConditions: { type: String },
+      marketBias: { type: String, enum: ['BULLISH', 'BEARISH', 'NEUTRAL'] },
       identifiedMistakes: [{ type: String }],
       isPinned: { type: Boolean, default: false },
       title: { type: String },

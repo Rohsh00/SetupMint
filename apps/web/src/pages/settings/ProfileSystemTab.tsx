@@ -118,6 +118,10 @@ export interface ProfileSystemTabProps {
   setScheduledEodDebriefEnabled?: (val: boolean) => void;
   eodDebriefTime?: string;
   setEodDebriefTime?: (val: string) => void;
+  eodVoicePromptEnabled?: boolean;
+  setEodVoicePromptEnabled?: (val: boolean) => void;
+  eodVoicePromptTime?: string;
+  setEodVoicePromptTime?: (val: string) => void;
   userTimezone?: string;
   setUserTimezone?: (val: string) => void;
   hasGeminiKey: boolean;
@@ -188,6 +192,10 @@ export function ProfileSystemTab({
   setScheduledEodDebriefEnabled,
   eodDebriefTime = '18:00',
   setEodDebriefTime,
+  eodVoicePromptEnabled = true,
+  setEodVoicePromptEnabled,
+  eodVoicePromptTime = '21:30',
+  setEodVoicePromptTime,
   userTimezone = 'Asia/Kolkata',
   setUserTimezone,
   hasGeminiKey,
@@ -747,6 +755,32 @@ export function ProfileSystemTab({
                       <Switch
                         checked={scheduledEodDebriefEnabled}
                         onChange={(e) => setScheduledEodDebriefEnabled?.(e.target.checked)}
+                      />
+                    </Box>
+                  </Box>
+
+                  {/* Scheduled EOD Voice Brief Prompt */}
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+                    <Box sx={{ flex: 1 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        🌙 End-of-Day Voice Brief Prompt (Telegram)
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Prompts you on Telegram after all trades are done so you can record your closing EOD voice brief &amp; auto-fill your Daily Journal (or send /eod anytime)
+                      </Typography>
+                    </Box>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                      <TextField
+                        size="small"
+                        type="time"
+                        value={eodVoicePromptTime}
+                        onChange={(e) => setEodVoicePromptTime?.(e.target.value)}
+                        disabled={!eodVoicePromptEnabled}
+                        sx={{ width: 110, '& input': { py: 0.6, px: 1, fontSize: '0.8rem' } }}
+                      />
+                      <Switch
+                        checked={eodVoicePromptEnabled}
+                        onChange={(e) => setEodVoicePromptEnabled?.(e.target.checked)}
                       />
                     </Box>
                   </Box>

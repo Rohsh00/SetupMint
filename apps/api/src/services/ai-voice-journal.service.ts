@@ -4,7 +4,8 @@
  * Transcribes audio voice notes sent from Telegram or the Web Mic Recorder:
  * 1. Normalizes audio MIME types and runs Gemini multi-model fallback transcription
  * 2. Extracts clean transcription, emotional state, discipline score, mistakes, and key lesson
- * 3. Updates the linked Trade (if specified) and today's DailyJournal
+ * 3. For EOD_BRIEF mode: uses today's trades as context and safely auto-fills DailyJournal
+ *    (marketConditions, marketBias, emotionalState, disciplineRating, mistakes, lessonsLearned, nextDayPlan)
  */
 
 import mongoose from 'mongoose';
@@ -18,6 +19,9 @@ export interface VoiceTranscriptionResult {
   emotionalState: string;
   disciplineScore: number;
   lessonsLearned: string;
+  nextDayPlan?: string;
+  marketConditions?: string;
+  marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   identifiedMistakes: string[];
   transcriptionStatus: 'COMPLETED' | 'FAILED';
   transcriptionError?: string;
@@ -63,14 +67,55 @@ export class AiVoiceJournalService {
   }
 
   /**
+   * Builds a compact text context of all trades taken on a given date so Gemini transcribes
+   * symbol names, strategies, and trade references accurately in EOD voice briefs.
+   */
+  static async buildDayTradesContext(
+    userId: string | mongoose.Types.ObjectId,
+    dateStr: string
+  ): Promise<string> {
+    try {
+      const uId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
+      const start = new Date(`${dateStr}T00:00:00.000Z`);
+      const end = new Date(`${dateStr}T23:59:59.999Z`);
+      const trades = await Trade.find({
+        userId: uId,
+        tradeDate: { $gte: start, $lte: end },
+      })
+        .select('symbol direction status currency calculated.netPnL calculated.realizedRMultiple strategyName')
+        .sort({ entryTime: 1 })
+        .limit(25)
+        .lean();
+
+      if (!trades || trades.length === 0) return 'No trades logged on this date yet.';
+
+      return trades
+        .map((t: any, i: number) => {
+          const pnl = typeof t.calculated?.netPnL === 'number' ? t.calculated.netPnL.toFixed(2) : '0';
+          const r =
+            typeof t.calculated?.realizedRMultiple === 'number'
+              ? ` (${t.calculated.realizedRMultiple >= 0 ? '+' : ''}${t.calculated.realizedRMultiple.toFixed(2)}R)`
+              : '';
+          const strat = t.strategyName ? ` [${t.strategyName}]` : '';
+          return `#${i + 1}: ${t.symbol} ${t.direction} (${t.status}) NetPnL: ${pnl} ${t.currency || 'USD'}${r}${strat}`;
+        })
+        .join('\n');
+    } catch {
+      return '';
+    }
+  }
+
+  /**
    * Pure AI audio transcription + psychology extraction using Gemini with multi-model fallback.
-   * Never silently pretends transcription succeeded if all models fail.
+   * Supports both single-trade reflections and full End-of-Day (EOD_BRIEF) session debriefs.
    */
   static async transcribeAudioBuffer(params: {
     userId: string | mongoose.Types.ObjectId;
     audioBuffer: Buffer;
     mimeType?: string;
     caption?: string;
+    mode?: 'TRADE' | 'EOD_BRIEF';
+    dayTradesContext?: string;
   }): Promise<VoiceTranscriptionResult> {
     const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
     const user = await User.findById(uId).lean();
@@ -107,7 +152,34 @@ export class AiVoiceJournalService {
       )
     );
 
-    const systemPrompt = `You are a trader psychology coach and voice transcription engine.
+    const isEod = params.mode === 'EOD_BRIEF';
+    const systemPrompt = isEod
+      ? `You are a trader psychology coach and End-of-Day (EOD) audio journal engine.
+The trader is recording their END-OF-DAY spoken review covering ALL trades from today's session.
+Transcribe the trader's audio voice note accurately (preserve trading terms like SL, TP, BE, R-multiple, liquidity sweep, XAUUSD, ETHUSD, NIFTY, lot size; if spoken in Hinglish or Hindi/English mix, transcribe clearly into readable English/Hinglish).
+
+Extract structured daily journal fields from what the trader said:
+- cleanTranscription: accurate full transcription of the EOD audio brief
+- emotionalState: "CONFIDENT" | "FRUSTRATED" | "TILTED" | "FEARFUL" | "GREEDY" | "DISCIPLINED" | "CALM"
+- disciplineScore: integer (1 to 5) reflecting their overall session discipline
+- marketConditions: 1-2 sentence summary of today's market conditions/price action mentioned (or concise summary)
+- marketBias: "BULLISH" | "BEARISH" | "NEUTRAL"
+- lessonsLearned: 1-2 sentence key takeaway from today's trades
+- nextDayPlan: 1-2 sentence actionable rule or game plan for tomorrow's session
+- identifiedMistakes: array of strings of any trading errors mentioned (e.g. "EXITED_EARLY", "MOVED_STOP_LOSS", "REVENGE_TRADE", "OVERSIZED", "FOMO_ENTRY", "CHASED_ENTRY", "WIDER_STOP", "NO_STOP_LOSS", "OVERTRADING")
+
+Respond strictly in valid JSON:
+{
+  "cleanTranscription": string,
+  "emotionalState": string,
+  "disciplineScore": number,
+  "marketConditions": string,
+  "marketBias": "BULLISH" | "BEARISH" | "NEUTRAL",
+  "lessonsLearned": string,
+  "nextDayPlan": string,
+  "identifiedMistakes": string[]
+}`
+      : `You are a trader psychology coach and voice transcription engine.
 Transcribe the trader's audio voice note accurately (preserve trading terms like SL, TP, BE, R-multiple, liquidity sweep, XAUUSD, NIFTY, lot size, etc.; if spoken in Hinglish or Hindi/English mix, transcribe clearly into readable English/Hinglish).
 Analyze their emotional state, sentiment, and execution discipline:
 - emotionalState: "CONFIDENT" | "FRUSTRATED" | "TILTED" | "FEARFUL" | "GREEDY" | "DISCIPLINED" | "CALM"
@@ -125,6 +197,10 @@ Respond strictly in valid JSON:
   "identifiedMistakes": string[]
 }`;
 
+    const userPromptText = isEod
+      ? `Transcribe this End-of-Day trading journal voice brief and extract daily journal fields.\n\nToday's Logged Trades for Context:\n${params.dayTradesContext || 'No trades provided.'}`
+      : 'Transcribe this voice journal entry, analyze trader psychology, identify trading mistakes, and extract lessons.';
+
     let lastError = 'All Gemini models failed to transcribe audio.';
 
     for (const model of candidateModels) {
@@ -133,7 +209,7 @@ Respond strictly in valid JSON:
 
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 25000);
+        const timeout = setTimeout(() => controller.abort(), 30000);
 
         const res = await fetch(url, {
           method: 'POST',
@@ -150,9 +226,7 @@ Respond strictly in valid JSON:
                       data: base64Audio,
                     },
                   },
-                  {
-                    text: 'Transcribe this voice journal entry, analyze trader psychology, identify trading mistakes, and extract lessons.',
-                  },
+                  { text: userPromptText },
                 ],
               },
             ],
@@ -200,11 +274,20 @@ Respond strictly in valid JSON:
           ? parsed.identifiedMistakes.filter((m: any) => typeof m === 'string' && m.trim().length > 0)
           : [];
 
+        const rawBias = String(parsed.marketBias || '').toUpperCase().trim();
+        const marketBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | undefined =
+          rawBias === 'BULLISH' || rawBias === 'BEARISH' || rawBias === 'NEUTRAL' ? rawBias : undefined;
+        const marketConditions = parsed.marketConditions ? String(parsed.marketConditions).trim() : undefined;
+        const nextDayPlan = parsed.nextDayPlan ? String(parsed.nextDayPlan).trim() : undefined;
+
         return {
           transcription,
           emotionalState,
           disciplineScore,
           lessonsLearned,
+          nextDayPlan,
+          marketConditions,
+          marketBias,
           identifiedMistakes,
           transcriptionStatus: 'COMPLETED',
           modelUsed: model,
@@ -228,7 +311,7 @@ Respond strictly in valid JSON:
 
   /**
    * Processes an audio voice message: downloads/accepts buffer, transcribes, evaluates psychology,
-   * updates the linked Trade (if specified), and logs to today's DailyJournal with zero manual typing.
+   * updates the linked Trade (if specified), and safely auto-fills DailyJournal.
    */
   static async processVoiceMessage(params: {
     userId: string | mongoose.Types.ObjectId;
@@ -238,12 +321,18 @@ Respond strictly in valid JSON:
     mimeType?: string;
     caption?: string;
     tradeId?: string | mongoose.Types.ObjectId;
+    recordedPhase?: string;
+    journalDate?: string;
+    accountId?: string | mongoose.Types.ObjectId;
     skipDailyJournal?: boolean;
   }): Promise<{
     transcription: string;
     emotionalState: string;
     disciplineScore: number;
     lessonsLearned: string;
+    nextDayPlan?: string;
+    marketConditions?: string;
+    marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
     identifiedMistakes: string[];
     journalDate: string;
     tradeId?: string;
@@ -251,9 +340,10 @@ Respond strictly in valid JSON:
     transcriptionError?: string;
     modelUsed?: string;
   }> {
-    const { userId, botToken, fileId, caption, tradeId, skipDailyJournal } = params;
+    const { userId, botToken, fileId, caption, tradeId, recordedPhase, skipDailyJournal } = params;
     const uId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const targetDateStr = params.journalDate || new Date().toISOString().slice(0, 10);
+    const isEodBrief = recordedPhase === 'EOD_BRIEF';
 
     let audioBuffer: Buffer;
     let mimeType = params.mimeType || 'audio/ogg';
@@ -261,7 +351,6 @@ Respond strictly in valid JSON:
     if (params.audioBuffer) {
       audioBuffer = params.audioBuffer;
     } else if (botToken && fileId) {
-      // 1. Fetch file path from Telegram Bot API
       const realToken = safeDecryptSecret(botToken) || (botToken.startsWith('enc:') ? null : botToken);
       if (!realToken) {
         throw new Error('Invalid bot token for voice message processing.');
@@ -279,7 +368,6 @@ Respond strictly in valid JSON:
         throw new Error('Telegram file path not found.');
       }
 
-      // 2. Download audio binary
       const downloadUrl = `https://api.telegram.org/file/bot${realToken}/${filePath}`;
       const audioRes = await fetch(downloadUrl);
       if (!audioRes.ok) {
@@ -295,12 +383,16 @@ Respond strictly in valid JSON:
       throw new Error('Either audioBuffer or botToken and fileId must be provided for voice processing.');
     }
 
-    // 3. Run multi-model Gemini transcription & psychology analysis
+    const dayTradesContext = isEodBrief ? await this.buildDayTradesContext(uId, targetDateStr) : undefined;
+
+    // Run multi-model Gemini transcription & psychology analysis
     const aiResult = await this.transcribeAudioBuffer({
       userId: uId,
       audioBuffer,
       mimeType,
       caption,
+      mode: isEodBrief ? 'EOD_BRIEF' : 'TRADE',
+      dayTradesContext,
     });
 
     const {
@@ -308,15 +400,18 @@ Respond strictly in valid JSON:
       emotionalState,
       disciplineScore,
       lessonsLearned,
+      nextDayPlan,
+      marketConditions,
+      marketBias,
       identifiedMistakes,
       transcriptionStatus,
       transcriptionError,
       modelUsed,
     } = aiResult;
 
-    // 4. If tradeId is provided, attach and update the Trade model directly
+    // Update linked Trade (when not an EOD session-wide brief)
     let linkedTradeIdStr: string | undefined = undefined;
-    if (tradeId) {
+    if (tradeId && !isEodBrief) {
       const tOid = typeof tradeId === 'string' ? new mongoose.Types.ObjectId(tradeId) : tradeId;
       const targetTrade = await Trade.findOne({ _id: tOid, userId: uId });
       if (targetTrade) {
@@ -334,7 +429,6 @@ Respond strictly in valid JSON:
         const existingNotes = targetTrade.psychology.notes || '';
         targetTrade.psychology.notes = existingNotes ? `${existingNotes}\n\n${tradeNote}` : tradeNote;
 
-        // Only overwrite structured psychology fields when AI transcription succeeded
         if (transcriptionStatus === 'COMPLETED') {
           targetTrade.psychology.emotionAfter = emotionalState;
           targetTrade.psychology.disciplineScore = disciplineScore;
@@ -367,32 +461,67 @@ Respond strictly in valid JSON:
       }
     }
 
-    // 5. Append to DailyJournal for today
+    // Safely auto-fill / append to DailyJournal for targetDateStr
     if (!skipDailyJournal) {
-      const journalEntry = await DailyJournal.findOne({ userId: uId, date: todayStr });
+      const scopeKey = params.accountId ? String(params.accountId) : 'ALL';
+      let journalEntry = await DailyJournal.findOne({ userId: uId, date: targetDateStr, scopeKey });
+      if (!journalEntry && scopeKey !== 'ALL') {
+        journalEntry = await DailyJournal.findOne({ userId: uId, date: targetDateStr, scopeKey: 'ALL' });
+      }
+      if (!journalEntry) {
+        journalEntry = await DailyJournal.findOne({ userId: uId, date: targetDateStr });
+      }
+
       const existingNotes = journalEntry?.notes ? `${journalEntry.notes}\n\n` : '';
       const mistakesSuffix =
         identifiedMistakes.length > 0 ? ` | *Detected Errors:* ${identifiedMistakes.join(', ')}` : '';
-      const updatedNotes = `${existingNotes}🎙️ **Voice Reflection (${new Date().toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-      })}):**\n${transcription}\n*Emotional State:* ${emotionalState} | *Discipline:* ${disciplineScore}/5${mistakesSuffix}\n*Key Lesson:* ${lessonsLearned}`;
+      const timeLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
-      await DailyJournal.findOneAndUpdate(
-        { userId: uId, date: todayStr },
-        {
-          $set: {
-            notes: updatedNotes,
-            ...(transcriptionStatus === 'COMPLETED'
-              ? {
-                  emotionalState: emotionalState as any,
-                  lessonsLearned: lessonsLearned,
-                }
-              : {}),
+      const noteBlock = isEodBrief
+        ? `🌙 **EOD Voice Brief (${timeLabel}):**\n${transcription}\n*Emotional State:* ${emotionalState} | *Discipline:* ${disciplineScore}/5${mistakesSuffix}\n*Key Lesson:* ${lessonsLearned}${nextDayPlan ? `\n*Tomorrow's Plan:* ${nextDayPlan}` : ''}`
+        : `🎙️ **Voice Reflection (${timeLabel}):**\n${transcription}\n*Emotional State:* ${emotionalState} | *Discipline:* ${disciplineScore}/5${mistakesSuffix}\n*Key Lesson:* ${lessonsLearned}`;
+
+      const updatedNotes = `${existingNotes}${noteBlock}`;
+      const setPatch: Record<string, any> = {
+        notes: updatedNotes,
+      };
+
+      // Safe auto-fill: only populate structured fields when transcription succeeded, preserving existing manual edits
+      if (transcriptionStatus === 'COMPLETED') {
+        if (!journalEntry?.emotionalState || isEodBrief) {
+          setPatch.emotionalState = emotionalState;
+        }
+        if (isEodBrief) {
+          if (!journalEntry?.disciplineRating) setPatch.disciplineRating = disciplineScore;
+          if (!journalEntry?.marketConditions && marketConditions) setPatch.marketConditions = marketConditions;
+          if (!journalEntry?.marketBias && marketBias) setPatch.marketBias = marketBias;
+          if (!journalEntry?.lessonsLearned && lessonsLearned) setPatch.lessonsLearned = lessonsLearned;
+          if (!journalEntry?.nextDayPlan && nextDayPlan) setPatch.nextDayPlan = nextDayPlan;
+          if (identifiedMistakes.length > 0) {
+            setPatch.mistakes = Array.from(new Set([...(journalEntry?.mistakes || []), ...identifiedMistakes]));
+          }
+        } else if (!journalEntry?.lessonsLearned && lessonsLearned) {
+          setPatch.lessonsLearned = lessonsLearned;
+        }
+      }
+
+      if (journalEntry) {
+        await DailyJournal.updateOne({ _id: journalEntry._id }, { $set: setPatch });
+      } else {
+        await DailyJournal.findOneAndUpdate(
+          { userId: uId, date: targetDateStr, scopeKey },
+          {
+            $set: {
+              ...setPatch,
+              scopeKey,
+              ...(params.accountId && mongoose.Types.ObjectId.isValid(String(params.accountId))
+                ? { accountId: new mongoose.Types.ObjectId(String(params.accountId)) }
+                : {}),
+            },
           },
-        },
-        { upsert: true, new: true }
-      );
+          { upsert: true, new: true }
+        );
+      }
     }
 
     return {
@@ -400,8 +529,11 @@ Respond strictly in valid JSON:
       emotionalState,
       disciplineScore,
       lessonsLearned,
+      nextDayPlan,
+      marketConditions,
+      marketBias,
       identifiedMistakes,
-      journalDate: todayStr,
+      journalDate: targetDateStr,
       tradeId: linkedTradeIdStr,
       transcriptionStatus,
       transcriptionError,

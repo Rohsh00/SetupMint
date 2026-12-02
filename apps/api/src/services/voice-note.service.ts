@@ -2,14 +2,17 @@
  * SetupMint - Unified Voice Notes Service
  *
  * Single source of truth for storing, querying, linking, re-transcribing,
- * and managing voice notes across Trades, Daily Journals, Weekly Reviews,
- * Telegram, and the central Voice Vault (/voice-notes).
+ * and managing voice notes (both individual Trade notes and EOD_BRIEF closing journals)
+ * across Trades, Daily Journals, Weekly Reviews, Telegram, and Voice Vault (/voice-notes).
  */
 
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import Decimal from 'decimal.js';
+import { addByCurrency, byCurrencyToNumbers } from '@tradevault/financial-engine';
 import type {
   IVoiceNote,
+  IVoiceNoteEodDaySummary,
   IVoiceNotesListResponse,
   IVoiceNotesSummary,
   VoiceNotePhase,
@@ -83,12 +86,13 @@ export class VoiceNoteService {
   }
 
   /**
-   * Formats a raw Attachment document + optional linked Trade & Account into an IVoiceNote.
+   * Formats a raw Attachment document + optional linked Trade, Account & EOD Day Summary into an IVoiceNote.
    */
   static formatVoiceNote(
     att: any,
     tradeMap: Map<string, any>,
-    accountMap: Map<string, any>
+    accountMap: Map<string, any>,
+    eodSummaryMap?: Map<string, IVoiceNoteEodDaySummary>
   ): IVoiceNote {
     const id = att._id.toString();
     const tradeIdStr = att.tradeId ? att.tradeId.toString() : undefined;
@@ -126,6 +130,12 @@ export class VoiceNoteService {
     const journalDate =
       vm.journalDate ||
       (trade?.tradeDate ? new Date(trade.tradeDate).toISOString().slice(0, 10) : createdAtIso.slice(0, 10));
+
+    const eodKey = `${journalDate}:${resolvedAccountId || 'ALL'}`;
+    const eodSummary =
+      recordedPhase === 'EOD_BRIEF'
+        ? eodSummaryMap?.get(eodKey) || eodSummaryMap?.get(`${journalDate}:ALL`) || null
+        : null;
 
     return {
       id,
@@ -170,11 +180,15 @@ export class VoiceNoteService {
           ? trade.psychology.disciplineScore
           : undefined,
       lessonsLearned: vm.lessonsLearned || undefined,
+      nextDayPlan: vm.nextDayPlan || undefined,
+      marketConditions: vm.marketConditions || undefined,
+      marketBias: vm.marketBias || undefined,
       identifiedMistakes: Array.isArray(vm.identifiedMistakes) ? vm.identifiedMistakes : [],
       isPinned: Boolean(vm.isPinned),
       title: vm.title || undefined,
       tags: Array.isArray(vm.tags) ? vm.tags : [],
       journalDate,
+      eodSummary,
       modelUsed: vm.modelUsed,
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,
@@ -182,7 +196,118 @@ export class VoiceNoteService {
   }
 
   /**
-   * Hydrates an array of Attachment docs with their linked Trades & Accounts into IVoiceNote[].
+   * Computes currency-isolated daily session summaries for EOD_BRIEF voice notes.
+   * Respects the Zero Cross-Currency Aggregation Invariant.
+   */
+  private static async buildEodSummaryMap(
+    uId: mongoose.Types.ObjectId,
+    docs: any[],
+    accountMap: Map<string, any>
+  ): Promise<Map<string, IVoiceNoteEodDaySummary>> {
+    const result = new Map<string, IVoiceNoteEodDaySummary>();
+    const eodDocs = docs.filter((d) => d.voiceMeta?.recordedPhase === 'EOD_BRIEF');
+    if (eodDocs.length === 0) return result;
+
+    const dates = Array.from(
+      new Set(
+        eodDocs.map((d) => {
+          const createdStr = d.createdAt ? new Date(d.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+          return d.voiceMeta?.journalDate || createdStr;
+        })
+      )
+    ).sort();
+
+    if (dates.length === 0) return result;
+    const minStart = new Date(`${dates[0]}T00:00:00.000Z`);
+    const maxEnd = new Date(`${dates[dates.length - 1]}T23:59:59.999Z`);
+    const dateSet = new Set(dates);
+
+    const dayTrades = await Trade.find({
+      userId: uId,
+      tradeDate: { $gte: minStart, $lte: maxEnd },
+    })
+      .select('tradeDate accountId currency calculated.netPnL calculated.realizedRMultiple calculated.outcome')
+      .lean();
+
+    // Group trades by `${date}:ALL` and `${date}:${accountId}`
+    const buckets = new Map<
+      string,
+      {
+        date: string;
+        tradesCount: number;
+        winCount: number;
+        lossCount: number;
+        breakevenCount: number;
+        totalR: number;
+        byCurrency: Record<string, Decimal>;
+      }
+    >();
+
+    const addTradeToBucket = (key: string, date: string, t: any) => {
+      const rec = buckets.get(key) || {
+        date,
+        tradesCount: 0,
+        winCount: 0,
+        lossCount: 0,
+        breakevenCount: 0,
+        totalR: 0,
+        byCurrency: {},
+      };
+      const pnl = Number(t.calculated?.netPnL ?? 0);
+      const r = Number(t.calculated?.realizedRMultiple ?? 0);
+      const acc = t.accountId ? accountMap.get(t.accountId.toString()) : undefined;
+      const curr = String(t.currency || acc?.baseCurrency || 'USD').toUpperCase();
+
+      rec.tradesCount++;
+      if (pnl > 0) rec.winCount++;
+      else if (pnl < 0) rec.lossCount++;
+      else rec.breakevenCount++;
+      rec.totalR += r;
+      addByCurrency(rec.byCurrency, pnl, curr);
+      buckets.set(key, rec);
+    };
+
+    for (const t of dayTrades) {
+      const dStr = t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '';
+      if (!dateSet.has(dStr)) continue;
+      addTradeToBucket(`${dStr}:ALL`, dStr, t);
+      if (t.accountId) {
+        addTradeToBucket(`${dStr}:${t.accountId.toString()}`, dStr, t);
+      }
+    }
+
+    for (const [key, b] of buckets.entries()) {
+      result.set(key, {
+        date: b.date,
+        tradesCount: b.tradesCount,
+        winCount: b.winCount,
+        lossCount: b.lossCount,
+        breakevenCount: b.breakevenCount,
+        totalR: Number(b.totalR.toFixed(2)),
+        byCurrency: byCurrencyToNumbers(b.byCurrency),
+      });
+    }
+
+    // Ensure every EOD date has a valid zero-trade summary if no trades were taken that day
+    for (const d of dates) {
+      if (!result.has(`${d}:ALL`)) {
+        result.set(`${d}:ALL`, {
+          date: d,
+          tradesCount: 0,
+          winCount: 0,
+          lossCount: 0,
+          breakevenCount: 0,
+          totalR: 0,
+          byCurrency: {},
+        });
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Hydrates an array of Attachment docs with their linked Trades, Accounts, and EOD Day Summaries.
    */
   static async hydrateVoiceNotes(userId: string | mongoose.Types.ObjectId, docs: any[]): Promise<IVoiceNote[]> {
     if (!docs || docs.length === 0) return [];
@@ -210,7 +335,9 @@ export class VoiceNoteService {
     const accountMap = new Map<string, any>();
     for (const a of accounts) accountMap.set(a._id.toString(), a);
 
-    return docs.map((d) => this.formatVoiceNote(d, tradeMap, accountMap));
+    const eodSummaryMap = await this.buildEodSummaryMap(uId, docs, accountMap);
+
+    return docs.map((d) => this.formatVoiceNote(d, tradeMap, accountMap, eodSummaryMap));
   }
 
   /**
@@ -228,6 +355,7 @@ export class VoiceNoteService {
     phase?: string;
     outcome?: string;
     pinnedOnly?: boolean;
+    eodOnly?: boolean;
     needsReviewOnly?: boolean;
     search?: string;
     startDate?: string;
@@ -252,24 +380,19 @@ export class VoiceNoteService {
       baseFilter.createdAt = dateCond;
     }
 
-    // Fetch matching voice attachments sorted newest first (pinned sorting handled cleanly or chronological)
     const rawDocs = await Attachment.find(baseFilter).sort({ createdAt: -1 }).lean();
     let hydrated = await this.hydrateVoiceNotes(uId, rawDocs);
 
-    // Account Scope filter:
-    // - If specific account(s) are selected (not ALL), include notes belonging to those accountIds
-    //   OR standalone daily notes with no accountId when user isn't filtering strictly to a trade.
     if (Array.isArray(params.accountIds) && params.accountIds.length > 0 && !params.isAllAccountsScope) {
       const allowedSet = new Set(params.accountIds.map((id) => id.toString()));
       hydrated = hydrated.filter((vn) => {
         if (vn.accountId) return allowedSet.has(vn.accountId);
-        // Keep unlinked general daily notes only if they have no accountId
         return !vn.tradeId;
       });
     }
 
-    // Compute scoped summary BEFORE narrow UI facet filters so KPIs reflect the account/date scope
     const emotionCounts = new Map<string, number>();
+    let eodBriefCount = 0;
     let pinnedCount = 0;
     let unlinkedCount = 0;
     let failedTranscriptionCount = 0;
@@ -279,9 +402,10 @@ export class VoiceNoteService {
     let dailyCount = 0;
 
     for (const vn of hydrated) {
+      if (vn.recordedPhase === 'EOD_BRIEF') eodBriefCount++;
       if (vn.isPinned) pinnedCount++;
       if (!vn.tradeId) {
-        unlinkedCount++;
+        if (vn.recordedPhase !== 'EOD_BRIEF') unlinkedCount++;
         dailyCount++;
       } else if (vn.trade) {
         if (vn.trade.status === 'OPEN') openCount++;
@@ -301,6 +425,7 @@ export class VoiceNoteService {
 
     const summary: IVoiceNotesSummary = {
       totalCount: hydrated.length,
+      eodBriefCount,
       pinnedCount,
       unlinkedCount,
       failedTranscriptionCount,
@@ -312,7 +437,6 @@ export class VoiceNoteService {
       emotionBreakdown,
     };
 
-    // Apply narrow facet filters
     let filtered = hydrated;
 
     if (params.symbol) {
@@ -335,9 +459,15 @@ export class VoiceNoteService {
       filtered = filtered.filter((vn) => vn.recordedPhase === ph);
     }
 
+    if (params.eodOnly) {
+      filtered = filtered.filter((vn) => vn.recordedPhase === 'EOD_BRIEF');
+    }
+
     if (params.outcome) {
       const out = params.outcome.trim().toUpperCase();
-      if (out === 'UNLINKED' || out === 'DAILY') {
+      if (out === 'EOD_BRIEF') {
+        filtered = filtered.filter((vn) => vn.recordedPhase === 'EOD_BRIEF');
+      } else if (out === 'UNLINKED' || out === 'DAILY') {
         filtered = filtered.filter((vn) => !vn.tradeId);
       } else if (out === 'OPEN') {
         filtered = filtered.filter((vn) => vn.trade?.status === 'OPEN');
@@ -351,7 +481,9 @@ export class VoiceNoteService {
     }
 
     if (params.needsReviewOnly) {
-      filtered = filtered.filter((vn) => !vn.tradeId || vn.transcriptionStatus === 'FAILED');
+      filtered = filtered.filter(
+        (vn) => vn.transcriptionStatus === 'FAILED' || (!vn.tradeId && vn.recordedPhase !== 'EOD_BRIEF')
+      );
     }
 
     if (params.search && params.search.trim()) {
@@ -361,6 +493,8 @@ export class VoiceNoteService {
           vn.title,
           vn.transcript,
           vn.lessonsLearned,
+          vn.nextDayPlan,
+          vn.marketConditions,
           vn.description,
           vn.emotionalState,
           vn.trade?.symbol,
@@ -395,7 +529,8 @@ export class VoiceNoteService {
   }
 
   /**
-   * Returns all voice notes for a specific calendar date (YYYY-MM-DD) within account scope.
+   * Returns all voice notes for a specific calendar date (YYYY-MM-DD) within account scope,
+   * sorting EOD_BRIEF recordings first so they feature prominently at the top of the Day Drawer.
    */
   static async getVoiceNotesForDate(params: {
     userId: string | mongoose.Types.ObjectId;
@@ -409,13 +544,47 @@ export class VoiceNoteService {
       isAllAccountsScope: params.isAllAccountsScope,
       limit: 100,
     });
-    return res.voiceNotes.filter(
+    const matched = res.voiceNotes.filter(
       (vn) => vn.journalDate === params.date || vn.createdAt.slice(0, 10) === params.date
     );
+    return matched.sort((a, b) => {
+      const aEod = a.recordedPhase === 'EOD_BRIEF' ? 0 : 1;
+      const bEod = b.recordedPhase === 'EOD_BRIEF' ? 0 : 1;
+      return aEod - bEod;
+    });
   }
 
   /**
-   * Returns voice note counts grouped by YYYY-MM-DD for a month or date range (for Journal Calendar dots).
+   * Returns voice note counts AND EOD brief presence grouped by YYYY-MM-DD (for Journal Calendar tiles).
+   */
+  static async getVoiceNoteDayMetaByDate(params: {
+    userId: string | mongoose.Types.ObjectId;
+    startDate: string;
+    endDate: string;
+    accountIds?: mongoose.Types.ObjectId[];
+    isAllAccountsScope?: boolean;
+  }): Promise<Map<string, { count: number; hasEodBrief: boolean }>> {
+    const res = await this.listVoiceNotes({
+      userId: params.userId,
+      accountIds: params.accountIds,
+      isAllAccountsScope: params.isAllAccountsScope,
+      limit: 100,
+    });
+    const meta = new Map<string, { count: number; hasEodBrief: boolean }>();
+    for (const vn of res.voiceNotes) {
+      const d = vn.journalDate || vn.createdAt.slice(0, 10);
+      if (d >= params.startDate && d <= params.endDate) {
+        const cur = meta.get(d) || { count: 0, hasEodBrief: false };
+        cur.count += 1;
+        if (vn.recordedPhase === 'EOD_BRIEF') cur.hasEodBrief = true;
+        meta.set(d, cur);
+      }
+    }
+    return meta;
+  }
+
+  /**
+   * Backward-compatible count-only helper.
    */
   static async getVoiceNoteCountsByDate(params: {
     userId: string | mongoose.Types.ObjectId;
@@ -424,24 +593,15 @@ export class VoiceNoteService {
     accountIds?: mongoose.Types.ObjectId[];
     isAllAccountsScope?: boolean;
   }): Promise<Map<string, number>> {
-    const res = await this.listVoiceNotes({
-      userId: params.userId,
-      accountIds: params.accountIds,
-      isAllAccountsScope: params.isAllAccountsScope,
-      limit: 100,
-    });
+    const meta = await this.getVoiceNoteDayMetaByDate(params);
     const counts = new Map<string, number>();
-    for (const vn of res.voiceNotes) {
-      const d = vn.journalDate || vn.createdAt.slice(0, 10);
-      if (d >= params.startDate && d <= params.endDate) {
-        counts.set(d, (counts.get(d) || 0) + 1);
-      }
-    }
+    for (const [d, v] of meta.entries()) counts.set(d, v.count);
     return counts;
   }
 
   /**
-   * Returns voice notes within an inclusive YYYY-MM-DD range (for Weekly Review).
+   * Returns voice notes within an inclusive YYYY-MM-DD range (for Weekly Review),
+   * sorting EOD_BRIEF notes first so Mon-Fri EOD wrap-ups appear together at the top.
    */
   static async getVoiceNotesForDateRange(params: {
     userId: string | mongoose.Types.ObjectId;
@@ -456,16 +616,22 @@ export class VoiceNoteService {
       isAllAccountsScope: params.isAllAccountsScope,
       limit: 100,
     });
-    return res.voiceNotes.filter((vn) => {
+    const matched = res.voiceNotes.filter((vn) => {
       const d = vn.journalDate || vn.createdAt.slice(0, 10);
       return d >= params.startDate && d <= params.endDate;
+    });
+    return matched.sort((a, b) => {
+      const aEod = a.recordedPhase === 'EOD_BRIEF' ? 0 : 1;
+      const bEod = b.recordedPhase === 'EOD_BRIEF' ? 0 : 1;
+      if (aEod !== bEod) return aEod - bEod;
+      return b.createdAt.localeCompare(a.createdAt);
     });
   }
 
   /**
-   * Creates a new voice note: stores audio in Cloudflare R2, creates Attachment(category='VOICE_NOTE'),
-   * links to Trade (if specified) & syncs voiceNoteCount, runs AI transcription & sentiment analysis,
-   * and returns the hydrated IVoiceNote.
+   * Creates a new voice note (Trade note or EOD_BRIEF): stores audio in Cloudflare R2,
+   * creates Attachment(category='VOICE_NOTE'), links to Trade if not EOD_BRIEF, runs AI
+   * transcription + DailyJournal auto-fill, and returns the hydrated IVoiceNote.
    */
   static async createVoiceNote(params: {
     userId: string | mongoose.Types.ObjectId;
@@ -477,15 +643,17 @@ export class VoiceNoteService {
     recordedPhase?: VoiceNotePhase;
     tradeId?: string | mongoose.Types.ObjectId;
     accountId?: string | mongoose.Types.ObjectId;
+    journalDate?: string;
     title?: string;
     caption?: string;
     tags?: string[];
     skipAi?: boolean;
   }): Promise<IVoiceNote> {
     const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const isEodBrief = params.recordedPhase === 'EOD_BRIEF';
 
     let linkedTrade: any = null;
-    if (params.tradeId && mongoose.Types.ObjectId.isValid(params.tradeId)) {
+    if (!isEodBrief && params.tradeId && mongoose.Types.ObjectId.isValid(params.tradeId)) {
       linkedTrade = await Trade.findOne({ _id: params.tradeId, userId: uId });
     }
 
@@ -496,7 +664,8 @@ export class VoiceNoteService {
         : undefined);
 
     const ext = extFromMime(params.mimeType);
-    const safeFilename = `voice_${linkedTrade ? linkedTrade._id.toString() : uId.toString()}_${Date.now()}_${crypto
+    const prefix = isEodBrief ? 'eod_brief' : 'voice';
+    const safeFilename = `${prefix}_${linkedTrade ? linkedTrade._id.toString() : uId.toString()}_${Date.now()}_${crypto
       .randomBytes(4)
       .toString('hex')}${ext}`;
 
@@ -511,9 +680,9 @@ export class VoiceNoteService {
     const recordedPhase: VoiceNotePhase =
       params.recordedPhase || (linkedTrade ? (linkedTrade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY');
 
-    const journalDate = linkedTrade?.tradeDate
-      ? new Date(linkedTrade.tradeDate).toISOString().slice(0, 10)
-      : new Date().toISOString().slice(0, 10);
+    const journalDate =
+      (params.journalDate && /^\d{4}-\d{2}-\d{2}$/.test(params.journalDate) ? params.journalDate : undefined) ||
+      (linkedTrade?.tradeDate ? new Date(linkedTrade.tradeDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
 
     let attachment: IAttachmentDoc;
     try {
@@ -521,20 +690,22 @@ export class VoiceNoteService {
         userId: uId,
         accountId: resolvedAccountId,
         tradeId: linkedTrade?._id,
-        originalName: params.originalName || `voice-reflection-${Date.now()}${ext}`,
+        originalName: params.originalName || `${isEodBrief ? 'eod-voice-brief' : 'voice-reflection'}-${Date.now()}${ext}`,
         storedFilename: safeFilename,
         mimeType: params.mimeType,
         sizeBytes: params.audioBuffer.length,
         category: 'VOICE_NOTE',
-        description: `🎙️ Voice Reflection (${durationText}) recorded via ${sourceLabel}`,
+        description: isEodBrief
+          ? `🌙 EOD Voice Brief (${durationText}) recorded via ${sourceLabel}`
+          : `🎙️ Voice Reflection (${durationText}) recorded via ${sourceLabel}`,
         voiceMeta: {
           durationSeconds,
           source: params.source,
           recordedPhase,
           transcript: params.caption?.trim() || '',
           transcriptionStatus: params.skipAi ? 'COMPLETED' : 'PENDING',
-          title: params.title?.trim() || undefined,
-          tags: Array.isArray(params.tags) ? params.tags : [],
+          title: params.title?.trim() || (isEodBrief ? `EOD Closing Brief — ${journalDate}` : undefined),
+          tags: Array.isArray(params.tags) ? params.tags : isEodBrief ? ['EOD_BRIEF'] : [],
           journalDate,
           isPinned: false,
         },
@@ -581,6 +752,9 @@ export class VoiceNoteService {
           mimeType: params.mimeType,
           caption: params.caption,
           tradeId: linkedTrade?._id,
+          recordedPhase,
+          journalDate,
+          accountId: resolvedAccountId,
         });
 
         attachment.voiceMeta = {
@@ -594,6 +768,9 @@ export class VoiceNoteService {
           emotionalState: aiResult.emotionalState,
           disciplineScore: aiResult.disciplineScore,
           lessonsLearned: aiResult.lessonsLearned,
+          nextDayPlan: aiResult.nextDayPlan,
+          marketConditions: aiResult.marketConditions,
+          marketBias: aiResult.marketBias,
           identifiedMistakes: aiResult.identifiedMistakes,
           journalDate,
           modelUsed: aiResult.modelUsed,
@@ -619,8 +796,8 @@ export class VoiceNoteService {
   }
 
   /**
-   * Updates voice note metadata (title, transcript, lessons, emotion, discipline, pin, tags, phase)
-   * and cleanly supports linking / re-linking / unlinking a Trade.
+   * Updates voice note metadata (title, transcript, lessons, nextDayPlan, marketConditions,
+   * emotion, discipline, pin, tags, phase) and cleanly supports linking / re-linking / unlinking a Trade.
    */
   static async updateVoiceNote(params: {
     userId: string | mongoose.Types.ObjectId;
@@ -629,6 +806,9 @@ export class VoiceNoteService {
       title?: string;
       transcript?: string;
       lessonsLearned?: string;
+      nextDayPlan?: string;
+      marketConditions?: string;
+      marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
       emotionalState?: string;
       disciplineScore?: number;
       identifiedMistakes?: string[];
@@ -645,12 +825,20 @@ export class VoiceNoteService {
     const oldTradeId = att.tradeId ? att.tradeId.toString() : null;
     let newTradeId = oldTradeId;
 
-    if (params.patch.tradeId !== undefined) {
-      if (params.patch.tradeId === null || params.patch.tradeId === '') {
+    // Switching to EOD_BRIEF unlinks single trade automatically unless explicitly passed
+    const effectiveTradeId =
+      params.patch.tradeId !== undefined
+        ? params.patch.tradeId
+        : params.patch.recordedPhase === 'EOD_BRIEF'
+        ? null
+        : undefined;
+
+    if (effectiveTradeId !== undefined) {
+      if (effectiveTradeId === null || effectiveTradeId === '') {
         newTradeId = null;
         att.tradeId = undefined;
-      } else if (mongoose.Types.ObjectId.isValid(params.patch.tradeId)) {
-        const targetTrade = await Trade.findOne({ _id: params.patch.tradeId, userId: uId });
+      } else if (mongoose.Types.ObjectId.isValid(effectiveTradeId)) {
+        const targetTrade = await Trade.findOne({ _id: effectiveTradeId, userId: uId });
         if (!targetTrade) {
           throw new Error('TARGET_TRADE_NOT_FOUND');
         }
@@ -660,7 +848,6 @@ export class VoiceNoteService {
       }
     }
 
-    // Ensure upgraded category
     att.category = 'VOICE_NOTE';
     const vm = { ...(att.voiceMeta || {}) };
 
@@ -673,6 +860,9 @@ export class VoiceNoteService {
       }
     }
     if (params.patch.lessonsLearned !== undefined) vm.lessonsLearned = params.patch.lessonsLearned.trim();
+    if (params.patch.nextDayPlan !== undefined) vm.nextDayPlan = params.patch.nextDayPlan.trim() || undefined;
+    if (params.patch.marketConditions !== undefined) vm.marketConditions = params.patch.marketConditions.trim() || undefined;
+    if (params.patch.marketBias !== undefined) vm.marketBias = params.patch.marketBias;
     if (params.patch.emotionalState !== undefined) vm.emotionalState = params.patch.emotionalState.toUpperCase().trim();
     if (params.patch.disciplineScore !== undefined) {
       const s = Number(params.patch.disciplineScore);
@@ -687,7 +877,6 @@ export class VoiceNoteService {
     att.markModified('voiceMeta');
     await att.save();
 
-    // Update Trade.screenshotIds & voiceNoteCount if trade link changed
     if (oldTradeId !== newTradeId) {
       if (oldTradeId) {
         await Trade.updateOne({ _id: oldTradeId, userId: uId }, { $pull: { screenshotIds: att._id } });
@@ -718,10 +907,19 @@ export class VoiceNoteService {
     const stream = await storage.read(att.storedFilename);
     const audioBuffer = await streamToBuffer(stream);
 
-    const aiResult = await AiVoiceJournalService.transcribeAudioBuffer({
+    const isEod = att.voiceMeta?.recordedPhase === 'EOD_BRIEF';
+    const journalDate =
+      att.voiceMeta?.journalDate ||
+      (att.createdAt ? new Date(att.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
+
+    const aiResult = await AiVoiceJournalService.processVoiceMessage({
       userId: uId,
       audioBuffer,
       mimeType: att.mimeType,
+      tradeId: isEod ? undefined : att.tradeId,
+      recordedPhase: att.voiceMeta?.recordedPhase || (isEod ? 'EOD_BRIEF' : 'POST_TRADE'),
+      journalDate,
+      accountId: att.accountId,
     });
 
     att.category = 'VOICE_NOTE';
@@ -733,36 +931,14 @@ export class VoiceNoteService {
       emotionalState: aiResult.emotionalState,
       disciplineScore: aiResult.disciplineScore,
       lessonsLearned: aiResult.lessonsLearned,
+      nextDayPlan: aiResult.nextDayPlan || att.voiceMeta?.nextDayPlan,
+      marketConditions: aiResult.marketConditions || att.voiceMeta?.marketConditions,
+      marketBias: aiResult.marketBias || att.voiceMeta?.marketBias,
       identifiedMistakes: aiResult.identifiedMistakes,
       modelUsed: aiResult.modelUsed,
     };
     att.markModified('voiceMeta');
     await att.save();
-
-    // If linked to a trade and transcription succeeded, enrich the trade psychology too
-    if (att.tradeId && aiResult.transcriptionStatus === 'COMPLETED') {
-      const linkedTrade = await Trade.findOne({ _id: att.tradeId, userId: uId });
-      if (linkedTrade) {
-        if (!linkedTrade.psychology) linkedTrade.psychology = {} as any;
-        const timeIST = new Date().toLocaleTimeString('en-IN', {
-          timeZone: 'Asia/Kolkata',
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-        const tradeNote = `[${timeIST} IST] 🎙️ **Voice Reflection (Re-transcribed):** "${aiResult.transcription}"\n• Sentiment: ${aiResult.emotionalState} | Lesson: ${aiResult.lessonsLearned}`;
-        const existingNotes = linkedTrade.psychology.notes || '';
-        linkedTrade.psychology.notes = existingNotes ? `${existingNotes}\n\n${tradeNote}` : tradeNote;
-        linkedTrade.psychology.emotionAfter = aiResult.emotionalState;
-        linkedTrade.psychology.disciplineScore = aiResult.disciplineScore;
-        linkedTrade.psychology.lessonsLearned = aiResult.lessonsLearned;
-        if (aiResult.identifiedMistakes.length > 0) {
-          linkedTrade.psychology.mistakes = Array.from(
-            new Set([...(linkedTrade.psychology.mistakes || []), ...aiResult.identifiedMistakes])
-          );
-        }
-        await linkedTrade.save();
-      }
-    }
 
     const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
     return hydrated[0];

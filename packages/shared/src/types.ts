@@ -1067,7 +1067,7 @@ export type AttachmentCategory =
   | 'VOICE_NOTE';
 
 export type VoiceNoteSource = 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD';
-export type VoiceNotePhase = 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY';
+export type VoiceNotePhase = 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY' | 'EOD_BRIEF';
 export type VoiceTranscriptionStatus = 'COMPLETED' | 'FAILED' | 'PENDING';
 
 export interface IAttachmentVoiceMeta {
@@ -1080,12 +1080,25 @@ export interface IAttachmentVoiceMeta {
   emotionalState?: string;
   disciplineScore?: number;
   lessonsLearned?: string;
+  nextDayPlan?: string;
+  marketConditions?: string;
+  marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   identifiedMistakes?: string[];
   isPinned?: boolean;
   title?: string;
   tags?: string[];
   journalDate?: string; // YYYY-MM-DD
   modelUsed?: string;
+}
+
+export interface IVoiceNoteEodDaySummary {
+  date: string;
+  tradesCount: number;
+  winCount: number;
+  lossCount: number;
+  breakevenCount: number;
+  totalR: number;
+  byCurrency: Record<string, number>;
 }
 
 export interface IChartMeta {
@@ -1158,11 +1171,15 @@ export interface IVoiceNote {
   emotionalState?: string;
   disciplineScore?: number;
   lessonsLearned?: string;
+  nextDayPlan?: string;
+  marketConditions?: string;
+  marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   identifiedMistakes: string[];
   isPinned: boolean;
   title?: string;
   tags: string[];
   journalDate: string;
+  eodSummary?: IVoiceNoteEodDaySummary | null;
   modelUsed?: string;
   createdAt: string;
   updatedAt: string;
@@ -1170,6 +1187,7 @@ export interface IVoiceNote {
 
 export interface IVoiceNotesSummary {
   totalCount: number;
+  eodBriefCount: number;
   pinnedCount: number;
   unlinkedCount: number;
   failedTranscriptionCount: number;

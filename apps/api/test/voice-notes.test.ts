@@ -281,4 +281,76 @@ describe('Voice Vault & Trade Voice Reflections API', () => {
     expect(finalB?.voiceNoteCount).toBe(0);
     expect(storage.files.size).toBe(0);
   });
+
+  it('creates an EOD_BRIEF closing voice note with currency-isolated day summary, eodOnly filter, and hasEodVoiceBrief calendar flag', async () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const ymStr = todayStr.slice(0, 7);
+    const fakeAudioBase64 = Buffer.from('FAKE_EOD_BRIEF_AUDIO_999').toString('base64');
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/voice-notes',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        audioBase64: fakeAudioBase64,
+        mimeType: 'audio/webm;codecs=opus',
+        durationSeconds: 45,
+        recordedPhase: 'EOD_BRIEF',
+        journalDate: todayStr,
+        caption: 'Closed all trades for today. Gold worked well, NIFTY stopped out cleanly.',
+        source: 'WEB_MIC',
+      },
+    });
+
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json().data;
+    expect(created.recordedPhase).toBe('EOD_BRIEF');
+    expect(created.tradeId).toBeUndefined();
+    expect(created.journalDate).toBe(todayStr);
+    // Currency-isolated EOD summary across Trade A (USD +68) and Trade B (INR -1550)
+    expect(created.eodSummary).toBeDefined();
+    expect(created.eodSummary.tradesCount).toBe(2);
+    expect(created.eodSummary.winCount).toBe(1);
+    expect(created.eodSummary.lossCount).toBe(1);
+    expect(created.eodSummary.byCurrency.USD).toBe(68);
+    expect(created.eodSummary.byCurrency.INR).toBe(-1550);
+
+    // Filter with eodOnly=true
+    const eodListRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/voice-notes?eodOnly=true',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(eodListRes.statusCode).toBe(200);
+    expect(eodListRes.json().data.summary.eodBriefCount).toBe(1);
+    expect(eodListRes.json().data.voiceNotes.length).toBe(1);
+
+    // Update tomorrow's plan
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/voice-notes/${created.id}`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { nextDayPlan: 'Attach hard SL at order entry on every Gold setup.' },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json().data.nextDayPlan).toBe('Attach hard SL at order entry on every Gold setup.');
+
+    // Verify calendar tile sets hasEodVoiceBrief = true
+    const calRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/journal/calendar?yearMonth=${ymStr}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(calRes.statusCode).toBe(200);
+    const todayCal = calRes.json().data.days.find((d: any) => d.date === todayStr);
+    expect(todayCal?.hasEodVoiceBrief).toBe(true);
+
+    // Cleanup
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/voice-notes/${created.id}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(delRes.statusCode).toBe(200);
+  });
 });

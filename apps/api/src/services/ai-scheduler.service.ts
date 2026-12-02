@@ -8,7 +8,7 @@
  * Dispatches rich structured cards directly to Telegram and persists them to Dashboard & Journal.
  */
 
-import { User } from '../db/models/index.js';
+import { User, Trade, Attachment } from '../db/models/index.js';
 import { AiDailyBriefingService } from './ai-daily-briefing.service.js';
 import { AiCoachService } from './ai-coach.service.js';
 import { TelegramAlertService } from './telegram-alert.service.js';
@@ -99,6 +99,16 @@ export class AiSchedulerWorker {
           this.sentAlertKeys.set(eodKey, now.getTime());
           await this.dispatchEodDebrief(user, localDate);
           debriefsSent++;
+        }
+
+        // 3. End-of-Day (EOD) Voice Brief Prompt Dispatch (prompts trader to record their own EOD closing audio journal)
+        const eodVoicePromptEnabled = user.aiSettings?.eodVoicePromptEnabled !== false;
+        const targetEodVoiceTime = (user.aiSettings?.eodVoicePromptTime || '21:30').slice(0, 5);
+        const eodVoiceKey = `${user._id}:${localDate}:eod_voice_prompt`;
+
+        if (eodVoicePromptEnabled && localTime === targetEodVoiceTime && !this.sentAlertKeys.has(eodVoiceKey)) {
+          this.sentAlertKeys.set(eodVoiceKey, now.getTime());
+          await this.dispatchEodVoicePrompt(user, localDate);
         }
       } catch (userErr: any) {
         console.warn(`[AiSchedulerWorker] Error evaluating schedule for user ${user._id}:`, userErr.message);
@@ -202,12 +212,53 @@ export class AiSchedulerWorker {
 
       await TelegramAlertService.sendMessage(botToken, chatId, text, [
         [
+          { text: '🎙️ Record EOD Voice Brief', callback_data: `cmd_eod_voice:${debrief.date}` },
+        ],
+        [
           { text: '📊 Daily Summary', callback_data: 'cmd_summary' },
           { text: '🧠 AI Coach', callback_data: 'cmd_coach' },
         ],
       ]);
     } catch (err: any) {
       console.warn(`[AiSchedulerWorker] Failed to dispatch EOD debrief for user ${user._id}:`, err.message);
+    }
+  }
+
+  /**
+   * Sends the scheduled End-of-Day Voice Brief prompt card to Telegram so the trader can
+   * reply with their own closing audio journal summarizing all trades of the day.
+   */
+  private static async dispatchEodVoicePrompt(user: any, localDate: string): Promise<void> {
+    try {
+      const alertsEnabled = user.liveWatcherSettings?.telegramAlertsEnabled !== false;
+      if (!alertsEnabled || !user.liveWatcherSettings?.telegramBotToken || !user.liveWatcherSettings?.telegramChatId) {
+        return;
+      }
+
+      // Skip if user already recorded an EOD Voice Brief today
+      const alreadyRecorded = await Attachment.exists({
+        userId: user._id,
+        category: 'VOICE_NOTE',
+        'voiceMeta.recordedPhase': 'EOD_BRIEF',
+        'voiceMeta.journalDate': localDate,
+      });
+      if (alreadyRecorded) return;
+
+      // Skip zero-trade days if configured (default: true)
+      const skipZero = user.aiSettings?.eodVoicePromptSkipZeroTradeDays !== false;
+      if (skipZero) {
+        const start = new Date(`${localDate}T00:00:00.000Z`);
+        const end = new Date(`${localDate}T23:59:59.999Z`);
+        const tradesToday = await Trade.countDocuments({
+          userId: user._id,
+          tradeDate: { $gte: start, $lte: end },
+        });
+        if (tradesToday === 0) return;
+      }
+
+      await TelegramAlertService.sendEodVoicePromptCard(user, localDate);
+    } catch (err: any) {
+      console.warn(`[AiSchedulerWorker] Failed to dispatch EOD voice prompt for user ${user._id}:`, err.message);
     }
   }
 

@@ -162,6 +162,117 @@ export class TelegramAlertService {
   private static activeCockpitSubmenus = new Map<string, { menu: string; symbol: string; side?: 'BUY' | 'SELL'; expiresAt: number }>();
   private static rateLimitCooldownUntil = 0;
   private static lastPinnedPayloadByMessageId = new Map<number, { text: string; buttonsJson: string; lastSentAt: number }>();
+  private static pendingEodVoiceByChatId = new Map<string, { date: string; expiresAt: number }>();
+
+  /**
+   * Arms EOD voice brief capture mode for a Telegram chat (20-minute window) so the next
+   * voice note is explicitly recorded as an End-of-Day Closing Brief rather than attached to a single trade.
+   */
+  static armEodVoiceCapture(chatId: string | number, dateStr?: string): string {
+    const cleanDate =
+      dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : new Date().toISOString().slice(0, 10);
+    this.pendingEodVoiceByChatId.set(String(chatId), {
+      date: cleanDate,
+      expiresAt: Date.now() + 20 * 60 * 1000,
+    });
+    return cleanDate;
+  }
+
+  /**
+   * Dispatches an End-of-Day Voice Brief prompt card summarizing today's trades (currency-isolated)
+   * and arming the chat to receive the trader's EOD closing voice recording.
+   */
+  static async sendEodVoicePromptCard(
+    user: any,
+    localDate?: string,
+    explicitBotToken?: string,
+    explicitChatId?: string | number
+  ): Promise<boolean> {
+    const rawToken = user?.liveWatcherSettings?.telegramBotToken;
+    const botToken =
+      explicitBotToken ||
+      (rawToken ? safeDecryptSecret(rawToken) || (rawToken.startsWith('enc:') ? null : rawToken) : null);
+    const chatId = explicitChatId ?? user?.liveWatcherSettings?.telegramChatId;
+    if (!botToken || !chatId) return false;
+
+    const targetDate =
+      localDate && /^\d{4}-\d{2}-\d{2}$/.test(localDate) ? localDate : new Date().toISOString().slice(0, 10);
+
+    const start = new Date(`${targetDate}T00:00:00.000Z`);
+    const end = new Date(`${targetDate}T23:59:59.999Z`);
+    const dayTrades = await Trade.find({
+      userId: user._id,
+      tradeDate: { $gte: start, $lte: end },
+    })
+      .select('symbol direction status currency calculated.netPnL calculated.realizedRMultiple')
+      .sort({ entryTime: 1 })
+      .lean();
+
+    let wins = 0;
+    let losses = 0;
+    let totalR = 0;
+    const pnlByCurr = new Map<string, number>();
+
+    for (const t of dayTrades as any[]) {
+      const pnl = Number(t.calculated?.netPnL ?? 0);
+      const r = Number(t.calculated?.realizedRMultiple ?? 0);
+      const curr = String(t.currency || 'USD').toUpperCase();
+      if (pnl > 0) wins++;
+      else if (pnl < 0) losses++;
+      totalR += r;
+      pnlByCurr.set(curr, (pnlByCurr.get(curr) || 0) + pnl);
+    }
+
+    const currencyLines =
+      pnlByCurr.size > 0
+        ? Array.from(pnlByCurr.entries())
+            .map(([curr, val]) => {
+              const sym = curr === 'INR' ? '₹' : '$';
+              return `${val >= 0 ? '+' : '-'}${sym}${Math.abs(val).toFixed(2)} ${curr}`;
+            })
+            .join(' | ')
+        : 'No closed P&L yet';
+
+    const tradeListPreview =
+      dayTrades.length > 0
+        ? '\n' +
+          dayTrades
+            .slice(0, 6)
+            .map((t: any) => {
+              const pnl = Number(t.calculated?.netPnL ?? 0);
+              const sym = String(t.currency || 'USD').toUpperCase() === 'INR' ? '₹' : '$';
+              const icon = pnl > 0 ? '🟢' : pnl < 0 ? '🔴' : '⚪';
+              return `${icon} ${t.symbol} ${t.direction}: ${pnl >= 0 ? '+' : '-'}${sym}${Math.abs(pnl).toFixed(2)}`;
+            })
+            .join('\n') +
+          (dayTrades.length > 6 ? `\n… +${dayTrades.length - 6} more` : '')
+        : '';
+
+    this.armEodVoiceCapture(chatId, targetDate);
+
+    const text =
+      `🌙 <b>End-of-Day Voice Brief Prompt</b>\n` +
+      `📅 <b>Date:</b> <code>${targetDate}</code>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `📊 <b>Trades:</b> ${dayTrades.length} (${wins}W / ${losses}L) • <b>Net R:</b> ${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R\n` +
+      `💰 <b>Session P&amp;L:</b> <code>${currencyLines}</code>` +
+      (tradeListPreview ? `\n${tradeListPreview}` : '') +
+      `\n\n🎙️ <b>Ready to close your trading day?</b>\n` +
+      `<i>Hold the Telegram mic button now (or reply to this message anytime) and talk through today's trades in your own voice. SetupMint will save it as your EOD Closing Brief and auto-fill today's Daily Journal.</i>`;
+
+    const buttons: ITelegramInlineButton[][] = [
+      [
+        { text: '🎙️ Re-Arm EOD Voice', callback_data: `cmd_eod_voice:${targetDate}` },
+        { text: '🌙 EOD Vault', url: `${config.webAppUrl}/voice-notes?eodOnly=true` },
+      ],
+      [
+        { text: '📅 Open Journal Calendar', url: `${config.webAppUrl}/journal` },
+      ],
+    ];
+
+    const sent = await this.sendMessage(botToken, chatId, text, buttons);
+    return Boolean(sent);
+  }
 
   /**
    * Clears any active cockpit submenu (e.g. order_prep) for a user so that the main live cockpit is shown.
@@ -1618,6 +1729,12 @@ export class TelegramAlertService {
       await this.answerCallbackQuery(botToken, cq.id, 'Loading Performance Summary...');
       const targetScope = data.includes(':') ? data.split(':')[1] : undefined;
       if (botToken) await this.handleSummaryCommand(user, botToken, chatId, targetScope);
+      return;
+    }
+    if (data === 'cmd_eod_voice' || data.startsWith('cmd_eod_voice:')) {
+      const targetDate = data.includes(':') ? data.split(':')[1] : undefined;
+      await this.answerCallbackQuery(botToken, cq.id, '🌙 EOD Voice Brief mode armed — send your voice note now!');
+      await this.sendEodVoicePromptCard(user, targetDate, botToken, chatId);
       return;
     }
     if (data === 'cmd_coach' || data.startsWith('cmd_coach')) {
@@ -3397,6 +3514,13 @@ export class TelegramAlertService {
         await this.handleSummaryCommand(user, botToken, chatId, args[0]);
         break;
 
+      case '/eod':
+      case '/eodvoice':
+      case '/eodbrief':
+      case 'eod':
+        await this.sendEodVoicePromptCard(user, args[0], botToken, chatId);
+        break;
+
       case '/coach':
       case '/debrief':
       case 'coach':
@@ -3720,56 +3844,88 @@ export class TelegramAlertService {
         }
       }
 
-      // 2. Resolve Target Trade
+      // 2. Check EOD Voice Brief Intent FIRST (prevents hijacking an EOD closing audio journal onto the last single trade)
+      const replyMsg = msg.reply_to_message;
+      const captionLower = String(msg.caption || '').trim().toLowerCase();
+      const replyText = String(replyMsg?.text || '');
+      const replyButtons = replyMsg?.reply_markup?.inline_keyboard || [];
+      const replyHasEodButton = replyButtons.some((row: any[]) =>
+        row.some((b: any) => String(b?.callback_data || '').startsWith('cmd_eod_voice'))
+      );
+      const isReplyToEodPrompt =
+        replyHasEodButton ||
+        /End-of-Day Voice Brief|EOD Voice Brief|End-of-Day AI Coach Debrief/i.test(replyText);
+
+      const pendingEod = this.pendingEodVoiceByChatId.get(String(chatId));
+      const isArmedEod = Boolean(pendingEod && pendingEod.expiresAt > Date.now());
+
+      const isCaptionEod =
+        captionLower === 'eod' ||
+        captionLower.startsWith('/eod') ||
+        captionLower.includes('#eod') ||
+        captionLower.includes('eod brief') ||
+        captionLower.includes('daily brief') ||
+        captionLower.includes('closing brief');
+
+      const isEodBriefIntent = isReplyToEodPrompt || isArmedEod || isCaptionEod;
+      let eodDateStr: string | undefined = undefined;
+      if (isEodBriefIntent) {
+        const dateInReply = replyText.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
+        eodDateStr = dateInReply || pendingEod?.date || new Date().toISOString().slice(0, 10);
+        this.pendingEodVoiceByChatId.delete(String(chatId));
+      }
+
+      // 2b. Resolve Target Trade (SKIPPED when recording an End-of-Day Closing Brief)
       let targetTrade: any = null;
 
-      // Method A: Check if this voice note is a direct reply to a trade alert
-      const replyMsg = msg.reply_to_message;
-      if (replyMsg) {
-        // Inspect inline button callback_data: x:<tradeId>:<action>
-        const inlineKeyboard = replyMsg.reply_markup?.inline_keyboard || [];
-        for (const row of inlineKeyboard) {
-          for (const btn of row) {
-            const cb: string = btn.callback_data || '';
-            if (cb.startsWith('x:')) {
-              const parts = cb.split(':');
-              const tId = parts[1];
-              if (tId && mongoose.isValidObjectId(tId)) {
-                targetTrade = await Trade.findOne({ _id: tId, userId: user._id });
-                if (targetTrade) break;
+      if (!isEodBriefIntent) {
+        // Method A: Check if this voice note is a direct reply to a trade alert
+        if (replyMsg) {
+          // Inspect inline button callback_data: x:<tradeId>:<action>
+          const inlineKeyboard = replyMsg.reply_markup?.inline_keyboard || [];
+          for (const row of inlineKeyboard) {
+            for (const btn of row) {
+              const cb: string = btn.callback_data || '';
+              if (cb.startsWith('x:')) {
+                const parts = cb.split(':');
+                const tId = parts[1];
+                if (tId && mongoose.isValidObjectId(tId)) {
+                  targetTrade = await Trade.findOne({ _id: tId, userId: user._id });
+                  if (targetTrade) break;
+                }
               }
             }
+            if (targetTrade) break;
           }
-          if (targetTrade) break;
+
+          // If not in buttons, check reply text for 24-character ObjectId or symbol
+          if (!targetTrade && replyMsg.text) {
+            const matchId = replyMsg.text.match(/[0-9a-fA-F]{24}/);
+            if (matchId && matchId[0]) {
+              targetTrade = await Trade.findOne({ _id: matchId[0], userId: user._id });
+            }
+          }
         }
 
-        // If not in buttons, check reply text for 24-character ObjectId or symbol
-        if (!targetTrade && replyMsg.text) {
-          const matchId = replyMsg.text.match(/[0-9a-fA-F]{24}/);
-          if (matchId && matchId[0]) {
-            targetTrade = await Trade.findOne({ _id: matchId[0], userId: user._id });
-          }
+        // Method B: If not a reply, look for currently active OPEN trade
+        if (!targetTrade) {
+          targetTrade = await Trade.findOne({ userId: user._id, status: 'OPEN' }).sort({ entryTime: -1 });
         }
-      }
 
-      // Method B: If not a reply, look for currently active OPEN trade
-      if (!targetTrade) {
-        targetTrade = await Trade.findOne({ userId: user._id, status: 'OPEN' }).sort({ entryTime: -1 });
-      }
+        // Method C: If no OPEN trade, look for trade closed within last 4 hours
+        if (!targetTrade) {
+          const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
+          targetTrade = await Trade.findOne({
+            userId: user._id,
+            status: 'CLOSED',
+            exitTime: { $gte: fourHoursAgo },
+          }).sort({ exitTime: -1 });
+        }
 
-      // Method C: If no OPEN trade, look for trade closed within last 4 hours
-      if (!targetTrade) {
-        const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
-        targetTrade = await Trade.findOne({
-          userId: user._id,
-          status: 'CLOSED',
-          exitTime: { $gte: fourHoursAgo },
-        }).sort({ exitTime: -1 });
-      }
-
-      // Method D: Fallback to the latest trade overall
-      if (!targetTrade) {
-        targetTrade = await Trade.findOne({ userId: user._id }).sort({ exitTime: -1, entryTime: -1 });
+        // Method D: Fallback to the latest trade overall
+        if (!targetTrade) {
+          targetTrade = await Trade.findOne({ userId: user._id }).sort({ exitTime: -1, entryTime: -1 });
+        }
       }
 
       // 3. Download the audio file from Telegram Bot API (for BOTH trade-linked and standalone daily voice notes)
@@ -3811,13 +3967,20 @@ export class TelegramAlertService {
         userId: user._id,
         audioBuffer,
         mimeType,
-        originalName: `voice-reflection-${Date.now()}${ext}`,
+        originalName: `${isEodBriefIntent ? 'eod-voice-brief' : 'voice-reflection'}-${Date.now()}${ext}`,
         durationSeconds: duration,
         source: 'TELEGRAM',
-        recordedPhase: targetTrade ? (targetTrade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY',
-        tradeId: targetTrade?._id,
-        accountId: targetTrade?.accountId,
-        caption: msg.caption,
+        recordedPhase: isEodBriefIntent
+          ? 'EOD_BRIEF'
+          : targetTrade
+          ? targetTrade.status === 'OPEN'
+            ? 'IN_TRADE'
+            : 'POST_TRADE'
+          : 'DAILY',
+        tradeId: isEodBriefIntent ? undefined : targetTrade?._id,
+        accountId: isEodBriefIntent ? undefined : targetTrade?.accountId,
+        journalDate: eodDateStr,
+        caption: isCaptionEod ? undefined : msg.caption,
       });
 
       const score = createdVoiceNote.disciplineScore || 4;
@@ -3836,7 +3999,46 @@ export class TelegramAlertService {
         mistakesHtml = `⚠️ <b>Detected Mistakes:</b> <i>${mistakes.join(', ')}</i>\n`;
       }
 
-      if (targetTrade) {
+      if (isEodBriefIntent) {
+        const eodSum = createdVoiceNote.eodSummary;
+        const currStr =
+          eodSum && Object.keys(eodSum.byCurrency || {}).length > 0
+            ? Object.entries(eodSum.byCurrency)
+                .map(([c, v]) => `${v >= 0 ? '+' : '-'}${c === 'INR' ? '₹' : '$'}${Math.abs(v).toFixed(2)} ${c}`)
+                .join(' | ')
+            : 'Session Logged';
+
+        const nextPlanHtml = createdVoiceNote.nextDayPlan
+          ? `\n🎯 <b>Tomorrow's Plan:</b>\n<i>${createdVoiceNote.nextDayPlan}</i>\n`
+          : '';
+
+        const replyHtml =
+          `🌙 <b>EOD Closing Voice Brief Saved!</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `📅 <b>Date:</b> <code>${createdVoiceNote.journalDate}</code>` +
+          (eodSum ? ` • <b>Trades:</b> ${eodSum.tradesCount} (${eodSum.winCount}W/${eodSum.lossCount}L)` : '') +
+          `\n💰 <b>Day P&amp;L:</b> <code>${currStr}</code>\n` +
+          `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
+          `🧠 <b>Emotional State:</b> <code>${emotionalState}</code>\n\n` +
+          `📝 <b>Transcribed EOD Brief:</b>\n` +
+          `<i>"${transcription}"</i>\n` +
+          retryNote +
+          `\n` +
+          mistakesHtml +
+          `💡 <b>Key Lesson Extracted:</b>\n` +
+          `<i>${lesson}</i>` +
+          nextPlanHtml +
+          `\n💾 <i>Archived in EOD Voice Vault &amp; auto-filled into Daily Journal.</i>`;
+
+        const buttons: ITelegramInlineButton[][] = [
+          [
+            { text: '🌙 Open EOD Briefs', url: `${config.webAppUrl}/voice-notes?eodOnly=true` },
+            { text: '📅 Open Journal', url: `${config.webAppUrl}/journal` },
+          ],
+        ];
+
+        await this.sendMessage(botToken, chatId, replyHtml, buttons);
+      } else if (targetTrade) {
         const refreshedTrade = await Trade.findById(targetTrade._id).lean();
         const sym = TelegramAlertService.getTradeCurrencySymbol(targetTrade);
         const pnl = refreshedTrade?.calculated?.netPnL ?? targetTrade.calculated?.netPnL;

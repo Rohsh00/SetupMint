@@ -30,11 +30,13 @@ import { toast } from '../../context/ToastContext.js';
 interface VoiceRecorderButtonProps {
   tradeId?: string;
   accountId?: string;
+  journalDate?: string;
   defaultPhase?: VoiceNotePhase;
   tradeLabel?: string;
   allowTradePicker?: boolean;
   recentTrades?: Array<{ id: string; symbol: string; direction: string; tradeDate?: string; netPnL?: number }>;
   variant?: 'button' | 'icon' | 'compact';
+  tone?: 'purple' | 'indigo';
   buttonLabel?: string;
   onCreated?: (voiceNote: IVoiceNote) => void;
 }
@@ -48,11 +50,13 @@ function formatTimer(sec: number): string {
 export function VoiceRecorderButton({
   tradeId,
   accountId,
+  journalDate,
   defaultPhase = 'POST_TRADE',
   tradeLabel,
   allowTradePicker = false,
   recentTrades = [],
   variant = 'button',
+  tone = 'purple',
   buttonLabel = 'Record Voice Note',
   onCreated,
 }: VoiceRecorderButtonProps) {
@@ -223,17 +227,22 @@ export function VoiceRecorderButton({
 
       const created = await api.voiceNotes.createFromBlob({
         blob: recordedBlob,
-        filename: `voice-reflection-${Date.now()}${ext}`,
+        filename: `${phase === 'EOD_BRIEF' ? 'eod-voice-brief' : 'voice-reflection'}-${Date.now()}${ext}`,
         durationSeconds: elapsedSec,
-        tradeId: selectedTradeId || tradeId || undefined,
+        tradeId: phase === 'EOD_BRIEF' ? undefined : selectedTradeId || tradeId || undefined,
         accountId: accountId || undefined,
+        journalDate: journalDate || undefined,
         recordedPhase: phase,
         title: title.trim() || undefined,
         source: sourceType,
       });
 
       toast.success(
-        created.transcriptionStatus === 'COMPLETED'
+        phase === 'EOD_BRIEF'
+          ? created.transcriptionStatus === 'COMPLETED'
+            ? '🌙 EOD Closing Brief saved & Daily Journal auto-filled!'
+            : '🌙 EOD Closing Brief saved! (You can retry AI transcription anytime.)'
+          : created.transcriptionStatus === 'COMPLETED'
           ? '🎙️ Voice reflection saved & transcribed by AI!'
           : '🎙️ Voice reflection saved! (You can retry AI transcription anytime.)'
       );
@@ -273,14 +282,17 @@ export function VoiceRecorderButton({
           size={variant === 'compact' ? 'small' : 'medium'}
           variant="contained"
           startIcon={<MicRounded />}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setPhase(defaultPhase);
+            setOpen(true);
+          }}
           sx={{
-            backgroundColor: '#9333ea',
+            backgroundColor: tone === 'indigo' ? '#4f46e5' : '#9333ea',
             color: '#fff',
             fontWeight: 700,
             borderRadius: 2,
             textTransform: 'none',
-            '&:hover': { backgroundColor: '#7e22ce' },
+            '&:hover': { backgroundColor: tone === 'indigo' ? '#4338ca' : '#7e22ce' },
           }}
         >
           {buttonLabel}
@@ -289,9 +301,9 @@ export function VoiceRecorderButton({
 
       <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, fontWeight: 800 }}>
-          <MicRounded sx={{ color: '#a855f7' }} />
-          Record Voice Reflection
-          {tradeLabel && (
+          <MicRounded sx={{ color: phase === 'EOD_BRIEF' ? '#6366f1' : '#a855f7' }} />
+          {phase === 'EOD_BRIEF' ? '🌙 Record EOD Closing Voice Brief' : 'Record Voice Reflection'}
+          {tradeLabel && phase !== 'EOD_BRIEF' && (
             <Chip
               label={tradeLabel}
               size="small"
@@ -300,6 +312,18 @@ export function VoiceRecorderButton({
                 fontWeight: 700,
                 backgroundColor: alpha('#a855f7', 0.15),
                 color: isDark ? '#d8b4fe' : '#6b21a8',
+              }}
+            />
+          )}
+          {phase === 'EOD_BRIEF' && (
+            <Chip
+              label={journalDate ? `Session ${journalDate}` : 'All Trades Today'}
+              size="small"
+              sx={{
+                ml: 'auto',
+                fontWeight: 700,
+                backgroundColor: alpha('#6366f1', 0.16),
+                color: isDark ? '#a5b4fc' : '#4338ca',
               }}
             />
           )}
@@ -437,14 +461,15 @@ export function VoiceRecorderButton({
                   value={phase}
                   onChange={(e) => setPhase(e.target.value as VoiceNotePhase)}
                 >
+                  <MenuItem value="EOD_BRIEF">🌙 EOD Closing Brief (All Trades)</MenuItem>
                   <MenuItem value="PRE_TRADE">Pre-Trade Thesis</MenuItem>
                   <MenuItem value="IN_TRADE">In-Trade Live Thought</MenuItem>
                   <MenuItem value="POST_TRADE">Post-Trade Review</MenuItem>
-                  <MenuItem value="DAILY">Daily Session Reflection</MenuItem>
+                  <MenuItem value="DAILY">Daily Session Note</MenuItem>
                 </Select>
               </FormControl>
 
-              {allowTradePicker && (
+              {allowTradePicker && phase !== 'EOD_BRIEF' && (
                 <FormControl size="small" sx={{ minWidth: 220, flex: 1.4 }}>
                   <InputLabel>Link to Trade (Optional)</InputLabel>
                   <Select

@@ -440,3 +440,30 @@ sequenceDiagram
         API-->>Watcher: 200 OK { trade, brokerResult }
     end
 ```
+
+---
+
+## 12. Voice Vault & Daily EOD Closing Voice Brief Workflow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Trader
+    participant Source as Telegram Bot (/eod) or Web Mic (/voice-notes, /journal)
+    participant API as Fastify API (VoiceNoteService / TelegramAlertService)
+    participant R2 as Cloudflare R2 (Private Bucket)
+    participant AI as AiVoiceJournalService (Gemini / Local LLM)
+    participant DB as MongoDB Atlas (Attachment / DailyJournal / Trade)
+
+    opt Scheduled or On-Demand EOD Prompt
+        API->>Source: Sends EOD Session Recap (trades, W/L, byCurrency P&L)
+    end
+    Trader->>Source: Records closing audio note (or trade-linked reflection)
+    Source->>API: Uploads audio buffer (POST /api/v1/voice-notes or Telegram voice webhook)
+    API->>R2: Stores audio object privately (category: VOICE_NOTE)
+    API->>DB: Creates Attachment with voiceMeta (recordedPhase: EOD_BRIEF | POST_TRADE, journalDate)
+    API->>AI: Transcribes audio with today's closed trades context
+    AI-->>API: { transcript, emotionalState, disciplineScore, marketConditions, marketBias, mistakes, lessonsLearned, nextDayPlan }
+    API->>DB: Updates Attachment.voiceMeta & auto-fills scoped DailyJournal (or links Trade.screenshotIds)
+    API-->>Source: Returns confirmation card / renders in Voice Vault (/voice-notes), Journal Calendar & Weekly Review
+```

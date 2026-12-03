@@ -13,10 +13,12 @@ This document details all routes and pages discovered in the **SetupMint** front
 | `/` | `DashboardPage` | Authenticated | `AppLayout` | Executive performance overview & equity curve |
 | `/trades` | `TradesPage` | Authenticated | `AppLayout` | Master trade ledger with filtering & bulk actions |
 | `/trades/:id` | `TradeDetailPage` | Authenticated | `AppLayout` | In-depth trade review, fills, and screenshot gallery |
-| `/journal` | `JournalCalendarPage` | Authenticated | `AppLayout` | Monthly P&L calendar heatmap & daily reflection reviews |
-| `/review/weekly` | `WeeklyReviewPage` | Authenticated | `AppLayout` | Synthesized weekly review, focus rule evaluation & setup metrics |
-| `/analytics` | `AnalyticsPage` | Authenticated | `AppLayout` | Deep-dive psychology, weekday, and session analytics |
-| `/strategies` | `StrategyPlaybookPage` | Authenticated | `AppLayout` | Strategy playbook creation & rule adherence evaluation |
+| `/journal` | `JournalCalendarPage` | Authenticated | `AppLayout` | Monthly P&L calendar heatmap, Rich Markdown daily reflection, AI Debrief & EOD Voice Briefs |
+| `/voice-notes` | `VoiceNotesPage` | Authenticated | `AppLayout` | Centralized Voice Vault Hub for trade voice reflections, Web Mic recording & Daily EOD Closing Voice Briefs |
+| `/review/weekly` | `WeeklyReviewPage` | Authenticated | `AppLayout` | Synthesized weekly review, focus rule evaluation, AI 1-click autofill & weekly voice reel |
+| `/analytics` | `AnalyticsPage` | Authenticated | `AppLayout` | Deep-dive psychology, excursion, What-If, pyramiding, sizing, killzones, news impact & AI Quantitative Advisor |
+| `/strategies` | `StrategyPlaybookPage` | Authenticated | `AppLayout` | Strategy playbook creation, trade setup templates & rule adherence evaluation |
+| `/strategies/:id/analytics` | `StrategyVariantAnalyticsPage` | Authenticated | `AppLayout` | Child setup variant performance buckets, Bayesian edge & reconciliation |
 | `/risk-calculator` | `RiskCalculatorPage` | Authenticated | `AppLayout` | Pre-trade position sizing with one-click form transfer |
 | `/accounts` | `AccountsPage` | Authenticated | `AppLayout` | Multi-broker account ledgers, cash flows & reconciliation |
 | `/instruments` | `InstrumentsPage` | Authenticated | `AppLayout` | Instrument specifications, lot sizes & contract multipliers |
@@ -199,6 +201,20 @@ This document details all routes and pages discovered in the **SetupMint** front
 
 ---
 
+### 6a. `/voice-notes` — Centralized Voice Vault & Daily EOD Closing Voice Brief Page
+- **Page Component:** [`VoiceNotesPage.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/VoiceNotesPage.tsx)
+- **Purpose:** Dedicated single-place hub for all trade-linked voice reflections, daily voice notes, and **End-of-Day Closing Voice Briefs (`EOD_BRIEF`)** recorded via Telegram or Browser Web Mic.
+- **Main Components:**
+  - **KPI & EOD Summary Strip:** Total voice notes, transcribed count, linked vs unlinked count, pinned count, and dedicated **EOD Closing Brief Streak & Today's Status** (`eodSummary` with currency-isolated `byCurrency` totals).
+  - **Web Mic Recorder (`VoiceRecorderButton`):** One-click in-browser microphone recording supporting both trade-linked reflections and `🌙 Record EOD Closing Brief` (auto-transcribes with day trade context and auto-fills `DailyJournal`).
+  - **Filter Bar:** Full-text transcript/title search, Phase filter (`All`, `🌙 EOD Brief`, `Pre-Trade`, `In-Trade`, `Post-Trade`, `Daily`), Source filter (`Telegram`, `Web Mic`, `Upload`), Link status (`Linked` / `Unlinked`), and `Pinned Only` toggle.
+  - **Voice Cards & Custom Audio Player (`VoiceAudioPlayer`):** Waveform-styled progress scrubber, playback speed controls (`1x`, `1.25x`, `1.5x`, `2x`), AI transcript display, extracted emotion/discipline/market-bias/lessons/next-day-plan chips, 1-click trade linking/unlinking, pin toggle, retry transcription button, and direct link to `/trades/:id` or `/journal?date=YYYY-MM-DD`.
+- **API Calls:** `GET /api/v1/voice-notes`, `POST /api/v1/voice-notes`, `PATCH /api/v1/voice-notes/:id`, `POST /api/v1/voice-notes/:id/retry-transcribe`, `DELETE /api/v1/voice-notes/:id`, `GET /api/v1/attachments/:id/stream`.
+- **Database Models:** `Attachment` (`category: 'VOICE_NOTE'`), `Trade`, `DailyJournal`.
+- **Status:** **IMPLEMENTED**.
+
+---
+
 ### 6b. `/review/weekly` — Weekly Review & Focus Rule Synthesis Page
 - **Page Component:** [`WeeklyReviewPage.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/WeeklyReviewPage.tsx)
 - **Purpose:** Synthesize an entire trading week into one cohesive report, measure adherence to last week's single focus rule, review behavioural mistake costs and setup rankings (via empirical-Bayes shrunk expectancy), and establish ONE deterministic focus rule commitment for next week.
@@ -368,35 +384,16 @@ This document details all routes and pages discovered in the **SetupMint** front
 
 ---
 
-### 13. `/settings` — Application Settings Page
-- **Page Component:** [`SettingsPage.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/SettingsPage.tsx)
-- **Purpose:** Profile management, theme customization, discipline & risk guardrails configuration, security password updates, FYERS configuration, and system diagnostic overview.
-- **Main Components:**
-  - Profile Card: Name, Email (read-only), Base Currency selector (`INR`, `USD`, `EUR`, `GBP`).
-  - **Discipline & Risk Guardrails Card:**
-    - Maximum Daily Loss limit (INR) with breach detection toggle.
-    - Maximum Daily Trades cap (overtrading threshold).
-    - Maximum Open Trades concurrent position limit.
-    - Maximum Risk Per Trade (% of account equity).
-    - Revenge Trading Cool-Off Window (minutes after a losing trade).
-    - Interactive "Save Risk Settings" persistence with feedback snackbars.
-  - Appearance Card: Theme toggle (Dark, Light, System).
-  - Security Card: Change password form (current password, new password min 8 characters).
-  - FYERS Broker Integration Card: App ID and secret inputs, dynamic callback URL, connection status, saved-secret/token-expiry/funds-sync chips, and connect/disconnect/sync actions.
-  - System Diagnostic Card: Database engine status, total trades count, total accounts, total attachments, privacy mode verification.
-- **Available Actions:** Save profile, update discipline & risk guardrails, switch theme, update password, save FYERS credentials, connect/disconnect FYERS, sync trades, logout.
-- **API Calls:**
-  - `GET /api/v1/settings/profile`
-  - `PUT /api/v1/settings/profile`
-  - `POST /api/v1/settings/change-password`
-  - `GET /api/v1/settings/system-status`
-  - `GET /api/v1/integrations/fyers/status`
-  - `POST /api/v1/integrations/fyers/config`
-  - `GET /api/v1/integrations/fyers/login-url`
-  - `POST /api/v1/integrations/fyers/sync`
-  - `POST /api/v1/integrations/fyers/disconnect`
-  - `POST /api/v1/auth/logout`
-- **Database Models:** `User`, `BrokerIntegration`, `Trade`, `TradingAccount`, `Attachment`.
+### 13. `/settings` — Application Settings Page (7 Modular Tabs)
+- **Page Component:** [`SettingsPage.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/SettingsPage.tsx) hosting modular tabs under [`apps/web/src/pages/settings/`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/settings/)
+- **Purpose:** Centralized configuration across profile, AI gateway & quota monitoring, discipline guardrails, live execution & trailing ratchets, multi-timeframe auto-charts, broker integrations, and Telegram/CarPlay/EOD voice prompts.
+- **Modular Tabs:**
+  1. **`ProfileSystemTab.tsx` + `AiQuotaMonitorCard.tsx`:** User profile, base currency, Dark/Light/System theme, password change, AI Provider selection (**Google Gemini**, **Local Ollama**, **Local OpenAI-compatible**), encrypted Gemini key & live connection test, real-time daily AI quota & rate-limit monitor, automated backup status & manual backup trigger, and system diagnostics.
+  2. **`RiskGuardrailsTab.tsx`:** Maximum Daily Loss, Maximum Daily Trades, Maximum Open Trades, Maximum Risk Per Trade %, Revenge Trading Cool-Off Window, and Behavioral Anti-Tilt lockout settings.
+  3. **`ExecutionSettingsTab.tsx`:** Live Open Trade Watcher defaults, Scaling Ladder rules, **Dynamic Step-Trailing Ratchet** (with tooltips and interactive simulation preview), Giveback Auto-Exit settings, and Scalper Hotkeys *(synthesized soundboard/audio chime toggles have been removed)*.
+  4. **`MarketStructureTab.tsx`:** Pattern detection defaults, 3-tier multi-timeframe Auto-Chart configuration (`4h`, `1h`, `1m`/`5m`), and per-instrument overrides (`InstrumentOverrideDialog`).
+  5. **`BrokerConnectionsTab.tsx`:** FYERS API v3 OAuth credentials/sync, MT5 / Elefin webhook bridge configuration, Angel One SmartAPI market data fallback (`AngelOneTotpDialog`), and Excursion / SL backfill actions.
+  6. **`TelegramMobileTab.tsx`:** Telegram Bot Token & Chat ID, Test Link, Webhook Registration, 10 alert event toggles, Gold (XAUUSD) Macro News Defense lead times, **Daily EOD Closing Voice Brief** scheduled prompt settings (time, timezone, trading-days-only), and **Apple CarPlay Siri Voice Briefings** token & Shortcut URLs.
 - **Status:** **IMPLEMENTED**.
 
 ---

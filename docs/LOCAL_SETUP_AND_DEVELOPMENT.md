@@ -80,11 +80,11 @@ All commands are executed from the repository root:
 | :--- | :--- |
 | `npm run dev` | Runs Fastify backend and Vite frontend concurrently with live reloading. |
 | `npm run build` | Compiles `@tradevault/shared`, `@tradevault/financial-engine`, backend API, and frontend bundle. |
-| `npm run test` | Executes all Vitest test suites (769 tests: 379 financial engine + 390 API). |
-| `npm run test:engine` | Runs standalone mathematical unit tests for `@tradevault/financial-engine` (379 tests across 33 suites). |
-| `npm run test:api` | Runs Fastify API integration, regression, storage, backup pipeline, and attachment test suites (390 tests across 38 suites). |
+| `npm run test` | Executes all Vitest test suites (108 suites: 515 financial-engine unit tests across 44 suites + 64 backend API suites). |
+| `npm run test:engine` | Runs standalone mathematical unit tests for `@tradevault/financial-engine` (515 tests across 44 suites). |
+| `npm run test:api` | Runs Fastify API integration, AI, voice, Telegram, MT5, broker, backup pipeline, and regression test suites (64 suites). |
 | `npm run typecheck` | Validates TypeScript types across all 4 packages (`shared`, `financial-engine`, `api`, `web`). |
-| `npm run migrate:cloud` | Runs one-time migration of local data to Atlas and R2 (`--dry-run` default). |
+| `npm run aws:update` | Pulls `origin main`, downloads the latest GitHub Actions pre-built `setupmint-release.tar.gz`, and reloads PM2 on the AWS instance. |
 | `npm run db:seed` | Populates Atlas and R2 with default active-trader demo profile. |
 | `npm run seed:reset` | Wipes demo user records (`trader@tradevault.local`) from Atlas and removes demo R2 objects. |
 | `npm run seed:validate`| Executes automated assertion checks validating demo data integrity. |

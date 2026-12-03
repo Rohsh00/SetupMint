@@ -48,9 +48,19 @@ graph TD
 
 ---
 
-## 3. Production Runtime Execution
+## 3. Automated AWS CI/CD Pipeline & Production Runtime
 
-To run the compiled production backend:
+SetupMint ships with a zero-downtime GitHub Actions CI/CD workflow ([`.github/workflows/deploy-aws.yml`](file:///Users/komal/projects/Trading%20Vault/.github/workflows/deploy-aws.yml)) engineered specifically for low-RAM (1GB) AWS EC2 instances:
+
+1. **Trigger:** Every push to `origin main` (or manual `workflow_dispatch`).
+2. **Build & Verify on GitHub Runner (7GB RAM):**
+   - Runs `npm ci`, `npm run typecheck`, `npm run test:engine`, and `npm run build` (`NODE_ENV=production`).
+   - Packages pre-built `dist/` artifacts across `packages/shared`, `packages/financial-engine`, `apps/api`, and `apps/web` into `setupmint-release.tar.gz`.
+   - Publishes the tarball to the `latest-build` GitHub Release asset (`npm run aws:update` can also pull it manually on the server).
+3. **Zero-RAM Deployment to AWS:**
+   - Uploads `setupmint-release.tar.gz` via SCP, pulls `origin main`, runs `npm ci --omit=dev` (<100MB RAM), extracts the pre-built `dist/` bundles, and runs `pm2 reload setupmint-api` with zero downtime.
+
+To run the compiled production backend manually:
 
 ```bash
 # In apps/api directory
@@ -62,6 +72,8 @@ Or using PM2 for process management:
 ```bash
 pm2 start apps/api/dist/server.js --name "setupmint-api"
 ```
+
+When started, `apps/api/dist/server.js` also initializes 7 background workers (`LiveExecutionWorker`, `BrokerAutoSyncWorker`, `TelegramPollingService`, `TelegramCockpitTickerWorker`, `GoldNewsAlertWorker`, `AiSchedulerWorker`, `ExcursionReconciliationWorker`) and tears them down gracefully on `SIGINT`/`SIGTERM`.
 
 The frontend production bundle in `apps/web/dist/` can be served via Nginx, Caddy, or Cloudflare Pages:
 

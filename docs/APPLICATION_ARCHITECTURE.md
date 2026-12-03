@@ -105,22 +105,43 @@ The Fastify server is built using factory function `buildApp()` in [`src/server.
 - **Centralized Error Handler:** Intercepts all errors, formats structured JSON responses, logs via Pino, and sanitizes 500 errors to prevent leaking stack traces.
 
 ### Routing Hierarchy
-All routes are prefixed under `/api/v1/` across 15 route groups:
-- `/api/v1/auth` -> User registration, login, logout, profile
-- `/api/v1/accounts` -> Account ledgers, transactions, reconciliation
-- `/api/v1/instruments` -> Catalog presets and custom instruments
-- `/api/v1/strategies` -> Strategy playbooks and performance aggregation
-- `/api/v1/trades` -> Core trade CRUD, FIFO calculations, bulk operations
-- `/api/v1/dashboard` -> Aggregated statistics and equity curve data
-- `/api/v1/journal` -> Monthly calendar heatmaps and daily reviews
-- `/api/v1/analytics` -> Psychology metrics, emotion/discipline correlation
+All routes are prefixed under `/api/v1/` across **21 route groups**:
+- `/api/v1/auth` -> User registration, login, logout, profile, device sessions
+- `/api/v1/accounts` -> Account ledgers, capabilities, prop firm health/presets, cash flows, reconciliation
+- `/api/v1/instruments` -> User-owned traded instruments and cascading contract spec updates
+- `/api/v1/strategies` -> Strategy playbooks, child setup variants, and variant performance analytics
+- `/api/v1/trades` -> Core trade CRUD, FIFO calculations, live watcher/SSE stream, broker execution (`FYERS`/`MT5`), auto-charts, excursion compute, AI trade analysis, bulk operations
+- `/api/v1/dashboard` -> Aggregated statistics, multi-panel equity curves, and Daily AI Briefing
+- `/api/v1/journal` -> Scoped monthly calendar heatmaps, daily reflections, and Daily AI Coach Debrief
+- `/api/v1/voice-notes` -> Centralized Voice Vault (`/voice-notes`) for trade voice reflections and `EOD_BRIEF` closing briefs
+- `/api/v1/analytics` -> Psychology, excursion, What-If simulation, pyramiding, sizing, killzones, news impact, summary, and AI Quantitative Advisor audit
 - `/api/v1/risk` -> Position sizing calculator endpoint
-- `/api/v1/attachments` -> Chart uploads and authenticated streaming
-- `/api/v1/export` -> CSV/JSON exports and interactive CSV import
-- `/api/v1/settings` -> Profile updates, password changes, system stats
-- `/api/v1/integrations` -> Broker adapter configurations
-- `/api/v1/review` -> Daily review queue and mistake suggestions
+- `/api/v1/attachments` -> Private chart screenshots (`AUTO_CHART`, uploads) and voice note (`VOICE_NOTE`) streaming
+- `/api/v1/export` -> CSV/JSON exports, smart broker tradebook & cash-ledger CSV imports, saved mappings, batch undo
+- `/api/v1/settings` -> Profile, risk/execution/Telegram/AI settings, Gemini connection & quota telemetry, backup runner, system status
+- `/api/v1/integrations` -> FYERS OAuth/sync, Telegram two-way webhook, MT5/Elefin webhook & screenshot ingestion
+- `/api/v1/integrations/market-data` -> Angel One SmartAPI historical candle fallback integration
+- `/api/v1/review` -> Daily review queue, session prefill, mistake suggestions, Weekly Reviews & AI autofill
 - `/api/v1/templates` -> Rule-driven trade setup templates and edge ranking
+- `/api/v1/holidays` -> Exchange holiday calendars (NSE/BSE/MCX) and sync endpoints
+- `/api/v1/carplay` -> Apple CarPlay / Siri Shortcuts voice briefings, active symbols, and hands-free actions
+- `/api/v1/price-alerts` -> Armed price alert CRUD and real-time trigger evaluation
+- `/api/v1/ai` -> Conversational "Ask SetupMint" Copilot, dynamic suggestions, Statement OCR, Edge Mining, and AI Voice Journal
+
+### Server Background Workers & Multi-Provider AI Gateway
+On startup (`apps/api/src/server.ts`), SetupMint launches **7 background workers** (with graceful `SIGINT`/`SIGTERM` shutdown):
+1. `LiveExecutionWorker` — Monitors open positions, evaluates stop-threat/giveback states, armed price alerts, dynamic step-trailing ratchets, and R-milestone alerts.
+2. `BrokerAutoSyncWorker` — Periodic trade/funds synchronization for connected brokers.
+3. `TelegramPollingService` — Long-polling fallback for Telegram bot commands when webhook mode is inactive.
+4. `TelegramCockpitTickerWorker` — Live refresh loop for pinned Telegram `/cockpit` telemetry cards.
+5. `GoldNewsAlertWorker` — 24/7 XAUUSD macro catalyst calendar scanner and lead-time reminder dispatcher.
+6. `AiSchedulerWorker` — Dispatches scheduled morning briefings, EOD debriefs, and **Daily EOD Closing Voice Brief** prompts.
+7. `ExcursionReconciliationWorker` — Asynchronous post-exit MFE/MAE and R-left-on-table reconciliation.
+
+All AI features route through **`AiGatewayService`** (`apps/api/src/services/ai-gateway.service.ts`), supporting:
+- **Google Gemini Flash Cloud API** (per-user encrypted API key or server fallback, with daily quota & rate-limit tracking in `AiUsageDaily`).
+- **Local Ollama** (`http://localhost:11434`, 100% offline/private).
+- **Local OpenAI-Compatible APIs** (LM Studio, vLLM, LocalAI).
 
 ---
 

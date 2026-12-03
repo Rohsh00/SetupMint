@@ -6,38 +6,25 @@ A cloud-native, privacy-respecting trading journal application engineered for se
 
 ## 🌟 Key Features
 
-- **Multi-Asset & Multi-Market Support:**
-  - Indian Equities (NSE/BSE)
-  - Indian Futures & Options (NIFTY, BANKNIFTY, Stock F&O)
-  - MCX Commodities (Crude Oil, Natural Gas, Gold, Copper with exact lot sizes & multipliers)
-  - Forex & Cryptocurrency (Perpetuals and spot)
-- **Deterministic Financial Calculation Engine:**
+- **Multi-Asset & Account-Driven Architecture:**
+  - Indian Equities (NSE/BSE), Indian Futures & Options (NIFTY, BANKNIFTY, SENSEX, Stock F&O), MCX Commodities (Crude Oil, Natural Gas, Gold, Copper), Forex & Metals (XAUUSD, FX pairs), and Crypto.
+  - Strict account-driven capabilities (`TradingAccount.profile`) with zero cross-currency aggregation (`byCurrency` breakdowns) and full **Funded Prop Firm Challenge Suite** (The5ers, FTMO, FundedNext, Funding Pips, Apex, Topstep, Custom).
+- **Deterministic Financial Calculation Engine (`@tradevault/financial-engine`):**
   - Exact 30-digit decimal arithmetic via `decimal.js` (zero binary floating-point round-off errors).
-  - First-In-First-Out (FIFO) multi-fill execution matching for scale-ins and partial exits.
-  - Automatic transaction fee breakdowns (brokerage, STT/CTT, exchange charges, GST, stamp duty).
-- **Fast Manual Trade Entry:**
-  - Simple Mode (rapid entry of completed trades with live calculation preview)
-  - Advanced Mode (individual entry and exit fills matched by FIFO)
-  - Pre-trade risk budget calculation, planned target, and initial stop-loss
-  - Technical confluences (Break of Structure, Change of Character, Fair Value Gap, Order Blocks, Liquidity Sweeps)
-- **Psychology & Discipline Tracking:**
-  - Emotion tracking before entry, during trade, and after exit
-  - 1-to-5 discipline rating
-  - Direct tracking of costly mistakes: Revenge Trading, Overtrading, Premature Exit, Moving Stop Loss, Position Size Violations
-- **Visual Monthly Journal Calendar:**
-  - Green / Red daily P&L heat map with trade counts and monthly totals
-  - Daily reflection review form (market conditions, bias, mistakes, and plan for next session)
-- **Interactive Risk Calculator:**
-  - Position sizing calculator with automatic contract multiplier and lot size rounding
-  - One-click **"Transfer to Trade Form"** to push calculated parameters directly into a new trade entry
-- **Private Cloud Chart Screenshots:**
-  - Chart uploads stored in private Cloudflare R2 object storage and served exclusively through authenticated Fastify streaming endpoints
-- **Data Portability & Cloud Backups:**
-  - Full CSV export and JSON backup
-  - Interactive CSV import with automatic column mapping and duplicate detection
-  - One-command cloud backup and restore scripts for Atlas and R2
-- **Broker Integration Architecture:**
-  - Decoupled `BrokerAdapter` interface and `NormalizedExecution` schema ready for automated broker synchronization
+  - First-In-First-Out (FIFO) multi-fill execution matching, Indian statutory fee breakdowns, MAE/MFE excursion analytics, MFE Reach Funnel, Dynamic Step-Trailing Ratchet, Multi-Target Scaling Ladders, What-If candle replay, and Mulberry32 Monte Carlo expectancy cones.
+- **Voice Vault & Daily EOD Closing Voice Brief (`/voice-notes`):**
+  - Centralized Voice Vault for trade-linked voice reflections and **End-of-Day Closing Voice Briefs** (`EOD_BRIEF`), captured via Browser Web Mic or Telegram voice notes (`/eod` command or scheduled EOD prompt).
+  - Trade-aware AI transcription & extraction (emotional state, discipline score, market bias, mistakes, lessons, next-day plan) that auto-fills the `DailyJournal` and surfaces across `/trades`, `/journal`, and `/review/weekly`.
+- **Full-Stack AI Trading Suite & Multi-Provider LLM Gateway:**
+  - Conversational **"Ask SetupMint" Copilot** (Web + Telegram `/ask`), per-trade multimodal chart & thesis analyzer, Daily Morning Briefing & EOD Coach Debrief, Weekly Review 1-click AI autofill, Quantitative Desk Advisor, Edge Mining, and Statement OCR.
+  - Supports **Google Gemini** (with real-time quota telemetry) as well as 100% private local **Ollama** and **OpenAI-compatible (LM Studio / vLLM)** endpoints.
+- **Live Trade Surveillance, Two-Way Telegram Bot & Broker Execution:**
+  - Live Open Trade Watcher (`LiveOpenTradeWatcher`) with SSE streaming, multi-target scaling ladders, Profit Giveback Radar, Armed Price Alerts, Gold (XAUUSD) Macro News Defense, and 1-click Emergency Kill Switch.
+  - Two-way Telegram bot with inline tactical execution (`Exit`, `Lock BE`, `Book 50%`, `Snooze`), MT5/Elefin bridge commands (`/gold`, `/eth`, `/cockpit`, `/risk`, `/sl`, `/tp`), FYERS live API v3 sync & execution, and **Apple CarPlay Siri Voice Briefings**.
+- **Visual Monthly Journal Calendar, Weekly Reviews & Automated Multi-Timeframe Charts:**
+  - Scoped daily P&L heat maps, rich Markdown reflection editor with clipboard screenshot paste, synthesized Weekly Reviews with focus rule evaluation, and automated multi-timeframe SVG execution charts (`4h`, `1h`, `15m`, `5m`, `1m`) stored in private Cloudflare R2.
+- **Data Portability & Automated Encrypted Cloud Backups:**
+  - Full CSV/JSON export, smart broker CSV tradebook & FYERS cash-ledger import with batch undo, and unattended AES-256-GCM encrypted nightly off-site backups (`npm run backup:scheduled`).
 
 ---
 
@@ -108,13 +95,13 @@ Open your browser at **[http://localhost:5173](http://localhost:5173)** to start
 Execute comprehensive unit and integration test suites:
 
 ```bash
-# Run standalone financial engine calculation tests (135 unit tests)
+# Run standalone financial engine calculation tests (515 unit tests across 44 suites)
 npm run test:engine
 
-# Run Fastify API integration tests (184 endpoint, storage, session, broker, and regression tests)
+# Run Fastify API integration tests (64 endpoint, AI, voice, Telegram, MT5, broker, backup, and regression suites)
 npm run test:api
 
-# Run all test suites across the monorepo (319 verified tests)
+# Run all test suites across the monorepo (108 suites)
 npm run test
 ```
 

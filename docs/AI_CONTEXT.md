@@ -18,13 +18,15 @@
 
 - **Target Traders:** Indian Index F&O traders (NIFTY, BANKNIFTY, FINNIFTY), MCX Commodity traders (Crude Oil, Natural Gas, Gold, Copper), Price Action / Smart Money Concepts (SMC) traders, and multi-broker account operators (FYERS, Zerodha, Angel One, Upstox, ICICI Direct).
 - **Core Workflows:**
-  1. Express & Comprehensive Manual Trade Logging (Simple Mode & Advanced FIFO Multi-Fill Mode).
-  2. Pre-Trade Risk Calculator with one-click parameter transfer into the trade form.
-  3. Visual Monthly Journal Calendar with green/red P&L heatmaps and daily reflection reviews.
-  4. Psychology & Discipline Tracking (quantifying monetary losses from revenge trading, overtrading, moving stop losses, and position sizing violations).
-  5. Quantitative Strategy Playbooks measuring real statistical win rates and profit factors.
-  6. Data Portability: CSV/JSON export and interactive CSV import with auto-column mapping.
-  7. Real-Time Risk Surveillance & Two-Way Telegram Bot: Off-screen mobile push alerts, interactive inline execution buttons (1-tap Exit, Lock BE, Book 50%), and mobile chat commands (`/pnl`, `/trades`, `/summary`, `/panic`).
+  1. Express & Comprehensive Manual Trade Logging (Simple Mode & Advanced FIFO Multi-Fill Mode) with Automated Post-Close Multi-Timeframe Charts (`4h`/`1h`/`15m`/`5m`/`1m`) and Post-Exit MFE/MAE Reconciliation.
+  2. Pre-Trade Risk Calculator & Prop Firm Challenge Rule Guard with one-click parameter transfer into the trade form.
+  3. Visual Monthly Journal Calendar with scoped green/red P&L heatmaps, rich Markdown reflection editor (with clipboard screenshot paste), and Weekly Review focus-rule synthesis.
+  4. **Voice Vault & Daily EOD Closing Voice Brief (`/voice-notes`):** Centralized trade voice reflections and End-of-Day Closing Voice Briefs (`EOD_BRIEF`) captured via Browser Web Mic or Telegram (`/eod` + scheduled EOD prompt), with trade-aware AI transcription and `DailyJournal` auto-fill.
+  5. **Full-Stack AI Trading Suite & Local LLM Gateway:** Conversational "Ask SetupMint" Copilot (Web + Telegram `/ask`), multimodal per-trade chart/thesis analyzer, Daily AI Briefing & Coach Debrief, Weekly Review AI autofill, Quantitative Desk Advisor, Edge Mining, Statement OCR, and real-time AI quota monitoring (supporting Gemini, local Ollama, and local OpenAI-compatible APIs).
+  6. Psychology & Discipline Tracking (quantifying monetary losses from revenge trading, overtrading, moving stop losses, position sizing violations, and behavioral anti-tilt lockouts).
+  7. Quantitative Strategy Playbooks & Setup Variants measuring empirical win rates, profit factors, and Bayesian edge.
+  8. Real-Time Risk Surveillance, MT5/Elefin & FYERS Execution, Armed Price Alerts, Gold Macro News Defense, Two-Way Telegram Bot, and Apple CarPlay Siri Voice Briefings.
+  9. Data Portability & Disaster Recovery: CSV/JSON export, interactive broker tradebook/ledger CSV import with batch undo, and AES-256-GCM encrypted nightly off-site backups.
 
 ---
 
@@ -47,27 +49,27 @@
 Trading Vault/
 ├── apps/
 │   ├── api/src/
-│   │   ├── config.ts              # Env config & upload dir verification
-│   │   ├── server.ts              # Fastify app factory (buildApp)
-│   │   ├── db/connection.ts       # Multi-stage MongoDB connection manager
-│   │   ├── db/models/             # Mongoose models (User, Trade, TradingAccount, etc.)
-│   │   ├── routes/                # 15 REST API routes (/auth, /trades, /templates, /review, etc.)
-│   │   ├── services/              # account.service.ts, fyers.service.ts, live-watcher.service.ts, telegram-alert.service.ts
+│   │   ├── config.ts              # Env config & fail-fast production secret/bucket validation
+│   │   ├── server.ts              # Fastify app factory (buildApp) & 7 background workers
+│   │   ├── db/connection.ts       # Cloud-only MongoDB Atlas connection manager
+│   │   ├── db/models/             # 27 Mongoose models (User, Trade, TradingAccount, Attachment, DailyJournal, WeeklyReview, AiUsageDaily, Mt5Command, PriceAlert, etc.)
+│   │   ├── routes/                # 21 REST API route groups (/auth, /trades, /voice-notes, /ai, /carplay, /price-alerts, /holidays, /review, etc.)
+│   │   ├── services/              # 46+ services (AI suite, voice-note, telegram-alert, live-watcher, fyers, mt5-command, carplay, gold-news-alert, excursion-reconciliation, adapters/, market-data/)
 │   │   ├── seed/                  # SetupMint Seed Engine (8 profiles, PRNG, validator)
-│   │   └── scripts/               # seed.ts, reset-demo.ts, validate-seed.ts, seed-komal-strategies.ts
+│   │   └── scripts/               # seed.ts, reset-demo.ts, validate-seed.ts, backfill-voice-notes.ts, sync/heal scripts
 │   └── web/src/
-│       ├── App.tsx                # React Router routing tree (13 routes)
-│       ├── context/               # AuthContext, ThemeContext, ToastContext
-│       ├── lib/api.ts             # Fetch API client with ApiError handling
+│       ├── App.tsx                # React Router routing tree (16 routed pages)
+│       ├── context/               # AuthContext, ThemeContext, ToastContext, AccountScopeContext, DateRangeContext, TradeDrillContext
+│       ├── lib/api.ts             # Fetch API client with ApiError handling & cross-origin attachment URL resolution
 │       ├── components/brand/      # SetupMintLogo.tsx, StratumLogo.tsx
-│       ├── components/layout/     # AppLayout.tsx (navigation drawer & account switcher)
-│       ├── components/trades/     # TradeFormModal.tsx, TradeAdvancedFills.tsx, etc.
-│       │   └── live/              # LiveOpenTradeWatcher.tsx, LiveScalingLadder.tsx, LiveGivebackMeter.tsx, ExecuteLadderStepDialog.tsx
-│       └── pages/                 # 13 routed page components
+│       ├── components/layout/     # AppLayout.tsx (sidebar, mobile bottom nav, global account scope & Ask SetupMint copilot)
+│       ├── components/trades/     # TradeFormModal.tsx, TradeAdvancedFills.tsx, voice/ (VoiceAudioPlayer, VoiceRecorderButton)
+│       │   └── live/              # LiveOpenTradeWatcher.tsx, LiveScalingLadder.tsx, LiveGivebackMeter.tsx, ExecuteLadderStepDialog.tsx, PanicKillSwitchDialog.tsx
+│       └── pages/                 # 16 routed pages + 7 modular Settings tabs (apps/web/src/pages/settings/)
 ├── packages/
-│   ├── financial-engine/src/      # pnl.ts, fifo.ts, risk.ts, metrics.ts, currency.ts, charges.ts, session.ts, templates.ts, excursion.ts, analytics/what-if/
-│   └── shared/src/                # types.ts, schemas.ts, constants.ts, help-content.ts
-├── scripts/                       # backup.js, restore.js, reconcile.js, generate-glossary.ts
+│   ├── financial-engine/src/      # 44+ modules (pnl, fifo, risk, metrics, currency, charges, session, templates, excursion, live-watcher, prop-firm, prop-guard, slippage, weekly-review, drawdown, monte-carlo, etc.)
+│   └── shared/src/                # types.ts, schemas.ts, constants.ts, date-range.ts, help-content.ts
+├── scripts/                       # backup.js, backup-scheduled.js, backup-verify.js, backup-restore-test.js, restore.js, reconcile.js, generate-glossary.ts
 └── docs/                          # Comprehensive markdown documentation library (including GLOSSARY.md)
 ```
 
@@ -81,21 +83,31 @@ Trading Vault/
 - `/trades/:id` — In-Depth Trade Review & Chart Gallery (`TradeDetailPage`)
 - `/journal` — Monthly P&L Calendar Heatmap & Daily Reflection (`JournalCalendarPage`)
 - `/voice-notes` — Centralized Voice Vault Hub (`/api/v1/voice-notes`, audio playback reel, AI transcripts, trade linking, web mic recording & `🌙 EOD_BRIEF` End-of-Day Closing Briefs with `/eod` Telegram prompt & Daily Journal auto-fill) (`VoiceNotesPage`)
-- `/analytics` — Psychology, Session Analytics & Execution Quality MAE/MFE (`AnalyticsPage`)
-- `/strategies` — Strategy Playbooks & Statistical Scores (`StrategyPlaybookPage`)
+- `/review/weekly` — Synthesized Weekly Review, Focus Rule Adherence, AI 1-Click Autofill & Weekly Voice Reel (`WeeklyReviewPage`)
+- `/analytics` — Psychology, Session Analytics, Execution Quality MAE/MFE, Pyramiding, Sizing, Killzones, News Impact, What-If Simulation & AI Quantitative Advisor (`AnalyticsPage`)
+- `/strategies` — Strategy Playbooks, Setup Templates & Statistical Scores (`StrategyPlaybookPage`)
 - `/strategies/:id/analytics` — Strategy Setup Variant Analytics & Performance Buckets (`StrategyVariantAnalyticsPage`)
-- `/risk-calculator` — Position Sizing with Form Transfer (`RiskCalculatorPage`)
-- `/accounts` — Multi-Broker Accounts & Cash Flows (`AccountsPage`)
+- `/risk-calculator` — Position Sizing with Prop Rule Capping & Form Transfer (`RiskCalculatorPage`)
+- `/accounts` — Multi-Broker Accounts, Prop Challenge Cards & Cash Flows (`AccountsPage`)
 - `/instruments` — User-Owned Market Specifications & Traded Summaries (`InstrumentsPage`)
-- `/reports` — CSV/JSON Export & Interactive Broker Import (`ReportsPage`)
-- `/settings` — User Profile, Password, FYERS Configuration & Excursion Backfill (`SettingsPage`)
+- `/reports` — CSV/JSON Export, Interactive Broker Tradebook/Ledger Import & Statement OCR (`ReportsPage`)
+- `/settings` — 7 Modular Tabs: Profile/System & AI Quota Monitor, Risk Guardrails, Execution & Step-Trailing Ratchet, Market Structure & Auto-Charts, Broker Connections (FYERS/MT5/Angel One), Telegram/CarPlay/EOD Voice Prompt (`SettingsPage`)
 
 ---
 
 ## 6. Database Entities & Consistency Invariants
 
-### Entities:
-- `User`, `Session` (TTL 30d), `TradingAccount` (Decimal128), `AccountTransaction`, `Trade` (with `setup` variant metadata, `risk.initialStopLoss` entry anchor, `risk.currentStopLoss`, `risk.plannedRiskAmount`, `calculated.excursion`, `calculated.liveMfeSummary`, and `auditLog`), `Instrument`, `Strategy` (with `variants` array), `TradeTemplate`, `DailyJournal`, `Attachment`, `BrokerIntegration`, `BrokerImportMapping`, `BrokerFundsSnapshot`, `TradeCandleSnapshot`, `MarketDataIntegration` (Angel One SmartAPI fallback), `AngelOneInstrument` (Scrip master token resolution), `AuditLog`.
+### Entities (27 Mongoose Models):
+- `User` (with `aiSettings`, `riskSettings`, `liveWatcherSettings`, `patternDetectionSettings`), `Session` (SHA-256 tokenHash, sliding idle + absolute TTL), `TradingAccount` (`Decimal128`, `profile`, `propFirm`), `AccountTransaction`, `Trade` (with `setup` variant metadata, `risk.initialStopLoss` entry anchor, `risk.currentStopLoss`, `risk.plannedRiskAmount`, `calculated.excursion`, `calculated.liveMfeSummary`, `aiAnalysis`, and `auditLog`), `Instrument`, `CommodityMaster`, `HolidayCalendar`, `Strategy` (with `variants` array), `TradeTemplate`, `DailyJournal` (scoped by `{ userId, date, scopeKey }` + `aiDebrief`), `WeeklyReview`, `Attachment` (chart snapshots `AUTO_CHART` + voice recordings `VOICE_NOTE` with `voiceMeta` supporting `EOD_BRIEF`), `BrokerIntegration`, `BrokerImportMapping`, `BrokerFundsSnapshot`, `TradeCandleSnapshot`, `MarketDataIntegration` (Angel One SmartAPI fallback), `AngelOneInstrument`, `Mt5Command`, `PriceAlert`, `AlertState`, `AlertEvent`, `TelegramUpdateAudit`, `TelegramCallbackLock`, `AiUsageDaily`, `AuditLog`.
+
+### Server Background Workers (Started in `apps/api/src/server.ts`):
+- `LiveExecutionWorker` — Live open trade monitoring, stop-threat/giveback evaluation, armed price alert triggers, dynamic step-trailing ratchet, and R-milestone alerts.
+- `BrokerAutoSyncWorker` — Periodic broker synchronization for connected accounts.
+- `TelegramPollingService` — Long-polling receiver fallback for Telegram bot commands when webhook mode is inactive.
+- `TelegramCockpitTickerWorker` — Live refresh loop for pinned Telegram `/cockpit` cards.
+- `GoldNewsAlertWorker` — 24/7 XAUUSD macro catalyst calendar scanner & multi-stage reminder dispatcher.
+- `AiSchedulerWorker` — Scheduled daily morning briefings, EOD debriefs, and **Daily EOD Closing Voice Brief** reminders.
+- `ExcursionReconciliationWorker` — Asynchronous post-exit MFE/MAE & R-left-on-table reconciliation worker.
 
 ### Invariants:
 1. **Tenant Isolation:** Every document includes `userId: ObjectId`. All queries must filter by `{ userId: req.user.id }`.
@@ -157,7 +169,6 @@ All monetary calculations reside in `@tradevault/financial-engine`:
 - **Dynamic Step-Trailing Ratchet & Giveback Auto-Exit:** Pure 30-digit Decimal.js evaluators (`calculateDynamicTrailingStop`, `evaluateGivebackAutoExit` in `live-watcher.ts`) supporting Step-R ratchets, high-water mark trailing, and automatic runner exits upon `CRITICAL_REVERSAL` profit giveback.
 - **Live Trading Safety & Tactical Cockpit:** 1-click Emergency Panic Kill Switch (`PanicKillSwitchDialog`), daily floating loss circuit breaker with real-time risk alerts, real-time tactical price gauge (`LivePriceGauge`), intraday MIS square-off countdown (targeting 15:15 IST), and HTML5 desktop web notifications (`notificationService`).
 - **Live Profit Giveback Meter & Threat Radar:** Evaluates real-time profit retention and giveback from peak MFE in `live-watcher.ts`, detecting threat states (`SAFE`, `WATCH`, `LEAKING`, `CRITICAL_REVERSAL`) to prevent round-trip surrendered profits.
-- **Live Profit Giveback Meter & Threat Radar:** Evaluates real-time profit retention and giveback from peak MFE in `live-watcher.ts`, detecting threat states (`SAFE`, `WATCH`, `LEAKING`, `CRITICAL_REVERSAL`) to prevent round-trip surrendered profits.
 - **MFE Reach Funnel & Round-Trip Loss Quantifier:** Excursion analytics funnel in `excursion-analytics.ts` evaluating progression across 0.5R, 1.0R, 1.5R, 2.0R, 2.5R, 3.0R milestones, win conversion percentages, and quantifying round-trip loss rates and surrendered R/₹ for trades reaching $\ge +1.0R$ that closed at a loss.
 - **Initial Stop Loss Entry Anchoring:** When trailing a stop loss (`POST /trades/:id/broker-sl` or ladder step), `risk.currentStopLoss` updates, but `risk.initialStopLoss` remains anchored at entry to preserve the true 1R risk budget denominator ($|P_{\text{entry}} - P_{\text{initialStopLoss}}| \times Q \times M$) across all realized and unrealized R calculations.
 
@@ -183,8 +194,11 @@ npm run dev
 # Run all test suites across the monorepo
 npm run test
 
-# Run financial engine unit tests (425 verified unit tests across 36 test suites)
+# Run financial engine unit tests (515 verified unit tests across 44 test suites)
 npm run test:engine
+
+# Run backend API integration and regression tests (64 test suites)
+npm run test:api
 
 # Backfill and normalize instruments for existing trades
 npm run instruments:backfill
@@ -192,11 +206,8 @@ npm run instruments:backfill
 # Backfill account profiles (idempotent, --yes to apply)
 npm run accounts:backfill
 
-# Backfill journal scope keys (idempotent, --yes to apply)
-npm run journals:backfill
-
-# Run API integration and regression tests
-npm run test:api
+# Backfill voice note attachments (idempotent)
+npx tsx apps/api/src/scripts/backfill-voice-notes.ts
 
 # Typecheck all packages
 npm run typecheck
@@ -265,7 +276,7 @@ npm run db:reconcile
 - [**PRODUCT_FEATURES.md**](PRODUCT_FEATURES.md) — Exhaustive module inventory with inputs, outputs, and statuses.
 - [**APPLICATION_ARCHITECTURE.md**](APPLICATION_ARCHITECTURE.md) — Monorepo design, Fastify plugins, and MongoDB fallback hierarchy.
 - [**PROJECT_STRUCTURE.md**](PROJECT_STRUCTURE.md) — Complete annotated directory tree.
-- [**ROUTES_AND_PAGES.md**](ROUTES_AND_PAGES.md) — Specifications for all 13 application routes.
+- [**ROUTES_AND_PAGES.md**](ROUTES_AND_PAGES.md) — Specifications for all 16 application routes.
 - [**USER_FLOWS.md**](USER_FLOWS.md) — Step-by-step user workflows and Mermaid diagrams.
 - [**DATABASE_SCHEMA.md**](DATABASE_SCHEMA.md) — MongoDB schemas, field definitions, and indexes.
 - [**DATA_RELATIONSHIPS.md**](DATA_RELATIONSHIPS.md) — Entity-relationship diagrams and referential integrity rules.

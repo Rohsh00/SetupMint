@@ -7,9 +7,10 @@ Before inspecting or writing code in this repository, you **MUST** read the perm
 
 It contains:
 - Complete product identity, tech stack, and directory mappings.
-- All 15 application REST route groups, 14 MongoDB database models, and endpoints.
+- All 21 application REST route groups, 27 MongoDB database models, 7 background workers, and endpoints.
 - Single source-of-truth account-driven architecture (`TradingAccount.profile`, `resolveAccountContext`, unified `AccountContext`).
 - Exact financial calculation specifications in `@tradevault/financial-engine` with 30-digit Decimal.js precision and zero cross-currency aggregation.
+- Full-stack AI Trading Suite (Gemini / Local LLM Gateway), Voice Vault & Daily EOD Closing Voice Brief, Live Watcher & Telegram/MT5/FYERS execution, Prop Firm Guard, and CarPlay Siri Voice Briefings.
 - Strict rules of engagement regarding financial accuracy, tenant isolation, local-first privacy, and testing requirements.
 
 > [!CAUTION]
@@ -26,8 +27,9 @@ It contains:
 
 ### Quick Reference Commands:
 - `npm run dev` — Start Fastify backend (4000) and Vite frontend (5173).
-- `npm run test` — Run all unit and integration tests (425 financial engine + API test suites).
-- `npm run test:engine` — Run all 425 financial engine unit tests across 36 test suites.
+- `npm run test` — Run all unit and integration tests (515 financial engine tests across 44 suites + 64 API integration test suites).
+- `npm run test:engine` — Run all 515 financial engine unit tests across 44 test suites.
+- `npm run test:api` — Run all 64 backend API integration test suites.
 - `npm run typecheck` — Typecheck all workspaces.
 - `npm run build` — Build production bundles across all workspaces.
 - `npm run db:seed` — Populate realistic demo trading records.

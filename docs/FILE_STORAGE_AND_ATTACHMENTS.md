@@ -22,10 +22,12 @@ SetupMint implements **100% cloud-only object storage** for chart screenshot att
 
 ## 2. Supported Formats & Upload Specifications
 
-- **Accepted MIME Types:** `image/png`, `image/jpeg`, `image/webp` (and synthetic demo charts in `image/svg+xml`), as well as voice reflections (`audio/ogg`, `audio/mpeg`, `audio/mp4`).
+- **Accepted MIME Types:**
+  - **Charts & Screenshots:** `image/png`, `image/jpeg`, `image/webp` (plus synthetic/auto charts in `image/svg+xml`).
+  - **Voice Vault & EOD Brief Audio:** `audio/ogg`, `audio/webm`, `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/aac`.
 - **Maximum File Size:** Configured via `MAX_FILE_SIZE_MB` in `.env` (default: **10 MB**).
-- **Maximum Screenshots per Trade:** **12 images**.
-- **Key Pattern:** Enforced by `assertValidKey()` allowing `<uuid>.(png|jpe?g|webp|svg|oga|ogg|mp3|wav|m4a|aac)`, synthetic demo charts (`demo_chart_*.svg`), and voice reflection recordings (`voice_<tradeId>_<timestamp>_<rand>.<ext>`). Path traversal (`..`, `/`, `\`) is strictly rejected.
+- **Maximum Screenshots per Trade:** **12 images** (Voice notes stored as `category: 'VOICE_NOTE'` do not consume screenshot slots).
+- **Key Pattern:** Enforced by `assertValidKey()` allowing `<uuid>.(png|jpe?g|webp|svg|oga|ogg|webm|mp3|wav|m4a|aac)`, synthetic demo charts (`demo_chart_*.svg`), and voice reflection recordings (`voice_<tradeId|daily>_<timestamp>_<rand>.<ext>`). Path traversal (`..`, `/`, `\`) is strictly rejected.
 - **Client Capture Modes:**
   - Multi-file drag-and-drop onto [`TradeAttachmentUploader`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/components/trades/attachments/TradeAttachmentUploader.tsx).
   - Direct clipboard paste (`Ctrl+V` / `Cmd+V`) from system screenshot tools (e.g. macOS `Cmd+Ctrl+Shift+4`).
@@ -133,7 +135,8 @@ SetupMint allows traders to organize charts by trade progression:
 | `ENTRY` | Entry Trigger | Emerald (`#10b981`) | Lower timeframe execution candle, order fill confirmation. |
 | `EXIT` | Exit / Target | Amber (`#f59e0b`) | Take profit target, stop loss hit, trailing stop exit. |
 | `REVIEW` | Post-Trade Review | Purple (`#8b5cf6`) | Annotated chart review, post-session debrief. |
-| `AUTO_CHART` | Auto Execution Chart | Cyan (`#06b6d4`) | Automated candlestick chart generated from FYERS historical 1m/5m market data with execution overlays. |
+| `AUTO_CHART` | Auto Execution Chart | Cyan (`#06b6d4`) | Automated multi-timeframe candlestick chart generated from broker historical data (`4h`/`1h`/`15m`/`5m`/`1m`) with execution & post-exit MFE overlays. |
+| `VOICE_NOTE` | Voice Vault / EOD Brief | Violet (`#7c3aed`) | Trade voice reflections (`PRE_TRADE`, `IN_TRADE`, `POST_TRADE`), standalone daily notes (`DAILY`), and End-of-Day Closing Voice Briefs (`EOD_BRIEF`) with `voiceMeta` AI transcripts & extracted journal fields. |
 | `BEFORE_ENTRY` | Pre-Entry Setup | Blue | Setup before order placement. |
 | `ANNOTATED` | Markup Chart | Indigo | Technical drawings and marked price levels. |
 | `OTHER` | Reference / Macro | Slate (`#64748b`) | Orderbook depth, correlated market, or news catalyst. |

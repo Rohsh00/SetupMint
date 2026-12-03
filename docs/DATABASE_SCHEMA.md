@@ -6,22 +6,22 @@ This document provides the exhaustive specification for all MongoDB collections 
 
 ## 1. Schema Overview
 
-SetupMint defines 22 core Mongoose models:
-1. `User` — Trader identity, password hash, preferences, discipline risk guardrails, and encrypted Telegram push credentials.
+SetupMint defines **27 core Mongoose models**:
+1. `User` — Trader identity, password hash, preferences, discipline risk guardrails, AI gateway/quota settings (`aiSettings`), and encrypted Telegram/CarPlay/EOD voice prompt settings (`liveWatcherSettings`).
 2. `Session` — Stateful authentication tokens with SHA-256 token hashing, sliding renewal, absolute cap, and exact MongoDB TTL expiration (`expireAfterSeconds: 0`).
-3. `TradingAccount` — Segregated multi-broker ledgers with exact `Decimal128` balance fields.
+3. `TradingAccount` — Segregated multi-broker ledgers with exact `Decimal128` balance fields, authoritative `profile`, and `propFirm` challenge state.
 4. `AccountTransaction` — Capital deposits, withdrawals, transfers, and adjustments.
-5. `Trade` — Master trade ledger recording execution fills, risk metrics, SMC thesis, psychology, excursion analytics, and audit logs.
-6. `Instrument` — Multi-asset instrument catalog with contract multipliers and lot sizes.
-7. `Strategy` — Discretionary strategy playbooks with rules, invalidation, and checklists.
-8. `DailyJournal` — Daily session reviews, market biases, and reflection ratings.
-9. `Attachment` — Metadata for chart screenshots stored in private Cloudflare R2 bucket.
+5. `Trade` — Master trade ledger recording execution fills, risk metrics, SMC thesis, psychology, excursion analytics, AI analysis, and audit logs.
+6. `Instrument` — User-owned multi-asset instrument catalog with contract multipliers and lot sizes.
+7. `Strategy` — Discretionary strategy playbooks with rules, invalidation, checklists, and custom child setup variants.
+8. `DailyJournal` — Account-scoped (`{ userId, date, scopeKey }`) daily session reviews, market biases, reflection ratings, and `aiDebrief`.
+9. `Attachment` — Metadata for private Cloudflare R2 chart screenshots (`AUTO_CHART`, uploads) and Voice Vault audio recordings (`VOICE_NOTE` with `voiceMeta`, supporting `EOD_BRIEF`).
 10. `BrokerIntegration` — Broker connectivity status and sync history logs.
 11. `BrokerImportMapping` — Saved per-broker CSV column mappings, unique per `userId+broker+importKind`.
 12. `AuditLog` — General audit trail entries for administrative tracking.
 13. `TradeTemplate` — Market-based, rule-driven trade setup templates with dynamic SL/target formulas and trade performance aggregation.
 14. `BrokerFundsSnapshot` — Immutable FYERS fund-limit snapshots with exact `Decimal128` balances.
-15. `TradeCandleSnapshot` — Cached 1m/5m FYERS or Angel One historical candlestick snapshots during trade lifecycles for excursion calculation.
+15. `TradeCandleSnapshot` — Cached historical candlestick snapshots during trade lifecycles for excursion calculation and multi-timeframe charts.
 16. `MarketDataIntegration` — Encrypted credentials, active session tokens, and atomic daily call budget counters for market data fallback providers.
 17. `AngelOneInstrument` — Scrip master catalog for SmartAPI token resolution and fast O(1) indexed lookups.
 18. `WeeklyReview` — Synthesized trading week performance report, focus rule commitments, previous focus evaluations, and immutable frozen snapshots.
@@ -29,6 +29,11 @@ SetupMint defines 22 core Mongoose models:
 20. `AlertEvent` — Append-only audit ledger of every alert dispatched, trader actions taken, and execution latency.
 21. `TelegramUpdateAudit` — Deduplication ledger for incoming Telegram bot webhook updates keyed by `update_id` (24h TTL).
 22. `TelegramCallbackLock` — Distributed idempotency lock for inline button callbacks preventing double broker executions (15s TTL).
+23. `AiUsageDaily` — Daily per-user AI request count, estimated tokens, rate-limit events, and feature breakdown (`{ userId, dateStr }` unique).
+24. `CommodityMaster` — Canonical MCX/NSE commodity specification registry (aliases, contract multipliers, lot sizes, tick sizes, precision).
+25. `HolidayCalendar` — Official and custom exchange trading holiday & special session schedules (`NSE`, `BSE`, `MCX`).
+26. `Mt5Command` — Queued MetaTrader 5 / Elefin execution and screenshot command ledger (`MODIFY_SL`, `MODIFY_TP`, `CLOSE_POSITION`, `FETCH_HISTORY`, `OPEN_ORDER`, `CAPTURE_SCREENSHOT`).
+27. `PriceAlert` — User-armed price alerts (`CROSSES_ABOVE`, `CROSSES_BELOW`, `TOUCH_EXACT`) monitored by `LiveExecutionWorker`.
 
 ---
 
@@ -856,6 +861,64 @@ Distributed idempotency mutex preventing double-taps on mobile inline buttons fr
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `lockKey` | `String` | **Yes** | — | Unique (`${tradeId}:${actionCode}`) | Composite resource lock key |
 | `createdAt` | `Date` | **Yes** | Now | TTL Index | Lock acquisition timestamp (TTL: 15s) |
+
+---
+
+### 2.23 AiUsageDaily Model (`AiUsageDaily.ts`)
+- **Collection Name:** `aiusagedailies`
+- **File:** [`apps/api/src/db/models/AiUsageDaily.ts`](file:///Users/komal/projects/Trading%20Vault/apps/api/src/db/models/AiUsageDaily.ts)
+
+Tracks daily per-user AI API usage, estimated token volume, rate-limit encounters, and feature distribution for the Settings AI Quota Monitor.
+
+| Field Name | Type | Required | Default | Indexes / Constraints | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `userId` | `ObjectId` | **Yes** | — | Ref: `'User'`, Indexed | Owning user |
+| `dateStr` | `String` | **Yes** | — | `YYYY-MM-DD` (UTC), Unique with `userId` | Quota bucket date |
+| `requestCount` | `Number` | **Yes** | `0` | — | Total AI requests made today |
+| `tokensEstimated` | `Number` | **Yes** | `0` | — | Estimated input/output token count |
+| `rateLimitedCount` | `Number` | **Yes** | `0` | — | Number of HTTP 429 / quota hits |
+| `features` | `Mixed` | No | `{}` | `Record<string, number>` | Per-feature request breakdown |
+| `lastModelUsed` | `String` | No | — | — | Most recent Gemini or local model invoked |
+| `lastStatus` | `String` | No | `'OK'` | Enum: `['OK', 'RATE_LIMITED', 'ERROR']` | Latest invocation status |
+| `lastErrorMessage` | `String` | No | — | — | Sanitized error diagnostic if failed |
+
+---
+
+### 2.24 CommodityMaster Model (`CommodityMaster.ts`)
+- **Collection Name:** `commoditymasters`
+- **File:** [`apps/api/src/db/models/CommodityMaster.ts`](file:///Users/komal/projects/Trading%20Vault/apps/api/src/db/models/CommodityMaster.ts)
+
+Canonical MCX/NSE commodity specification catalog used by `InstrumentClassifier` to normalize aliases (`CRUDEOILM`, `NATGASMINI`, `GOLDM`), contract multipliers, lot sizes, tick sizes, and price precision.
+
+---
+
+### 2.25 HolidayCalendar Model (`HolidayCalendar.ts`)
+- **Collection Name:** `holidaycalendars`
+- **File:** [`apps/api/src/db/models/HolidayCalendar.ts`](file:///Users/komal/projects/Trading%20Vault/apps/api/src/db/models/HolidayCalendar.ts)
+
+Stores exchange trading holidays and special trading sessions (e.g. Diwali Muhurat) across `NSE`, `BSE`, and `MCX` (`date: YYYY-MM-DD`, `year`, `isTradingHoliday`, `morningSessionClosed`, `eveningSessionClosed`, `isSpecialTrading`, `specialTradingHours`, `source`).
+
+---
+
+### 2.26 Mt5Command Model (`Mt5Command.ts`)
+- **Collection Name:** `mt5commands`
+- **File:** [`apps/api/src/db/models/Mt5Command.ts`](file:///Users/komal/projects/Trading%20Vault/apps/api/src/db/models/Mt5Command.ts)
+
+Command queue polled by the MetaTrader 5 / Elefin EA bridge (`action`: `MODIFY_SL`, `MODIFY_TP`, `CLOSE_POSITION`, `FETCH_HISTORY`, `OPEN_ORDER`, `CAPTURE_SCREENSHOT`; `status`: `PENDING`, `SENT`, `EXECUTED`, `FAILED`; `ticket`, `symbol`, `side`, `orderType`, `price`, `stopLoss`, `takeProfit`, `volume`, `resultMessage`, `executedAt`).
+
+---
+
+### 2.27 PriceAlert Model (`PriceAlert.ts`)
+- **Collection Name:** `pricealerts`
+- **File:** [`apps/api/src/db/models/PriceAlert.ts`](file:///Users/komal/projects/Trading%20Vault/apps/api/src/db/models/PriceAlert.ts)
+
+Stores user-armed price alerts evaluated in real time by `LiveExecutionWorker` (`symbol`, `targetPrice`, `condition`: `CROSSES_ABOVE` | `CROSSES_BELOW` | `TOUCH_EXACT`, `initialPrice`, `status`: `ARMED` | `TRIGGERED` | `CANCELLED`, `isRecurring`, `note`, `triggeredAt`, `triggeredPrice`).
+
+---
+
+### 2.28 Key Recent Schema Extensions (`Attachment.voiceMeta` & `DailyJournal` Multi-Account Scoping)
+- **`Attachment.voiceMeta`** (`category: 'VOICE_NOTE'`): Stores `durationSeconds`, `source` (`TELEGRAM` | `WEB_MIC` | `UPLOAD`), `recordedPhase` (`PRE_TRADE` | `IN_TRADE` | `POST_TRADE` | `DAILY` | `EOD_BRIEF`), `transcript`, `transcriptionStatus` (`COMPLETED` | `FAILED` | `PENDING`), `emotionalState`, `disciplineScore`, `lessonsLearned`, `nextDayPlan`, `marketConditions`, `marketBias`, `identifiedMistakes`, `isPinned`, `title`, `tags`, `journalDate` (`YYYY-MM-DD`), and `modelUsed`. Indexed by `{ userId: 1, 'voiceMeta.journalDate': 1 }` and `{ userId: 1, accountId: 1, category: 1, createdAt: -1 }`.
+- **`DailyJournal` Multi-Account Scoping:** Now uniquely indexed by `{ userId: 1, date: 1, scopeKey: 1 }` (with `accountId` optional and `reconcileDailyJournalIndexes()` dropping the legacy `{ userId: 1, date: 1 }` index on boot), plus embedded `aiDebrief` subdocument (`verdict`, `disciplineScore`, `summary`, `strengths`, `leaks`, `ruleForTomorrow`, `isAiGenerated`, `modelUsed`, `generatedAt`).
 
 ---
 

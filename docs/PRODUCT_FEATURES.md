@@ -715,7 +715,7 @@ This document provides a comprehensive, verified feature inventory of all module
     - Marked with `rulesVerifiedAt` dates and official `sourceUrl` links.
   - **Global Scope Filter (`AccountScope`):**
     - Top header selector allows switching into **Prop Mode** (`scope=PROP_FIRM&firm=...`), persisted in URL search parameters.
-    - Resolves server-side across all 15 API route groups via `resolveAccountScope` with strict tenant isolation and archived filtering.
+    - Resolves server-side across all 21 API route groups via `resolveAccountScope` with strict tenant isolation and archived filtering.
   - **Pure 30-Digit Decimal.js Rule Evaluator (`evaluatePropFirmHealth`):**
     - Supports all daily loss baselines (`START_OF_DAY_BALANCE`, `START_OF_DAY_EQUITY`, `HIGHER_OF_BALANCE_EQUITY`, `PREVIOUS_EOD_EQUITY`) with timezone reset boundaries.
     - Evaluates static, trailing intraday, trailing EOD, and breakeven lock drawdown floors.
@@ -796,6 +796,53 @@ This document provides a comprehensive, verified feature inventory of all module
   - [`RichMarkdownEditor.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/components/journal/RichMarkdownEditor.tsx)
   - [`JournalCalendarPage.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/JournalCalendarPage.tsx)
   - [`WeeklyReviewPage.tsx`](file:///Users/komal/projects/Trading%20Vault/apps/web/src/pages/WeeklyReviewPage.tsx)
+
+---
+
+### Module 24: Centralized Voice Vault & Trade Voice Reflections (`/voice-notes`)
+- **Status:** **COMPLETE & VERIFIED**
+- **Problem Solved:** Spontaneous voice reflections recorded after trades were buried inside individual trade galleries with no central index, playback reel, or quick recognition indicator on the trade ledger.
+- **Key Capabilities:**
+  - **Dedicated Voice Vault Hub (`/voice-notes`):** Single place to search, filter (by phase, source, linked/unlinked, pinned), play (`VoiceAudioPlayer` with speed controls `1x–2x`), pin, link/unlink trades, and retry AI transcription.
+  - **In-Browser Web Mic Recorder (`VoiceRecorderButton`):** Record audio directly inside `/voice-notes`, `/trades/:id`, or `/journal` and upload straight to private Cloudflare R2 (`category: 'VOICE_NOTE'`).
+  - **Trade Ledger & Review Recognition:** Voice note badges and `Has Voice Note` filter on `/trades`, dedicated Voice Reflections section on `/trades/:id`, and Weekly Voice Reel on `/review/weekly`.
+- **Components:** `voice-note.routes.ts`, `voice-note.service.ts`, `ai-voice-journal.service.ts`, `VoiceNotesPage.tsx`, `VoiceAudioPlayer.tsx`, `VoiceRecorderButton.tsx`.
+
+---
+
+### Module 25: Daily EOD Closing Voice Brief (`EOD_BRIEF`)
+- **Status:** **COMPLETE & VERIFIED**
+- **Problem Solved:** Traders want to record one closing audio summary after all trades are finished for the day, automatically synthesizing their session journal without manually typing into every field.
+- **Key Capabilities:**
+  - **Telegram `/eod` Command & Scheduled EOD Prompt:** `/eod` (`/eodvoice`, `/eodbrief`) or the scheduled `AiSchedulerWorker` prompt sends a currency-isolated recap of today's closed trades (`byCurrency`) and invites a closing voice reply.
+  - **Trade-Aware Gemini Extraction & `DailyJournal` Auto-Fill:** Replying in Telegram or clicking `🌙 Record EOD Closing Brief` in `/voice-notes` or `/journal` transcribes the audio with today's actual closed trades as context and auto-fills `marketConditions`, `marketBias`, `emotionalState`, `disciplineRating`, `mistakes`, `lessonsLearned`, and `nextDayPlan` into `DailyJournal`.
+  - **Currency-Isolated EOD Summary:** `GET /api/v1/voice-notes` computes `eodSummary` (total EOD briefs, streak days, today covered, `byCurrency` P&L) respecting the zero cross-currency aggregation invariant.
+
+---
+
+### Module 26: Full-Stack AI Trading Suite & Multi-Provider LLM Gateway
+- **Status:** **COMPLETE & VERIFIED**
+- **Key Capabilities:**
+  - **Multi-Provider Gateway (`AiGatewayService`):** Supports Google Gemini Flash Cloud API (per-user encrypted key or server fallback) as well as 100% private local **Ollama** and **Local OpenAI-compatible** (LM Studio / vLLM) endpoints.
+  - **Conversational Copilot ("Ask SetupMint"):** Interactive assistant across Web (`AppLayout`) and Telegram (`/ask`) with dynamic personalized suggestions and live open-trade management intent.
+  - **Autonomous Per-Trade & Journal Intelligence:** Multimodal trade & chart analyzer (`POST /trades/:id/ai-analysis` + 1-click form auto-fill and strategy/variant auto-assignment), Daily Morning Briefing, Daily AI Coach Debrief, Weekly Review 1-click AI autofill, Quantitative Desk Advisor (`POST /analytics/ai-audit`), Edge Mining (`GET /ai/edge-mining`), and Statement OCR (`POST /ai/parse-statement`).
+  - **Real-Time AI Quota Monitor:** Tracks daily requests, estimated tokens, rate limits, and per-feature breakdown in `AiUsageDaily` (`AiQuotaMonitorCard.tsx`).
+
+---
+
+### Module 27: MT5 / Elefin Bridge, Armed Price Alerts & Dynamic Step-Trailing Ratchet
+- **Status:** **COMPLETE & VERIFIED**
+- **Key Capabilities:**
+  - **MT5 / Elefin Bridge:** Bidirectional webhook (`POST /integrations/mt5/webhook`) synchronizing trades, queuing remote execution & chart capture commands (`Mt5Command`), and parsing MT5 HTML/XLSX reports (`mt5-report-parser.ts`).
+  - **Armed Price Alerts (`/api/v1/price-alerts` & `/alert`):** Real-time `CROSSES_ABOVE`, `CROSSES_BELOW`, and `TOUCH_EXACT` alerts evaluated by `LiveExecutionWorker` and dispatched as Telegram messages.
+  - **Dynamic Step-Trailing Ratchet & Simulation Preview:** Pure Decimal.js trailing engine in `live-watcher.ts` with interactive UI tooltips and step-simulation preview in `ExecutionSettingsTab.tsx`.
+
+---
+
+### Module 28: Apple CarPlay Siri Voice Briefings & Hands-Free Actions (`/api/v1/carplay`)
+- **Status:** **COMPLETE & VERIFIED**
+- **Key Capabilities:**
+  - Dedicated per-user token endpoints (`/price`, `/trades`, `/briefing`, `/active-symbols`, `/action`) formatted for iOS Siri Shortcuts and Apple CarPlay spoken playback, configured in **Settings > Telegram & Mobile** with 1-click token rotation.
 
 
 

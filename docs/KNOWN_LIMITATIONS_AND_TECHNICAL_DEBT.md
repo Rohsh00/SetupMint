@@ -7,8 +7,8 @@ This document records confirmed limitations, incomplete features, architectural 
 ## 1. Confirmed Architectural Boundaries & Scope
 
 ### 1. FYERS Integration Boundaries
-- **Current Behavior:** FYERS API v3 OAuth, tradebook sync, funds sync, and balance reconciliation are implemented and require an active broker session. CSV tradebook and cash-ledger imports remain available without a session.
-- **Limitation:** FYERS access tokens expire daily at 06:30 IST. Refresh-token exchange is not enabled; users must re-authenticate daily for live API access. No orders are ever placed, modified, or cancelled.
+- **Current Behavior:** FYERS API v3 OAuth, tradebook sync, funds sync, balance reconciliation, and guarded live broker actions (`/broker-sl`, `/broker-exit`, `/broker-ladder-step` requiring `executeBroker: true`) are implemented and require an active broker session. CSV tradebook and cash-ledger imports remain available without a session.
+- **Limitation:** FYERS access tokens expire daily at 06:30 IST. Refresh-token exchange is not enabled; users must re-authenticate daily for live API access (`TokenExpiryAlert` notifies in advance).
 - **Reconciliation Safety:** Broker balances create `PENDING_REVIEW` adjustments only. Suggestions are paused while trades are `OPEN` or `PLANNED`, and a trader must explicitly confirm or reject each adjustment.
 - **CSV Limitation:** Exact FYERS ledger export headers vary by account/export version; the alias-driven parser may need a new header alias for an unseen export format.
 
@@ -22,9 +22,9 @@ This document records confirmed limitations, incomplete features, architectural 
 - **Limitation:** The application does not function offline without internet access. Local disk storage and embedded databases have been permanently removed.
 - **Mitigation:** Zero egress fees on Cloudflare R2 and high availability across MongoDB Atlas regions ensure high uptime and performance.
 
-### 4. No Real-Time WebSocket Order Feed
-- **Current Behavior:** The frontend synchronizes state via TanStack Query refetching and mutation invalidation.
-- **Limitation:** There is no WebSocket/SSE connection broadcasting live order executions. For a post-trade journal and analytics platform, REST request-response is sufficient, but live tick updates are out of scope.
+### 4. Real-Time Streaming Boundaries
+- **Current Behavior:** Live open-trade quotes stream via Server-Sent Events (`GET /api/v1/trades/live/stream`) alongside configurable polling intervals (`1s–30s`) and TanStack Query invalidation; MT5/Elefin commands execute via the EA bridge webhook queue (`Mt5Command`).
+- **Limitation:** Full bidirectional WebSocket orderbook depth (L2/L3 DOM) streaming is outside the current scope of the journal and tactical watcher.
 
 ### 5. What-If Candle-Replay Simulation Boundaries
 - **Single-Fill Requirement:** Only trades with `SIMPLE` execution mode or `ADVANCED` mode with exactly 1 entry fill and 1 exit fill (1E1X) are eligible. Scaled entries or partial scaling exits are excluded (`EXCLUDED_MULTI_FILL`) because simulated stops/targets assume a single position lot.
@@ -32,9 +32,8 @@ This document records confirmed limitations, incomplete features, architectural 
 - **Right-Censoring Boundary:** When a real trade exited at its original stop loss or planned target, the post-exit price trajectory is unobserved in the trade lifecycle. Simulating a looser stop or farther target cannot guess what price would have done without lookahead bias; such trades are marked `status: 'CENSORED'` and omitted from evaluable statistics for that cell.
 - **250-Chunking Batch Loading:** Candle snapshots are batch-queried in 250-trade slices to avoid MongoDB cursor buffer limits and large payload overhead.
 
-### 6. DailyJournal Per-Day Qualitative Reflection Scope
-- **Current Behavior:** `DailyJournal` documents are uniquely indexed by `{ userId: 1, date: 1 }` with no `accountId` or `scopeKey` column.
-- **Scope Isolation Boundary:** All quantitative metrics in `GET /journal/calendar` and `GET /journal/:date` (trade counts, net P&L heatmaps, `prefill` session summaries, daily loss breach checks, and `trades` arrays) strictly honor `AccountScope`, and `bestTradeId` / `worstTradeId` references are masked as `null` when the referenced trade belongs to an out-of-scope account. However, qualitative trader reflections (`lessonsLearned`, `marketConditions`, `emotionalState`, `disciplineRating`, and the calendar `hasJournal` indicator) are stored once per trader per calendar day and appear across scopes until a schema migration to `{ userId, date, scopeKey }` is chosen.
+### 6. DailyJournal Multi-Account Scoping (Resolved)
+- **Current Behavior:** `DailyJournal` documents are now uniquely indexed by `{ userId: 1, date: 1, scopeKey: 1 }` (with optional `accountId` and startup migration `reconcileDailyJournalIndexes()` dropping the legacy single-scope index), allowing independent per-account and `ALL`-scope reflections and `EOD_BRIEF` auto-fills without duplicate-key collisions.
 
 ---
 
@@ -43,8 +42,8 @@ This document records confirmed limitations, incomplete features, architectural 
 | Item | Location | Description | Priority |
 | :--- | :--- | :--- | :--- |
 | **Legacy Namespace References** | Monorepo package naming (`@tradevault/*`) | Packages are named `@tradevault/api`, `@tradevault/web`, `@tradevault/financial-engine`, and `@tradevault/shared` while user-facing branding is **SetupMint Pro**. Maintain alias `StratumLogo` -> `SetupMintLogo`. | Low |
-| **E2E Automated Browser Tests** | `apps/web` | The application has 769 passing Vitest tests (379 financial engine + 390 API) covering API, backup pipeline, and mathematical calculations, but lacks headless Playwright/Cypress end-to-end browser test suites. | Medium |
-| **Mobile Drawer Gesture Polish** | `AppLayout.tsx` | Mobile navigation uses an off-canvas drawer; edge swipe gesture support on iOS Safari could be improved. | Low |
+| **E2E Automated Browser Tests** | `apps/web` | The application has 108 Vitest test suites (515 financial-engine unit tests across 44 suites + 64 backend API integration suites), but lacks headless Playwright/Cypress end-to-end browser test suites. | Medium |
+| **Mobile Drawer Gesture Polish** | `AppLayout.tsx` | Mobile navigation uses an off-canvas drawer plus sticky bottom nav; edge swipe gesture support on iOS Safari could be improved. | Low |
 | **Atlas Free Tier Backup Discipline (Resolved)** | `scripts/backup-scheduled.js` | MongoDB Atlas M0 lacks native cloud snapshots. Resolved via unattended nightly AES-256-GCM encrypted off-site backups with retention, anomaly detection, and in-memory restore testing (`npm run backup:scheduled` via macOS `launchd` or `cron`). | Resolved |
 
 ---

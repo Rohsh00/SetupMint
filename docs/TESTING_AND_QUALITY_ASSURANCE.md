@@ -13,11 +13,13 @@ SetupMint uses **Vitest v3** (`vitest 3.0.6`) across the monorepo:
 
 ---
 
-## 2. Test Suite Inventory (788 Passing Tests across 75 Suites)
+## 2. Test Suite Inventory (108 Test Suites: 515 Financial Engine Unit Tests + 64 API Suites)
 
-The repository contains **788 fully automated tests across 75 test suites** (379 tests across 34 suites in `@tradevault/financial-engine`, plus 409 tests across 41 suites in `apps/api`) spanning global account scope filters, firm-specific prop firm rule evaluations, sticky permanent breaches, Telegram bot alerts, state machine hysteresis, callback idempotency, webhook secret token verification, token encryption at rest, scheduled encrypted off-site backups, retention rotation, anomaly detection, BSON EJSON round-tripping, custom date range filters & Indian FY presets, weekly reviews and focus rule synthesis, parent strategy / child setup variant analytics, mathematical calculations, regulatory fee structures, session derivations, excursion analytics (MAE/MFE/Exit Efficiency), MFE reach funnels and round-trip loss prevention, live open trade watcher floating MTM & stop threat detection, live profit giveback meters, multi-target scaling ladders, live FYERS broker execution, multi-panel equity curves, underwater drawdown recovery durations, cumulative R-multiples, deterministic Monte Carlo expectancy cones, risk and tilt event markers, universal drilldown resolvers, aggregate reconciliation, mistake detection rules, discipline scoring, market setup template resolution, dynamic ranking, multi-timeframe candle execution charts, permanent auto-chart snapshots, staleness tracking, NSE 2026 holiday/expiry shifts, REST endpoints, quick close mutations, smart CSV imports with FIFO grouping, review queues, batch undo, cloud file uploads, server-side lossless image optimization, persistent sliding sessions, SHA-256 token hashing, device management, seed generation, and regression scenarios.
+The repository contains **108 automated Vitest test suites** (**515 unit tests across 44 suites** in `@tradevault/financial-engine` plus **64 backend API integration suites** in `apps/api`) covering:
+- **Core Financial Engine (`packages/financial-engine`, 44 suites / 515 tests):** Linear & FIFO P&L, Indian statutory charges, currency isolation, risk sizing, prop firm evaluation rules & guards, alert state machine & hysteresis, dynamic step-trailing ratchets, live watcher & giveback radar, excursion analytics & MFE reach funnels, multi-panel equity/drawdown/cumulative-R/Monte Carlo curves, weekly reviews, slippage, sizing analytics, kill zones, pattern recognition, options Greeks, portfolio risk, stagnation, hedging, tilt, capabilities & page visibility, template resolution, and What-If simulation.
+- **Backend API & Integration Suites (`apps/api/test/`, 64 suites):** All 21 REST route groups including Voice Vault & Daily EOD Closing Voice Brief (`voice-notes.test.ts`, `telegram-voice.test.ts`, `ai-voice-and-antitilt.test.ts`), Full-Stack AI Suite & Quota Telemetry (`ai-coach.test.ts`, `ai-scheduler.test.ts`, `ai-trading-suite.test.ts`, `ai-usage-tracker.test.ts`, `analytics-ai-advisor.test.ts`, `trade-ai-analyzer.test.ts`, `trade-auto-journal.test.ts`), Telegram Forex/MT5 & Alerts (`telegram-alerts.test.ts`, `telegram-forex-mt5.test.ts`, `telegram-polling.test.ts`, `settings-telegram.test.ts`, `gold-news-alerts.test.ts`, `live-alerts.test.ts`, `live-execution-scenarios.test.ts`, `token-expiry-alerts.test.ts`), MT5/Elefin Bridge (`mt5-endpoints.test.ts`, `mt5-report-parser.test.ts`, `mt5-webhook-dedup.test.ts`), Apple CarPlay (`carplay.test.ts`), Account Scoping & Capability Guards (`account-scope.test.ts`, `scope-isolation.test.ts`, `capability-guards.test.ts`, `daily-journal-scoping.test.ts`, `prop-firm-routes.test.ts`), Dynamic Instruments & Holidays (`dynamic-instruments-holidays.test.ts`, `instrument.test.ts`), Auto-Charts & Interactive Candles (`auto-chart-snapshot.test.ts`, `trade-chart.test.ts`, `chart-generator.test.ts`, `interactive-candles.test.ts`), Encrypted Backup Pipeline (`backup-pipeline.test.ts`), Auth/Sessions/Crypto/Storage, and full Regression matrices.
 
-### A. Financial Engine Unit Tests (379 Tests across 34 Suites)
+### A. Financial Engine Unit Tests (515 Tests across 44 Suites)
 Located in [`packages/financial-engine/test/`](file:///Users/komal/projects/Trading%20Vault/packages/financial-engine/test/):
 
 | Test File | Tests | Critical Assertions Covered |
@@ -51,8 +53,8 @@ Located in [`packages/financial-engine/test/`](file:///Users/komal/projects/Trad
 | `live-watcher.test.ts` | 19 tests | Live floating gross/net P&L calculation, tick distance to stop loss, stop threat levels (`SAFE`, `ATTENTION`, `CRITICAL`, `BREACHED`), Live Profit Giveback meter calculations (`SAFE`, `WATCH`, `LEAKING`, `CRITICAL_REVERSAL`), Multi-Target Scaling Ladder steps (T1 +1.0R, T2 +2.0R, T3 Runner), and strict initialStopLoss anchoring regression test preventing premature MET triggers when stops are trailed. |
 | `what-if.test.ts` | 17 tests | Candle-replay stop and target simulation grid, empirical stop/target prefill suggestions, and trade outcome counterfactuals. |
 
-### B. Backend API & Integration Tests (409 Tests across 41 Suites)
-Located in [`apps/api/test/`](file:///Users/komal/projects/Trading%20Vault/apps/api/test/):
+### B. Backend API & Integration Tests (64 Suites)
+Located in [`apps/api/test/`](file:///Users/komal/projects/Trading%20Vault/apps/api/test/). Key representative suites include:
 
 | Test File | Tests | Critical Assertions Covered |
 | :--- | :--- | :--- |
@@ -91,13 +93,13 @@ Located in [`apps/api/test/`](file:///Users/komal/projects/Trading%20Vault/apps/
 ## 3. Running Test Commands
 
 ```bash
-# 1. Run all test suites across the monorepo (769 tests across 71 suites)
+# 1. Run all test suites across the monorepo (108 suites)
 npm run test
 
-# 2. Run only financial engine mathematical unit tests (379 tests across 33 suites)
+# 2. Run only financial engine mathematical unit tests (515 tests across 44 suites)
 npm run test:engine
 
-# 3. Run only backend API, attachment, session, broker, ledger, and regression tests (390 tests across 38 suites)
+# 3. Run only backend API, AI, voice, Telegram, MT5, broker, backup, and regression tests (64 suites)
 #    Tip: if the in-memory replica set reports a port conflict, run sequentially:
 #    npx vitest run --no-file-parallelism   (inside apps/api)
 npm run test:api

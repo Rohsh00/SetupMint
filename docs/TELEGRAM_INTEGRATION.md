@@ -174,162 +174,89 @@ Open risk (all trades) ₹7,100
 
 ---
 
-## 6. Two-Way Commands Reference
+## 6. Two-Way Interactive Commands Reference
 
-| Command | Description |
-| :--- | :--- |
-| **`/start`** or **`/help`** | Displays bot capabilities and account profile. |
-| **`/pnl`** | Monospace card displaying live floating net/gross P&L, unrealized R-multiple, fees, and day P&L. |
-| **`/trades`** | Lists all currently open positions with LTP, stop loss distance, and action buttons. |
-| **`/summary`** | Mid-session or end-of-day digest: closed trades count, win rate %, net P&L, harvested R. |
-| **`/panic`** or **`/killswitch`** | Two-step fail-safe emergency market exit for all open positions. |
-| **`/alerts`** | Lists all active, snoozed, or recently cleared alert states. |
-| **`/snooze [mins]`** | Snoozes alert notifications for active positions (default 10 mins). Breaks on severity escalation. |
-| **`/mute [mins]`** | Mutes all non-critical notifications for the specified duration. |
+Traders can send slash commands directly in their Telegram chat (webhook mode or `TelegramPollingService` fallback):
 
----
-
-## 2. Configuration & Authentication Setup
-
-### 2.1 Generating Bot Credentials
-1. **Create Bot:** Message `@BotFather` on Telegram, send `/newbot`, name your bot (e.g., `MySetupMintBot`), and copy the issued **Telegram Bot Token** (e.g. `123456789:ABCdefGHIjklMNOpqrSTUvwxyz`).
-2. **Find Chat ID:** Start a chat with `@userinfobot` or send a direct message to your newly created bot, then copy your numeric **Chat ID** (e.g. `987654321`).
-3. **Save in SetupMint:**
-   - Navigate to **Settings > Live Open Trade Watcher > Telegram Off-Screen Push Alerts**.
-   - Enable **Telegram Off-Screen Push Alerts**.
-   - Input **Telegram Bot Token** and **Telegram Chat ID**.
-   - Click **Test Link** to dispatch an instant rich verification card.
-   - Click **Save Watcher Settings**.
-
-### 2.2 Registering the Two-Way Webhook
-To enable interactive buttons and commands (`/pnl`, `/trades`, `/panic`), the bot needs a public webhook endpoint pointing back to SetupMint:
-- **Webhook URL:** `https://<api-domain>/api/v1/integrations/telegram/webhook`
-- **One-Click Registration:** In **Settings > Live Watcher**, click **Register Webhook**. SetupMint calls `https://api.telegram.org/bot<TOKEN>/setWebhook` with `allowed_updates: ['message', 'callback_query']`.
-- **Public Accessibility:** Telegram webhooks require a publicly accessible HTTPS URL. On local development environments, tools like `ngrok` or Cloudflare Tunnels can expose the webhook.
-
----
-
-## 3. Two-Way Interactive Commands
-
-Traders can send standard slash commands directly in their Telegram chat:
-
-| Command | Action & Response Card | Available Interactive Buttons |
+| Command | Category | Action & Response Card |
 | :--- | :--- | :--- |
-| **`/start`** or **`/help`** | Displays available bot commands and the authenticated account profile name. | None |
-| **`/gold`** or **`/xau`** | 1-tap Gold trade execution with preset SL & TP, or view live Gold quote and active positions. Supports `/gold buy [vol] [sl=...] [tp=...]`, `/gold sell`, `/gold close`. | `🟢 BUY Gold (0.10)`, `🔴 SELL Gold (0.10)`, `🛡️ Lock Breakeven`, `🚨 Close All Gold` |
-| **`/eth`** or **`/ethereum`** | 1-tap ETH trade execution with preset SL & TP, or view live ETH quote and active positions. Supports `/eth buy [vol] [sl=...] [tp=...]`, `/eth sell`, `/eth close`. | `🟢 BUY ETH (1.00)`, `🔴 SELL ETH (1.00)`, `🛡️ Lock Breakeven`, `🚨 Close All ETH` |
-| **`/trade`** or **`/cockpit`** | Multi-asset interactive cockpit with live Bid/Ask & Spreads for Gold & ETH, active floating P&L, and 1-tap execution buttons. | `🟡 BUY Gold`, `🟡 SELL Gold`, `🔷 BUY ETH`, `🔷 SELL ETH`, `🛡️ Lock All BE`, `📌 Pin Cockpit` |
-| **`/pin`** | Pinned Live Price & Position Header anchored to the top of Telegram chat via `pinChatMessage`. | `⚡ Refresh`, `🛡️ Lock All BE`, `🚨 Close All` |
-| **`/risk <symbol> <$amt>`** | Automatic lot sizing based on Dollar risk budget. E.g. `/risk gold 50` computes 0.14 lots for Gold (35 pt SL) and renders 1-tap Buy/Sell buttons. | `🟢 BUY <lots> <symbol>`, `🔴 SELL <lots> <symbol>` |
-| **`/sl <price>`** or bare price | Instantly updates Stop Loss on MT5 terminal. E.g. typing `2648.50` moves active position Stop Loss. | `🛡️ Lock True BE`, `🚨 Exit Market` |
-| **`/price [symbol]`** | Monospace card displaying live market quote, Bid/Ask, spread, and daily range (defaults to XAUUSD). | `🔄 Refresh`, `📊 Open Trades` |
-| **`/pnl`** | Monospace card displaying live floating net/gross P&L, unrealized R-multiple, estimated fees, realized P&L today, and overall day net P&L. | `📋 View Open Trades`, `🚨 Panic Exit All` |
-| **`/trades`** | Iterates across all currently open trades, showing Entry Price, LTP, Floating P&L, Stop Loss level, Distance to Stop, and True Breakeven price. | `🚨 Market Exit`, `🛡️ Lock True BE`, `🎯 Book 50%` |
-| **`/summary`** | End-of-day or mid-session performance digest: total closed trades, win/loss count, win rate %, net P&L, and net harvested R-multiples. | None |
-| **`/panic`** or **`/killswitch`** | Prompts for confirmation to market-exit all active open positions across MT5 and broker exchanges immediately. | `🛑 YES, CLOSE ALL POSITIONS NOW` |
+| **`/start`**, **`/help`** | Core | Displays available bot commands and the authenticated account profile. |
+| **`/pnl`** | Portfolio | Monospace card with live floating gross/net P&L, unrealized R-multiple, estimated fees, realized P&L today, and overall day net P&L. |
+| **`/trades`** | Portfolio | Lists all currently open positions with Entry, LTP, Floating P&L, SL distance, True Breakeven, and 1-tap inline action buttons. |
+| **`/summary`** | Portfolio | Mid-session or end-of-day digest: closed trades count, win rate %, net P&L, and harvested R. |
+| **`/chart [symbol]`** | Portfolio | Dispatches live chart telemetry / captures MT5 chart screenshot. |
+| **`/gold`** (`/xau`), **`/eth`**, **`/btc`**, **`/us30`**, **`/nas100`** | MT5 Execution | Live quote + 1-tap execution presets (supports `buy`, `sell`, `close`, `[vol]`, `sl=...`, `tp=...`). |
+| **`/trade`**, **`/cockpit`** | MT5 Execution | Multi-asset interactive cockpit with live Bid/Ask, spreads, floating P&L, and 1-tap execution buttons. |
+| **`/pin`**, **`/unpin`** | MT5 Execution | Pins/unpins a live auto-refreshing Price & Position Cockpit card (`TelegramCockpitTickerWorker`). |
+| **`/risk <symbol> <amt>`**, **`/prop`**, **`/drawdown`** | Risk & Prop | Computes exact lot size from risk budget or inspects live Prop Challenge buffers & drawdown floors. |
+| **`/sl <price>`**, **`/tp <price>`**, **`/removetp`** | Position Defense | Modifies Stop Loss / Take Profit on active MT5/FYERS position (bare numeric price also updates SL). |
+| **`/lockbe`** (`/be`, `/breakeven`), **`/close`** | Position Defense | Locks all profitable positions to True Breakeven or closes specified open positions. |
+| **`/autoexecute`**, **`/ladder`**, **`/add`** (`/pyramid`), **`/limit`**, **`/stoporder`** | Execution Tools | Inspects/controls automated scaling ladders, pyramiding add-ons, and pending limit/stop orders. |
+| **`/price [symbol]`** (`/quote`) | Market Data | Displays live market quote, Bid/Ask, spread, and daily range. |
+| **`/alert <symbol> <price>`**, **`/alerts`** | Alerts | Arms a new `PriceAlert` or lists active, snoozed, and armed alerts (sent as standard Telegram message alerts). |
+| **`/news`** (`/goldnews`), **`/newsremind <mins>`**, **`/sessions`** | Macro & Sessions | XAUUSD macro catalyst calendar, lead-time configuration, and live global trading session status. |
+| **`/eod`** (`/eodvoice`, `/eodbrief`) | **Voice Vault / EOD** | Sends today's session recap card (`trades`, `W/L`, `byCurrency` P&L) and opens a prompt to reply with a **Daily EOD Closing Voice Brief** (`EOD_BRIEF`). |
+| **`/coach`** (`/debrief`) | AI Coach | Generates or retrieves today's AI Coach Debrief (verdict, discipline score, strengths, leaks, tomorrow's rule). |
+| **`/ask <question>`** (`/copilot`) | AI Copilot | Queries the conversational "Ask SetupMint" AI Copilot against the trader's live ledger and history. |
+| **`/check`** (`/pretrade`), **`/edge`** (`/leaks`) | AI Analytics | Runs AI pre-trade guardrail checks or unsupervised Edge Mining leak analysis. |
+| **`/snooze [mins]`**, **`/mute [mins]`** | Alert Control | Snoozes active position alerts (breaks on severity escalation) or mutes non-critical alerts. |
+| **`/lock`**, **`/unlock`**, **`/guardrails [on\|off]`** | Discipline Lock | Restricts/enables Telegram trade placement and toggles pre-trade discipline guardrails. |
+| **`/panic`**, **`/killswitch`** | Emergency | Two-step fail-safe market exit flattening ALL open positions across MT5 and FYERS. |
 
 ---
 
-## 4. Inline Action Callbacks & Broker Execution
+## 7. Bot Credentials & Webhook Registration Setup
 
-When a trader taps an inline keyboard button on an alert or command card:
+### 7.1 Generating Bot Credentials
+1. **Create Bot:** Message `@BotFather` on Telegram, send `/newbot`, name your bot (e.g., `MySetupMintBot`), and copy the issued **Telegram Bot Token**.
+2. **Find Chat ID:** Message `@userinfobot` from your personal Telegram account and copy your numeric personal **Chat ID** *(never enter a bot's own ID, which causes Telegram `Forbidden: the bot can't send messages to the bot`)*.
+3. **Save in SetupMint:**
+   - Navigate to **Settings > Telegram & Mobile**.
+   - Enable **Telegram Off-Screen Push Alerts**, enter your **Bot Token** and **Chat ID**, click **Test Link**, and save.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Trader
-    participant Telegram as Telegram App
-    participant API as SetupMint API (/integrations/telegram/webhook)
-    participant Fyers as FYERS Broker API
-
-    Trader->>Telegram: Taps "🚨 Market Exit" button (exit:<tradeId>)
-    Telegram->>API: POST Webhook Update (callback_query)
-    API->>API: 1. Resolve user by telegramChatId
-    API->>Telegram: 2. answerCallbackQuery ("⚡ Sending market exit to FYERS...")
-    API->>Fyers: 3. executeBrokerExit(tradeId, exitQty, isFullClose: true)
-    Fyers-->>API: 200 OK (Filled on Exchange @ ₹LTP)
-    API->>Telegram: 4. editMessageText (Appends confirmation badge to original alert card)
-```
-
-### Supported Callback Actions:
-1. **`exit:<tradeId>` (Market Exit):**
-   - Dispatches a market exit order to FYERS for the trade's active quantity.
-   - Updates the original Telegram message with a green `[✅ EXECUTED MARKET EXIT ON FYERS]` confirmation banner showing traded price and fill timestamp.
-2. **`lock_be:<tradeId>` (Lock True Breakeven):**
-   - Retrieves the trade's `trueBreakevenPrice` from `LiveWatcherService` (which covers entry price + all estimated statutory brokerage, STT, exchange, and GST charges).
-   - Modifies the active resting stop loss order on the broker.
-   - Appends `[🛡️ STOP LOCKED AT TRUE BREAKEVEN]` to the message.
-3. **`book_50:<tradeId>` (Book 50% & Trail BE):**
-   - Submits a market exit for 50% of the open position quantity.
-   - Modifies the resting stop loss order for the remainder to true breakeven.
-   - Appends `[🎯 50% BOOKED & STOP TO BREAKEVEN]` to the message.
-4. **`panic_prompt` & `confirm_panic` (Emergency Killswitch):**
-   - Two-step fail-safe confirmation.
-   - Iterates through all open trades under the user's account and submits immediate market exits to FYERS.
-   - Edits the alert to display `[🚨 EMERGENCY KILLSWITCH COMPLETE - Flattened N positions]`.
+### 7.2 Registering the Two-Way Webhook
+- **Webhook URL:** `https://<api-domain>/api/v1/integrations/telegram/webhook`
+- **One-Click Registration:** Click **Register Webhook** in Settings. SetupMint calls `setWebhook` with `secret_token` and `allowed_updates: ['message', 'callback_query']`.
+- **Polling Fallback:** When running locally without a public HTTPS tunnel, `TelegramPollingService` can poll updates directly.
 
 ---
 
-## 5. Real-Time Alert Event Categories
+## 8. Real-Time Alert Event Categories
 
-Traders can selectively toggle any of the **9 alert event categories** from **Settings > Live Watcher Settings**:
+Traders can selectively toggle alert event categories from **Settings > Telegram & Mobile** (all notifications are dispatched as clean Telegram messages — synthesized audio chime WAV files and soundboards have been removed):
 
 | Event Key | Label in Settings | Description & Trigger Threshold |
 | :--- | :--- | :--- |
-| **`stopThreatCritical`** | Stop Threat: Critical / Breached | Fires when distance between LTP and stop loss narrows to **CRITICAL** (`bufferRatio <= 25%` of initial risk corridor) or **BREACHED** (`<= 0%`). Includes market exit and lock BE buttons. |
-| **`givebackLeaking`** | Profit Giveback: Leaking Radar | Fires when an open winner gives back significant peak MFE (e.g. retreating from +2.5R to +1.2R, crossing the `givebackThresholdPercent` setting). |
-| **`ladderMilestoneReached`** | Scaling Ladder: Milestones | Fires when price hits multi-target scaling ladder steps (Target 1 +1.0R, Target 2 +2.0R, or Runner +3.0R). |
-| **`dailyLossBreached`** | Daily Loss Limit Breached | Fires at 75% warning and 100% hard breach of configured `maxDailyLoss` limit, rendering a visual ASCII progress bar of risk exhausted. |
-| **`nakedPositionWarning`** | Naked Position Warning (Missing SL) | Fires when a position has been active for > 3 minutes with zero resting stop loss order on the broker orderbook. |
-| **`tokenExpiryWarning`** | Broker Daily Token Expiry Warning | Dispatched in the morning (30 minutes prior) if the FYERS daily 24-hour OAuth token has expired or is nearing expiration. |
-| **`tradeOpened`** | Trade Opened (Execution Notification) | Dispatched immediately whenever a new trade is created manually or imported from a live FYERS execution fill. |
-| **`tradeClosed`** | Trade Closed (P&L & Excursion Summary) | Dispatched immediately upon trade exit, reporting Net P&L (₹), Realized R-multiple, Exit Price, and Exit Reason. |
-| **`eodSummaryDigest`** | End of Day Performance Digest | Dispatched automatically at market close (15:35 IST) summarizing day's closed trades, win rate %, and net P&L. |
+| **`stopThreatCritical`** | Stop Threat: Critical / Breached | Fires when distance between LTP and stop loss narrows to **CRITICAL** (`bufferRatio <= 25%`) or **BREACHED** (`<= 0%`). Includes market exit and lock BE buttons. |
+| **`givebackLeaking`** | Profit Giveback: Leaking Radar | Fires when an open winner gives back significant peak MFE (crossing `givebackThresholdPercent` or `CRITICAL_REVERSAL`). |
+| **`ladderMilestoneReached`** | Scaling Ladder & R-Milestones | Fires when price hits multi-target scaling ladder steps (`+1.0R`, `+2.0R`, `+3.0R` runner) with inline execution buttons. |
+| **`dailyLossBreached`** | Daily Loss Limit Breached | Fires at 75% warning and 100% hard breach of configured `maxDailyLoss` limit with an ASCII progress bar. |
+| **`nakedPositionWarning`** | Naked Position Warning (Missing SL) | Fires when an active position has no resting stop loss order. |
+| **`tokenExpiryWarning`** | Broker Daily Token Expiry Warning | Dispatched in the morning if the FYERS daily OAuth token has expired or is nearing expiration. |
+| **`tradeOpened`** | Trade Opened (Execution Notification) | Dispatched immediately when a new trade is opened or synced from broker fills. |
+| **`tradeClosed`** | Trade Closed (P&L & Excursion Summary) | Dispatched upon trade exit with Net P&L, Realized R-multiple, Exit Price, and Exit Reason. |
+| **`eodSummaryDigest`** | End of Day Performance Digest | Automated market-close digest summarizing day's closed trades, win rate %, and net P&L. |
+| **`goldNewsReminder`** | Gold (XAUUSD) Macro News Defense | Multi-stage reminders (`60m`/`15m`/custom) + release result alerts via `GoldNewsAlertWorker`. |
 
 ---
 
-## 6. Message Formatting & Institutional Aesthetics
+## 9. Voice Vault Reflections & Daily EOD Closing Voice Brief
 
-All Telegram messages generated by `TelegramAlertService` adhere to clean, terminal-inspired institutional formatting:
+SetupMint's Telegram bot connects directly to the centralized **Voice Vault (`/voice-notes`)** and **Daily Journal (`/journal`)**:
 
-- **Audible Alerts (`disable_notification: false`):** Strictly audible and vibrating so mobile notifications break through phone sleep mode during active market hours.
-- **Monospace Preformatted Data Cards (`<pre>`):** Metrics (Entry, LTP, P&L, StopLoss, Exposure) are aligned using monospace tables for instant mobile readability without horizontal overflow.
-- **ASCII Progress Bars:** Renders text-based graphical bars for risk depletion and target progress:
-  ```text
-  Daily Risk Exhausted: [████████░░] 80%
-  ```
-- **Timezone Standardization:** All timestamps are formatted explicitly in Indian Standard Time (`Asia/Kolkata` / IST).
-- **Intelligent Deduplication:** Identical alerts are debounced by a 60-second cooldown window (`DEBOUNCE_MS = 60,000 ms`) to prevent notification spam during violent market price oscillations.
+### 9.1 Trade-Linked Voice Reflections
+1. **Direct Reply to Alert:** Replying with a voice note to any trade alert/execution message automatically links the recording to that exact `tradeId`.
+2. **Spontaneous Fallback:** Sending a standalone voice note resolves the latest `OPEN` trade or most recently closed trade within 4 hours (or falls back to a standalone `DAILY` session note).
+3. **Cloudflare R2 + AI Transcription:** Downloads the Telegram audio (`.oga`/`.ogg`), uploads to private Cloudflare R2 as `Attachment` (`category: 'VOICE_NOTE'`), transcribes via `AiVoiceJournalService`, extracts `emotionalState`, `disciplineScore`, `lessonsLearned`, and `identifiedMistakes`, links into `Trade.screenshotIds`, and logs `VOICE_REFLECTION_ATTACHED`.
 
----
-
-## 7. Security & Tenant Privacy
-
-1. **Strict Chat ID Tenant Isolation:** Incoming webhook updates match `liveWatcherSettings.telegramChatId`. An unrecognized Chat ID cannot query trades or execute broker orders and receives an unlinked setup guide.
-2. **Encrypted Storage:** User Telegram Bot Tokens and Chat IDs are stored in MongoDB Atlas within the authenticated `User` document.
-3. **Redacted Logs:** In [`apps/api/src/server.ts`](file:///Users/komal/projects/Trading%20Vault/apps/api/src/server.ts), Telegram bot tokens and webhook payloads are automatically redacted from Pino logs with `[Redacted]`.
-4. **Zero Third-Party Relays:** All communication occurs strictly between SetupMint's dedicated Fastify API server and the official Telegram Bot API (`https://api.telegram.org`). No intermediary webhook proxies or commercial alert services are used.
-
----
-
-## 8. Voice Note Trade Reflections (Audio Journaling)
-
-SetupMint allows traders to record spontaneous **voice note reflections directly to their Telegram bot**, capturing their emotional state, execution thesis, or lessons learned while market memory is completely fresh.
-
-### 8.1 Workflow & Trade Resolution
-1. **Direct Reply to Alert:** If the trader replies directly to any trade alert message or execution notification in Telegram, the system automatically resolves the trade ID from the alert message buttons (`x:<tradeId>:...`) or text body.
-2. **Spontaneous Fallback:** If sent without replying, the system resolves the user's latest `OPEN` trade, or the most recent trade closed within the past 4 hours.
-3. **Audio Ingestion & Cloudflare R2:**
-   - The bot downloads the audio file (`.oga` / `.ogg` / `.mp3`) from Telegram via `getFile`.
-   - Saves the audio buffer directly to private Cloudflare R2 object storage.
-   - Creates an `Attachment` document with category `REVIEW`, mime type `audio/ogg`, and duration text (`🎙️ Voice Reflection (18s) recorded via Telegram`).
-   - Links the attachment ID into `Trade.screenshotIds`.
-   - Appends a timestamped entry to `Trade.psychology.notes` (`[HH:MM IST] 🎙️ Voice Note (18s) recorded via Telegram.`).
-   - Logs an audit entry with action `VOICE_REFLECTION_ATTACHED`.
-4. **Rich Confirmation:** The bot sends an interactive confirmation card with a `🔗 View in SetupMint` button linking directly to `/trades/:tradeId`.
-5. **Web Gallery Experience:**
-   - The **Trade Review Gallery** features a dedicated `Voice Notes` category filter tab.
-   - Glassmorphic audio cards render an integrated HTML5 `<audio>` player with scrubber and play/pause controls.
-   - Voice notes appear alongside chart snapshots in the Trade Drilldown Drawer and Zoom Viewer.
+### 9.2 Daily EOD Closing Voice Brief (`EOD_BRIEF`)
+1. **Triggered via `/eod` or Scheduled Reminder:**
+   - Send `/eod` (or `/eodvoice` / `/eodbrief`) anytime after your final trade, or receive an automated end-of-day prompt from `AiSchedulerWorker` (configurable in **Settings > Telegram & Mobile** with custom time/timezone and `onlyOnTradingDays` option).
+   - The prompt displays today's trade recap (`trades`, `W/L`, currency-isolated `byCurrency` Net P&L) so you can record one closing voice summary of the entire day.
+2. **Trade-Aware Transcription & `DailyJournal` Auto-Fill:**
+   - Replying to the EOD prompt (or recording in `/voice-notes` / `/journal` with phase `EOD_BRIEF`) saves the audio with `recordedPhase: 'EOD_BRIEF'` and `journalDate: 'YYYY-MM-DD'`.
+   - `AiVoiceJournalService` passes today's actual closed trades as context to Gemini so extracted `marketConditions`, `marketBias`, `emotionalState`, `disciplineRating`, `mistakes`, `lessonsLearned`, `nextDayPlan`, and transcript notes automatically populate that day's `DailyJournal` without overwriting existing manual reflections.
+3. **Unified Voice Vault Recognition:**
+   - EOD briefs appear with dedicated `🌙 EOD Brief` badges and filters in **Voice Vault (`/voice-notes`)**, **Journal Calendar (`/journal`)**, and **Weekly Review (`/review/weekly`)** with custom `VoiceAudioPlayer` playback and 1-click retry transcription.
 
 

@@ -1307,13 +1307,91 @@ Historical candle market-data-only fallback source for MAE/MFE excursion analyti
   - `400 INVALID_AUDIO`: If audio buffer or base64 is missing.
 
 ### `POST /api/v1/ai/copilot`
-- **Purpose:** Natural language conversational assistant querying the trader's historical journal ledger, performance curves, setups, and discipline logs.
+- **Purpose:** Natural language conversational assistant ("Ask SetupMint") querying the trader's historical journal ledger, open positions, performance curves, setups, and discipline logs via `AiGatewayService` (Gemini, Ollama, or Local OpenAI-compatible).
+- **Auth:** **Required**.
+
+### `GET /api/v1/ai/copilot/suggestions`
+- **Purpose:** Returns dynamic, account-scoped prompt suggestions personalized to the trader's recent telemetry, open positions, and review queue.
+- **Auth:** **Required**.
 
 ### `POST /api/v1/ai/parse-statement`
 - **Purpose:** Multimodal OCR & document parser ingesting PDF contract notes and mobile trade confirmation screenshots.
+- **Auth:** **Required**.
 
 ### `GET /api/v1/ai/edge-mining`
-- **Purpose:** Unsupervised clustering and statistical discovery of hidden strategy edges and execution leaks.
+- **Purpose:** Unsupervised clustering and statistical discovery of hidden strategy edges and execution leaks across the active `AccountScope`.
+- **Auth:** **Required**.
+
+### Additional AI & Coach Endpoints Across Route Groups
+- `GET / POST /api/v1/dashboard/ai-briefing` — Retrieve or generate the Daily AI Morning Briefing.
+- `GET / POST /api/v1/journal/:date/ai-debrief` — Retrieve or generate the Daily AI Coach Debrief for `YYYY-MM-DD`.
+- `GET / POST /api/v1/review/weekly/:week/ai-summary` — Retrieve or generate 1-click AI Weekly Review focus rule & reflection autofill.
+- `POST /api/v1/trades/:id/ai-analysis` & `POST /api/v1/trades/:id/ai-apply` — Multimodal per-trade chart & thesis analyzer with 1-click form auto-fill and strategy/variant assignment.
+- `POST /api/v1/trades/bulk-ai-analyze` — Batch AI analysis across selected trade IDs.
+- `POST /api/v1/analytics/ai-audit` — Quantitative Desk Advisor multi-tab performance audit.
+- `POST /api/v1/settings/test-gemini`, `GET /api/v1/settings/ai-quota`, `PATCH /api/v1/settings/ai-quota-limits` — Live Gemini API verification and daily AI request/token/rate-limit telemetry.
+
+---
+
+## 17. Voice Vault & Daily EOD Closing Voice Brief (`/api/v1/voice-notes`)
+
+Centralized management of trade-linked voice reflections (`POST_TRADE`, `PRE_TRADE`, `IN_TRADE`), standalone daily audio notes (`DAILY`), and **End-of-Day Closing Voice Briefs** (`EOD_BRIEF`).
+
+### `GET /api/v1/voice-notes`
+- **Purpose:** List voice note attachments for the authenticated user within the active `AccountScope`, enriched with linked trade metadata, summary counters, and currency-isolated `eodSummary` (covering `eodBriefCount`, `streakDays`, `todayCovered`, and `byCurrency` breakdowns).
+- **Auth:** **Required**.
+- **Query Parameters:** `scope`, `accountId`, `accountType`, `firmKey`, `search`, `phase` (`PRE_TRADE` | `IN_TRADE` | `POST_TRADE` | `DAILY` | `EOD_BRIEF`), `source` (`TELEGRAM` | `WEB_MIC` | `UPLOAD`), `pinnedOnly`, `linkedOnly` (`linked` | `unlinked`), `tradeId`, `journalDate` (`YYYY-MM-DD`), `startDate`, `endDate`, `page`, `limit`.
+
+### `POST /api/v1/voice-notes`
+- **Purpose:** Upload a voice note recording (Web Mic recording or audio file via `multipart/form-data` or base64 JSON), persist audio to private Cloudflare R2 (`category: 'VOICE_NOTE'`), transcribe via `AiVoiceJournalService`, and link to a trade or auto-fill `DailyJournal` when `recordedPhase === 'EOD_BRIEF'` (using trade-aware day context).
+- **Auth:** **Required**.
+
+### `PATCH /api/v1/voice-notes/:id`
+- **Purpose:** Update voice note metadata (`title`, `tags`, `isPinned`, `recordedPhase`, `tradeId` linking/unlinking, `journalDate`, `caption`).
+- **Auth:** **Required**.
+
+### `POST /api/v1/voice-notes/:id/retry-transcribe`
+- **Purpose:** Re-run AI transcription and structured reflection extraction (`emotionalState`, `disciplineScore`, `marketConditions`, `marketBias`, `lessonsLearned`, `nextDayPlan`, `identifiedMistakes`) for a previously saved audio recording in Cloudflare R2.
+- **Auth:** **Required**.
+
+### `DELETE /api/v1/voice-notes/:id`
+- **Purpose:** Delete voice note attachment from Cloudflare R2 and MongoDB, cleaning up references in `Trade.screenshotIds`.
+- **Auth:** **Required**.
+
+---
+
+## 18. Apple CarPlay / Siri Shortcuts (`/api/v1/carplay`)
+
+Hands-free spoken briefings and trade actions authenticated via per-user CarPlay token (or session cookie for setup):
+- `GET /api/v1/carplay/price` — Spoken live price quote for a symbol.
+- `GET /api/v1/carplay/trades` — Spoken summary of active open positions and floating P&L.
+- `GET /api/v1/carplay/briefing` — Full hands-free market & portfolio voice briefing.
+- `GET /api/v1/carplay/active-symbols` — List active/open symbols for Siri Shortcuts menus.
+- `GET / POST /api/v1/carplay/action` — Execute a guarded hands-free action (e.g. Lock Breakeven, Close Position).
+- `GET /api/v1/carplay/setup` *(Auth required)* — Retrieve personal Siri Shortcut URLs and setup metadata.
+- `POST /api/v1/carplay/regenerate-token` *(Auth required)* — Rotate the CarPlay bearer token.
+
+---
+
+## 19. Armed Price Alerts (`/api/v1/price-alerts`) & Exchange Holidays (`/api/v1/holidays`)
+
+### Armed Price Alerts (`/api/v1/price-alerts`)
+- `GET /api/v1/price-alerts` — List active (`ARMED`) and triggered price alerts for the authenticated user.
+- `POST /api/v1/price-alerts` — Arm a new price alert (`symbol`, `targetPrice`, `condition`: `CROSSES_ABOVE` | `CROSSES_BELOW` | `TOUCH_EXACT`, `isRecurring`, `note`). Triggered by `LiveExecutionWorker` via Telegram message notifications.
+- `DELETE /api/v1/price-alerts/:id` — Cancel/remove an armed price alert.
+
+### Exchange Holidays (`/api/v1/holidays`)
+- `GET /api/v1/holidays` — Query stored exchange holidays (`NSE`, `BSE`, `MCX`) by year/exchange.
+- `POST /api/v1/holidays/sync` *(Auth required)* — Sync official exchange holiday schedules.
+- `POST /api/v1/holidays` *(Auth required)* — Upsert a custom holiday or special trading session (e.g. Diwali Muhurat).
+
+---
+
+## 20. Additional Live, MT5 & Advanced Analytics Endpoints
+- **Live SSE & Execution (`/api/v1/trades`):** `GET /live/stream` (SSE tick stream), `GET /live/quotes`, `POST /:id/live-pulse`, `GET / PUT /:id/ladder-rules`, `POST /:id/mt5-capture-screenshot`, `POST /:id/auto-classify`, `POST /auto-classify-batch`.
+- **MT5 / Elefin Bridge (`/api/v1/integrations/mt5`):** `POST /api/v1/integrations/mt5/webhook` (execution sync + command polling for `Mt5Command`), `POST /api/v1/integrations/mt5/screenshot` (terminal chart upload).
+- **Extended Analytics (`/api/v1/analytics`):** `GET /pyramiding`, `GET /sizing`, `GET /killzones`, `GET /news-impact`, `GET /summary`.
+- **Settings Utilities (`/api/v1/settings`):** `POST /test-gold-news-result-alert`, `POST /test-session-alert`, `POST /sample-alert`, `POST /run-backup`.
 
 
 

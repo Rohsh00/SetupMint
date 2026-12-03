@@ -15,7 +15,6 @@ import { hashSessionToken } from '../src/middleware/auth.js';
 import { TelegramAlertService, DEFAULT_FOREX_PRESETS } from '../src/services/telegram-alert.service.js';
 import { Mt5CommandService } from '../src/services/mt5-command.service.js';
 import { TelegramCockpitTickerWorker } from '../src/services/telegram-cockpit-ticker.service.js';
-import { AudioChimeService } from '../src/services/audio-chime.service.js';
 import { LiveExecutionWorker } from '../src/services/live-execution-worker.service.js';
 import { LiveWatcherService } from '../src/services/live-watcher.service.js';
 
@@ -30,7 +29,6 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
   const pinnedMessages: any[] = [];
   const unpinnedMessages: any[] = [];
   const editedMessages: any[] = [];
-  const sentAudios: any[] = [];
 
   beforeAll(async () => {
     await connectDatabase();
@@ -50,18 +48,6 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
           chat_id: (init.body as any).get('chat_id'),
           reply_markup: (init.body as any).get('reply_markup') ? JSON.parse(String((init.body as any).get('reply_markup'))) : undefined,
         };
-      }
-
-      if (urlStr.includes('/sendAudio')) {
-        sentAudios.push(body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            ok: true,
-            result: { message_id: 99900 + sentAudios.length, title: body.title },
-          }),
-        } as any;
       }
 
       if (urlStr.includes('/sendMessage')) {
@@ -1777,10 +1763,10 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
     await Mt5Command.deleteMany({ ticket: { $in: [909091, 909092] } });
   });
 
-  // 45. R-Multiple Milestones: Audio chime and 1-tap tactical buttons on +1.0R
-  it('Scenario 45: evaluateRMilestones dispatches audio chime and tactical buttons on +1.0R', async () => {
+  // 45. R-Multiple Milestones: Alert and 1-tap tactical buttons on +1.0R
+  it('Scenario 45: evaluateRMilestones dispatches milestone alert and tactical buttons on +1.0R', async () => {
     await Trade.deleteMany({ userId: testUser._id, status: 'OPEN' });
-    sentAudios.length = 0;
+    sentMessages.length = 0;
 
     // Entry 2650.00, SL 2646.00 -> 1R = 4.0 pts. At 2654.50, gain is +4.5 pts = +1.12R (> 1.0R)
     Mt5CommandService.recordQuote(testAccount._id, { symbol: 'XAUUSD', ltp: 2654.50, bid: 2654.30, ask: 2654.70, timestamp: new Date() });
@@ -1803,15 +1789,14 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
 
     await TelegramAlertService.evaluateRMilestones(testUser);
 
-    expect(sentAudios.length).toBeGreaterThanOrEqual(1);
-    const audioMsg = sentAudios[sentAudios.length - 1];
-    expect(audioMsg.title).toContain('+1.0R');
-    expect(audioMsg.caption).toContain('R-MULTIPLE MILESTONE HIT: +1.0R');
-    expect(audioMsg.caption).toContain('Symbol      : XAUUSD (LONG)');
-    expect(audioMsg.caption).toContain('Volume      : 0.04 Lots');
+    expect(sentMessages.length).toBeGreaterThanOrEqual(1);
+    const milestoneMsg = sentMessages[sentMessages.length - 1];
+    expect(milestoneMsg.text).toContain('R-MULTIPLE MILESTONE HIT: +1.0R');
+    expect(milestoneMsg.text).toContain('Symbol      : XAUUSD (LONG)');
+    expect(milestoneMsg.text).toContain('Volume      : 0.04 Lots');
 
     // Check attached 1-tap tactical buttons
-    const buttons = audioMsg.reply_markup.inline_keyboard.flat();
+    const buttons = milestoneMsg.reply_markup.inline_keyboard.flat();
     expect(buttons.some((b: any) => b.callback_data === 'defense_truebe:XAUUSD')).toBe(true);
     expect(buttons.some((b: any) => b.callback_data === 'pyramid_add:XAUUSD:0.02')).toBe(true);
     expect(buttons.some((b: any) => b.callback_data === 'harvest_pct:XAUUSD:50')).toBe(true);
@@ -1822,10 +1807,10 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
     await Trade.deleteOne({ _id: trade._id });
   });
 
-  // 46. R-Multiple Milestones: Hysteresis prevents duplicate audio alerts on same tier
-  it('Scenario 46: Hysteresis prevents duplicate audio alerts when hovering around milestone', async () => {
+  // 46. R-Multiple Milestones: Hysteresis prevents duplicate alerts on same tier
+  it('Scenario 46: Hysteresis prevents duplicate alerts when hovering around milestone', async () => {
     await Trade.deleteMany({ userId: testUser._id, status: 'OPEN' });
-    sentAudios.length = 0;
+    sentMessages.length = 0;
 
     Mt5CommandService.recordQuote(testAccount._id, { symbol: 'XAUUSD', ltp: 2654.50, bid: 2654.30, ask: 2654.70, timestamp: new Date() });
 
@@ -1847,12 +1832,12 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
 
     // First evaluation triggers 1.0R alert
     await TelegramAlertService.evaluateRMilestones(testUser);
-    expect(sentAudios.length).toBe(1);
+    expect(sentMessages.length).toBe(1);
 
     // Second evaluation at same or slight tick fluctuation must NOT trigger duplicate alert
     Mt5CommandService.recordQuote(testAccount._id, { symbol: 'XAUUSD', ltp: 2654.80, bid: 2654.60, ask: 2655.00, timestamp: new Date() });
     await TelegramAlertService.evaluateRMilestones(testUser);
-    expect(sentAudios.length).toBe(1); // Still exactly 1! Zero spamming!
+    expect(sentMessages.length).toBe(1); // Still exactly 1! Zero spamming!
 
     await Trade.deleteOne({ _id: trade._id });
   });
@@ -1860,7 +1845,7 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
   // 47. R-Multiple Milestones: Advancing to +2.0R triggers second tier alert with trail button
   it('Scenario 47: Advancing to +2.0R triggers second-tier milestone alert with Trail SL button', async () => {
     await Trade.deleteMany({ userId: testUser._id, status: 'OPEN' });
-    sentAudios.length = 0;
+    sentMessages.length = 0;
 
     const trade = await Trade.create({
       userId: testUser._id,
@@ -1882,10 +1867,9 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
     Mt5CommandService.recordQuote(testAccount._id, { symbol: 'XAUUSD', ltp: 2658.50, bid: 2658.30, ask: 2658.70, timestamp: new Date() });
     await TelegramAlertService.evaluateRMilestones(testUser);
 
-    expect(sentAudios.length).toBe(1);
-    const msg = sentAudios[0];
-    expect(msg.title).toContain('+2.0R');
-    expect(msg.caption).toContain('R-MULTIPLE MILESTONE HIT: +2.0R');
+    expect(sentMessages.length).toBe(1);
+    const msg = sentMessages[0];
+    expect(msg.text).toContain('R-MULTIPLE MILESTONE HIT: +2.0R');
 
     const buttons = msg.reply_markup.inline_keyboard.flat();
     expect(buttons.some((b: any) => b.callback_data === 'defense_trail_r:XAUUSD:1.0')).toBe(true);
@@ -1895,25 +1879,6 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
     expect(updated?.tags).toContain('R_MILESTONE_2.0');
 
     await Trade.deleteOne({ _id: trade._id });
-  });
-
-  // 48. Audio Synthesizer: AudioChimeService generates valid 16-bit PCM RIFF WAV buffer
-  it('Scenario 48: AudioChimeService generates valid 16-bit PCM RIFF WAV audio buffer with correct magic bytes', () => {
-    const chime1 = AudioChimeService.getMilestoneChime(1.0);
-    const chime3 = AudioChimeService.getMilestoneChime(3.0);
-
-    expect(chime1).toBeInstanceOf(Buffer);
-    expect(chime3).toBeInstanceOf(Buffer);
-
-    // RIFF header validation
-    expect(chime1.toString('ascii', 0, 4)).toBe('RIFF');
-    expect(chime1.toString('ascii', 8, 12)).toBe('WAVE');
-    expect(chime1.toString('ascii', 12, 16)).toBe('fmt ');
-    expect(chime1.toString('ascii', 36, 40)).toBe('data');
-
-    // Non-trivial audio content (size > 10KB)
-    expect(chime1.length).toBeGreaterThan(10000);
-    expect(chime3.length).toBeGreaterThan(15000);
   });
 
   // 49. Live Cockpit Deep Lot Sizing: Clicking BUY Gold opens Deep Sizing & Lot Options Report
@@ -2946,24 +2911,9 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
     }
   });
 
-  // 62. Differentiated Audio Chimes & Price Alert System
-  it('Scenario 62: AudioChimeService generates distinct chimes, /alert arms radar, /alerts lists, and evaluateArmedPriceAlerts triggers', async () => {
-    // 1. Verify all 6 unique audio profiles generate valid WAV buffers with correct magic headers
-    const priceAlertWav = AudioChimeService.getPriceAlertChime();
-    const orderExecWav = AudioChimeService.getOrderExecutedChime();
-    const tradeClosedWav = AudioChimeService.getTradeClosedChime();
-    const stopThreatWav = AudioChimeService.getStopThreatChime();
-    const givebackWav = AudioChimeService.getGivebackChime();
-    const newsWav = AudioChimeService.getNewsAlertChime();
-
-    for (const buf of [priceAlertWav, orderExecWav, tradeClosedWav, stopThreatWav, givebackWav, newsWav]) {
-      expect(Buffer.isBuffer(buf)).toBe(true);
-      expect(buf.length).toBeGreaterThan(44);
-      expect(buf.toString('ascii', 0, 4)).toBe('RIFF');
-      expect(buf.toString('ascii', 8, 12)).toBe('WAVE');
-    }
-
-    // 2. Mock Mt5 live quote for XAUUSD at 2680.00
+  // 62. Price Alert System
+  it('Scenario 62: /alert arms radar, /alerts lists, and evaluateArmedPriceAlerts triggers', async () => {
+    // 1. Mock Mt5 live quote for XAUUSD at 2680.00
     Mt5CommandService.recordQuote(testAccount._id, {
       symbol: 'XAUUSD',
       bid: 2679.80,
@@ -2971,15 +2921,9 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
       ltp: 2680.00,
     });
 
-    const sentAudios: any[] = [];
-    const origSendAudio = TelegramAlertService.sendAudio;
-    (TelegramAlertService as any).sendAudio = async (t: any, c: any, b: any, title: any, cap: any, btns: any) => {
-      sentAudios.push({ title, cap, btns, bufLen: b?.length });
-      return { message_id: Date.now() };
-    };
-
     try {
-      // 3. User sends /alert XAU 2685.50
+      // 2. User sends /alert XAU 2685.50
+      sentMessages.length = 0;
       await TelegramAlertService.handleSetPriceAlertCommand(testUser, botToken, chatId, ['XAU', '2685.50']);
 
       const armed = await PriceAlert.find({ userId: testUser._id, status: 'ARMED' });
@@ -2987,17 +2931,17 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
       expect(armed[0].symbol).toBe('XAUUSD');
       expect(armed[0].targetPrice).toBe(2685.50);
       expect(armed[0].condition).toBe('CROSSES_ABOVE');
-      expect(sentAudios.length).toBe(1);
-      expect(sentAudios[0].title).toContain('Alert Armed: XAUUSD');
+      expect(sentMessages.length).toBe(1);
+      expect(sentMessages[0].text).toContain('PRICE ALERT ARMED');
 
-      // 4. Test /alerts listing
+      // 3. Test /alerts listing
       sentMessages.length = 0;
       await (TelegramAlertService as any).handleAlertsListCommand(testUser, botToken, chatId);
       expect(sentMessages.length).toBe(1);
       expect(sentMessages[0].text).toContain('ARMED PRICE ALERTS');
       expect(sentMessages[0].text).toContain('2685.50');
 
-      // 5. Price does NOT trigger yet at 2682.00
+      // 4. Price does NOT trigger yet at 2682.00
       Mt5CommandService.recordQuote(testAccount._id, {
         symbol: 'XAUUSD',
         bid: 2681.80,
@@ -3007,7 +2951,8 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
       let triggered = await TelegramAlertService.evaluateArmedPriceAlerts();
       expect(triggered).toBe(0);
 
-      // 6. Price reaches 2685.60 -> evaluateArmedPriceAlerts triggers alert!
+      // 5. Price reaches 2685.60 -> evaluateArmedPriceAlerts triggers alert!
+      sentMessages.length = 0;
       Mt5CommandService.recordQuote(testAccount._id, {
         symbol: 'XAUUSD',
         bid: 2685.40,
@@ -3020,10 +2965,10 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
       const triggeredAlert = await PriceAlert.findById(armed[0]._id);
       expect(triggeredAlert?.status).toBe('TRIGGERED');
       expect(triggeredAlert?.triggeredPrice).toBe(2685.60);
-      expect(sentAudios.length).toBe(2);
-      expect(sentAudios[1].title).toContain('Price Alert: XAUUSD');
+      expect(sentMessages.length).toBe(1);
+      expect(sentMessages[0].text).toContain('PRICE ALERT TRIGGERED: XAUUSD');
 
-      // 7. Test cancellation callback
+      // 6. Test cancellation callback
       const alertToCancel = await PriceAlert.create({
         userId: testUser._id,
         symbol: 'ETHUSD',
@@ -3041,7 +2986,6 @@ describe('Telegram MT5 Forex & Risk Management Integration Tests', { timeout: 30
       const cancelled = await PriceAlert.findById(alertToCancel._id);
       expect(cancelled?.status).toBe('CANCELLED');
     } finally {
-      (TelegramAlertService as any).sendAudio = origSendAudio;
       await PriceAlert.deleteMany({ userId: testUser._id });
     }
   });

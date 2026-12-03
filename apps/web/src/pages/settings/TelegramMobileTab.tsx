@@ -32,7 +32,6 @@ import DirectionsCarRounded from '@mui/icons-material/DirectionsCarRounded';
 import SyncRounded from '@mui/icons-material/SyncRounded';
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRounded from '@mui/icons-material/ExpandLessRounded';
-import { soundEngine } from '../../lib/sound-engine.js';
 
 export interface TelegramMobileTabProps {
   telegramAlertsEnabled: boolean;
@@ -589,183 +588,120 @@ export function TelegramMobileTab({
 
           <Grid container spacing={1.5}>
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.stopThreatCritical !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, stopThreatCritical: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🚨 Critical Stop Threats (&lt;25% Runway)</Typography>}
-                />
-                <Tooltip title="Audition Stop Threat Siren" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playStopThreat()} sx={{ color: 'error.main', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.stopThreatCritical !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, stopThreatCritical: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🚨 Critical Stop Threats (&lt;25% Runway)</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.givebackLeaking !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, givebackLeaking: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600 }}>⚠️ Profit Giveback Reversals (&gt;35% Leak)</Typography>}
-                />
-                <Tooltip title="Audition Giveback Chime" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playGivebackAlert()} sx={{ color: 'warning.main', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.givebackLeaking !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, givebackLeaking: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600 }}>⚠️ Profit Giveback Reversals (&gt;35% Leak)</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.dailyLossBreached !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, dailyLossBreached: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🛑 Daily Loss Limit Breached</Typography>}
-                />
-                <Tooltip title="Audition Loss Horn" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playDailyLossAlert()} sx={{ color: 'error.main', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.dailyLossBreached !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, dailyLossBreached: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🛑 Daily Loss Limit Breached</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.ladderMilestoneReached !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, ladderMilestoneReached: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🎯 RR Milestones (1:1, 1:2...) & Targets</Typography>}
-                />
-                <Tooltip title="Audition Target Chime (Dispatched for every RR whether auto-exec is armed or manual)" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playTargetHit()} sx={{ color: 'success.main', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.ladderMilestoneReached !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, ladderMilestoneReached: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🎯 RR Milestones (1:1, 1:2...) &amp; Targets</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.tradeOpened !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, tradeOpened: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🚀 Trade Opened &amp; Risk Sizing</Typography>}
-                />
-                <Tooltip title="Audition Trade Fill" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playOrderExecuted()} sx={{ color: 'primary.main', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.tradeOpened !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, tradeOpened: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🚀 Trade Opened &amp; Risk Sizing</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.tradeClosed !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, tradeClosed: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🏁 Trade Closed &amp; Excursion Summary</Typography>}
-                />
-                <Tooltip title="Audition Resolution Bell" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playTradeClosed()} sx={{ color: 'secondary.main', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.tradeClosed !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, tradeClosed: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600 }}>🏁 Trade Closed &amp; Excursion Summary</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.goldNewsReminder !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, goldNewsReminder: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#EAB308' }}>👑 Gold Catalyst News Reminder</Typography>}
-                />
-                <Tooltip title="Audition Gold News Horn" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playNewsAlert()} sx={{ color: '#EAB308', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.goldNewsReminder !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, goldNewsReminder: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#EAB308' }}>👑 Gold Catalyst News Reminder</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.goldNewsResultAlert !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, goldNewsResultAlert: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#10B981' }}>⚡ Post-News Result Flash</Typography>}
-                />
-                <Tooltip title="Audition Result Flash" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playNewsAlert()} sx={{ color: '#10B981', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.goldNewsResultAlert !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, goldNewsResultAlert: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#10B981' }}>⚡ Post-News Result Flash</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pr: 0.5 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={telegramAlertEvents.sessionTransition !== false}
-                      onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, sessionTransition: e.target.checked })}
-                    />
-                  }
-                  label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#3B82F6' }}>🔔 Market Session Transitions</Typography>}
-                />
-                <Tooltip title="Audition Session Chime" arrow>
-                  <IconButton size="small" onClick={() => soundEngine.playPriceAlert()} sx={{ color: '#3B82F6', p: 0.5 }}>
-                    <VolumeUpRounded sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={telegramAlertEvents.sessionTransition !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, sessionTransition: e.target.checked })}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#3B82F6' }}>🔔 Market Session Transitions</Typography>}
+              />
             </Grid>
 
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>

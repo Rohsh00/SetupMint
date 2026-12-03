@@ -24,7 +24,6 @@ import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
 import { ILiveWatcherSummary, ILiveDataHealth } from '@tradevault/shared';
 import { api } from '../../../lib/api.js';
-import { soundEngine } from '../../../lib/sound-engine.js';
 import { notificationService } from '../../../lib/notification-service.js';
 import TextField from '@mui/material/TextField';
 import { useAccountScope } from '../../../context/AccountScopeContext.js';
@@ -77,7 +76,6 @@ export function PanicKillSwitchDialog({
   const handleExecuteKillSwitch = async () => {
     if (isExecuting) return;
     setIsExecuting(true);
-    soundEngine.playKillSwitch();
 
     const newMap: Record<string, 'PENDING' | 'DONE' | 'ERROR'> = {};
     positions.forEach((p) => {

@@ -66,8 +66,6 @@ import LayersRoundedIcon from '@mui/icons-material/LayersRounded';
 import SwapVertRoundedIcon from '@mui/icons-material/SwapVertRounded';
 import LinearScaleRoundedIcon from '@mui/icons-material/LinearScaleRounded';
 
-import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded';
-import VolumeOffRoundedIcon from '@mui/icons-material/VolumeOffRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import NotificationsOffRoundedIcon from '@mui/icons-material/NotificationsOffRounded';
 import DangerousRoundedIcon from '@mui/icons-material/DangerousRounded';
@@ -92,7 +90,6 @@ import { PanicKillSwitchDialog } from './PanicKillSwitchDialog.js';
 import { LiveAlertCenterDialog } from './LiveAlertCenterDialog.js';
 import { HotkeyCheatSheetDialog } from './HotkeyCheatSheetDialog.js';
 import { LiveWatcherDisplaySettingsModal } from './LiveWatcherDisplaySettingsModal.js';
-import { soundEngine } from '../../../lib/sound-engine.js';
 import { notificationService } from '../../../lib/notification-service.js';
 import { useAuth } from '../../../context/AuthContext.js';
 import { useAccountScope, useAccountCapabilities } from '../../../context/AccountScopeContext.js';
@@ -298,13 +295,7 @@ export function LiveOpenTradeWatcher({
     return saved !== null ? Number(saved) : (user?.liveWatcherSettings?.defaultRefreshIntervalSec ?? 5);
   });
 
-  // Sound & notification state
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
-    if (user?.liveWatcherSettings?.soundAlertsEnabled !== undefined) {
-      return user.liveWatcherSettings.soundAlertsEnabled;
-    }
-    return soundEngine.isEnabled();
-  });
+  // Notification state
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => notificationService.getPermission() === 'granted');
   const [killSwitchOpen, setKillSwitchOpen] = useState<boolean>(false);
   const [maxDailyLoss] = useState<number>(() => {
@@ -314,7 +305,6 @@ export function LiveOpenTradeWatcher({
 
   // IST Clock & MIS countdown ticker
   const [istInfo, setIstInfo] = useState(() => getIstInfo());
-  const lastThreatAudioTimeRef = useRef<number>(0);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -363,14 +353,6 @@ export function LiveOpenTradeWatcher({
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState<string>('');
   const [politeAnnouncement, setPoliteAnnouncement] = useState<string>('');
   const lastThreatAnnouncedRef = useRef<Record<string, StopThreatLevel>>({});
-
-  const handleToggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    soundEngine.setEnabled(next);
-    if (next) soundEngine.playAutoExecuted();
-    toast.info(next ? '🔊 Audio alerts enabled' : '🔇 Audio alerts muted');
-  };
 
   const handleToggleNotifications = async () => {
     if (!notificationService.isSupported()) {
@@ -485,7 +467,6 @@ export function LiveOpenTradeWatcher({
         securedCount++;
       }
 
-      soundEngine.playTargetHit();
       if (securedCount > 0) {
         toast.success(
           `🛡️ De-Risk Complete: Secured ${securedCount} position${securedCount > 1 ? 's' : ''} to True Breakeven (+fees protected)${canBroker ? ' on FYERS' : ' in Journal'}!`
@@ -1237,7 +1218,6 @@ export function LiveOpenTradeWatcher({
           })
           .then(() => {
             const brokerName = pos.isMt5 ? 'MT5' : 'FYERS';
-            soundEngine.playTargetHit();
             notificationService.sendNotification(`⚡ ${brokerName} Target Met: ${pos.symbol}`, {
               body: `Hit ${step.name} @ ${currSym}${pos.currentLtp}! Exited ${exitQty} units.`,
             });
@@ -1305,7 +1285,6 @@ export function LiveOpenTradeWatcher({
               })
               .then(() => {
                 const brokerName = pos.isMt5 ? 'MT5' : 'FYERS';
-                soundEngine.playAutoExecuted();
                 notificationService.sendNotification(`⚡ ${brokerName} Dynamic SL Trailed: ${pos.symbol}`, {
                   body: `Ratcheted Stop Loss to ${currSym}${dynEval.newStopPrice} (${dynEval.reason})`,
                 });
@@ -1351,7 +1330,6 @@ export function LiveOpenTradeWatcher({
                 idempotencyKey: `${pos.tradeId}_gb_exit_${Date.now()}`,
               })
               .then(() => {
-                soundEngine.playGivebackAlert();
                 notificationService.sendNotification(`🛡️ ${brokerName} Giveback Auto-Exit: ${pos.symbol}`, {
                   body: `Closed runner position at ${currSym}${pos.currentLtp}! (${gbEval.reason})`,
                 });
@@ -1390,7 +1368,6 @@ export function LiveOpenTradeWatcher({
               idempotencyKey: `${pos.tradeId}_mis_exit_${Date.now()}`,
             })
             .then(() => {
-              soundEngine.playKillSwitch();
               notificationService.sendNotification(`⏱️ MIS Square-Off: ${pos.symbol}`, {
                 body: `Auto-exited at 15:14 IST to avoid broker penalty charges.`,
               });
@@ -1401,15 +1378,6 @@ export function LiveOpenTradeWatcher({
             .catch((err: any) => {
               executedAutoTriggersRef.current.delete(misKey);
             });
-        }
-      }
-
-      // 5. Auditory Warning for Critical Stop Loss Threat
-      if (pos.stopThreatLevel === 'CRITICAL' || pos.stopThreatLevel === 'BREACHED') {
-        const nowMs = Date.now();
-        if (nowMs - lastThreatAudioTimeRef.current > 30000) {
-          lastThreatAudioTimeRef.current = nowMs;
-          soundEngine.playStopThreat();
         }
       }
     }
@@ -2309,23 +2277,6 @@ export function LiveOpenTradeWatcher({
                 localStorage.setItem('tv_require_hold_confirm', String(next));
                 toast.info(next ? '🛡️ Hold-to-Confirm Armed (600ms safety ring)' : 'Hold-to-Confirm Disabled');
               }}
-            />
-          </Box>
-
-          {/* Audio Alert Chimes */}
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, py: 0.75 }}>
-            <Box>
-              <Typography variant="body2" sx={{ fontSize: '0.75rem', fontWeight: 700 }}>
-                Audio Alert Chimes
-              </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.62rem', display: 'block' }}>
-                Sounds on target and stop alerts
-              </Typography>
-            </Box>
-            <Switch
-              size="small"
-              checked={soundEnabled}
-              onChange={handleToggleSound}
             />
           </Box>
 

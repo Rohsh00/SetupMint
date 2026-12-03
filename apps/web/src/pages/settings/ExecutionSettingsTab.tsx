@@ -24,7 +24,6 @@ import FlashOnRounded from '@mui/icons-material/FlashOnRounded';
 import SpeedRounded from '@mui/icons-material/SpeedRounded';
 import ScienceRounded from '@mui/icons-material/ScienceRounded';
 import CloudSyncRounded from '@mui/icons-material/CloudSyncRounded';
-import VolumeUpRounded from '@mui/icons-material/VolumeUpRounded';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import ShieldRounded from '@mui/icons-material/ShieldRounded';
 import SecurityRounded from '@mui/icons-material/SecurityRounded';
@@ -40,7 +39,6 @@ import ShowChartRounded from '@mui/icons-material/ShowChartRounded';
 import NotificationsActiveRounded from '@mui/icons-material/NotificationsActiveRounded';
 import AddCircleOutlineRounded from '@mui/icons-material/AddCircleOutlineRounded';
 import { formatCurrency } from '../../lib/utils.js';
-import { soundEngine } from '../../lib/sound-engine.js';
 
 export interface ExecutionSettingsTabProps {
   settingsCurrency: string;
@@ -1602,83 +1600,23 @@ export function ExecutionSettingsTab({
             </Grid>
           </Grid>
 
-          {/* Scalper Hotkeys & Audio Soundboard */}
+          {/* Scalper Hotkeys */}
           <Box sx={{ p: 2, borderRadius: 2, bgcolor: alpha(muiTheme.palette.primary.main, 0.03), border: `1px solid ${alpha(muiTheme.palette.primary.main, 0.1)}` }}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <Box>
                 <Typography variant="subtitle2" sx={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <VolumeUpRounded sx={{ color: 'primary.main', fontSize: 18 }} />
-                  Tactical Ergonomics, Hotkeys & Audio Profiles
+                  <SpeedRounded sx={{ color: 'primary.main', fontSize: 18 }} />
+                  Tactical Ergonomics &amp; Scalper Hotkeys
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   [B] Lock True BE • [Space] 50% Quick Exit • [K] Panic Kill Switch
                 </Typography>
               </Box>
-              <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 700 }}>Hotkeys</Typography>
-                  <Switch checked={scalperHotkeysEnabled} onChange={(e) => setScalperHotkeysEnabled(e.target.checked)} size="small" />
-                </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 700 }}>Audio</Typography>
-                  <Switch checked={soundAlertsEnabled} onChange={(e) => setSoundAlertsEnabled(e.target.checked)} size="small" />
-                </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>Hotkeys</Typography>
+                <Switch checked={scalperHotkeysEnabled} onChange={(e) => setScalperHotkeysEnabled(e.target.checked)} size="small" />
               </Box>
             </Box>
-
-            <Grid container spacing={1}>
-              <Grid size={{ xs: 6, sm: 3 }}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  fullWidth
-                  onClick={() => soundEngine.playPriceAlert()}
-                  startIcon={<VolumeUpRounded sx={{ fontSize: 14 }} />}
-                  sx={{ fontSize: '0.72rem', py: 0.5, textTransform: 'none', justifyContent: 'flex-start' }}
-                >
-                  🔔 Alert Chime
-                </Button>
-              </Grid>
-              <Grid size={{ xs: 6, sm: 3 }}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  fullWidth
-                  color="success"
-                  onClick={() => soundEngine.playTargetHit()}
-                  startIcon={<VolumeUpRounded sx={{ fontSize: 14 }} />}
-                  sx={{ fontSize: '0.72rem', py: 0.5, textTransform: 'none', justifyContent: 'flex-start' }}
-                >
-                  🎯 Target Hit
-                </Button>
-              </Grid>
-              <Grid size={{ xs: 6, sm: 3 }}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  fullWidth
-                  color="info"
-                  onClick={() => soundEngine.playOrderExecuted()}
-                  startIcon={<VolumeUpRounded sx={{ fontSize: 14 }} />}
-                  sx={{ fontSize: '0.72rem', py: 0.5, textTransform: 'none', justifyContent: 'flex-start' }}
-                >
-                  ⚡ Order Filled
-                </Button>
-              </Grid>
-              <Grid size={{ xs: 6, sm: 3 }}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  fullWidth
-                  color="error"
-                  onClick={() => soundEngine.playKillSwitch()}
-                  startIcon={<VolumeUpRounded sx={{ fontSize: 14 }} />}
-                  sx={{ fontSize: '0.72rem', py: 0.5, textTransform: 'none', justifyContent: 'flex-start' }}
-                >
-                  🛑 Kill Switch
-                </Button>
-              </Grid>
-            </Grid>
           </Box>
         </CardContent>
       </Card>

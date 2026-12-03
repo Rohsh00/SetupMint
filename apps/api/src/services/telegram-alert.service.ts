@@ -54,7 +54,6 @@ import { MarketDataService, GlobalCfdCandleProvider } from './market-data/index.
 import { EconomicCalendarService, IEconomicCalendarEvent } from './economic-calendar.service.js';
 import { ITradeCandle, DayRiskRegime, IAdaptiveDayRiskState, IAdaptiveDayRiskTier } from '@tradevault/shared';
 import sharp from 'sharp';
-import { AudioChimeService } from './audio-chime.service.js';
 import { AiCoachService } from './ai-coach.service.js';
 import { AiCopilotService } from './ai-copilot.service.js';
 import { AiVoiceJournalService } from './ai-voice-journal.service.js';
@@ -763,54 +762,6 @@ export class TelegramAlertService {
       throw new Error(json.description || 'Telegram sendPhoto returned an error');
     }
     return json.result;
-  }
-
-  /**
-   * Dispatches an audible audio chime message with tactile inline buttons to Telegram.
-   */
-  static async sendAudio(
-    botToken: string | null | undefined,
-    chatId: string | number,
-    audioBuffer: Buffer,
-    title: string,
-    caption?: string,
-    buttons?: ITelegramInlineButton[][],
-    disableNotification: boolean = false
-  ): Promise<any> {
-    if (!botToken) return null;
-    const realToken = safeDecryptSecret(botToken) || (botToken.startsWith('enc:') ? null : botToken);
-    if (!realToken) return null;
-    const url = `${this.TELEGRAM_API_BASE}/bot${realToken}/sendAudio`;
-
-    try {
-      const formData = new FormData();
-      formData.append('chat_id', String(chatId));
-      formData.append('title', title);
-      formData.append('performer', 'SetupMint Milestone Radar');
-      formData.append('audio', new Blob([new Uint8Array(audioBuffer)], { type: 'audio/wav' }), `${title.replace(/\s+/g, '_')}.wav`);
-      if (caption) {
-        formData.append('caption', caption.length > 1024 ? caption.slice(0, 1020) + '...' : caption);
-        formData.append('parse_mode', 'HTML');
-      }
-      if (disableNotification) {
-        formData.append('disable_notification', 'true');
-      }
-      if (buttons && buttons.length > 0) {
-        formData.append('reply_markup', JSON.stringify({ inline_keyboard: buttons }));
-      }
-
-      const res = await fetch(url, {
-        method: 'POST',
-        body: formData,
-      });
-      const json = (await res.json()) as any;
-      if (!json.ok) {
-        return await this.sendMessage(botToken, chatId, caption || title, buttons, disableNotification);
-      }
-      return json.result;
-    } catch {
-      return await this.sendMessage(botToken, chatId, caption || title, buttons, disableNotification);
-    }
   }
 
   /**
@@ -3334,9 +3285,8 @@ export class TelegramAlertService {
           `• <b>/ask &lt;query&gt;</b> — AI conversational copilot (or ask directly in plain English)\n` +
           `• <b>/gold [buy|sell] [vol]</b> — 1-tap Gold trade with preset SL & TP (e.g. <code>/gold buy 0.10</code>)\n` +
           `• <b>/eth [buy|sell] [vol]</b> — 1-tap ETH trade with preset SL & TP (e.g. <code>/eth buy 1.0</code>)\n` +
-          `• <b>/alert &lt;price&gt;</b> — Set price level alert with Radar Crystal Ping (e.g. <code>/alert 2685.50</code> or <code>/alert eth 3420</code>)\n` +
+          `• <b>/alert &lt;price&gt;</b> — Set price level alert (e.g. <code>/alert 2685.50</code> or <code>/alert eth 3420</code>)\n` +
           `• <b>/alerts</b> — List active price alerts & risk states with 1-tap Cancel\n` +
-          `• <b>/sounds</b> — Receive all 7 official alert audio files to set as your phone ringtone\n` +
           `• <b>/trade</b> or <b>/cockpit</b> — Full interactive 1-tap execution grid\n` +
           `• <b>/pin</b> — Pin live price & positions header with cut-to-cut auto-refresh\n` +
           `• <b>/unpin</b> — Unpin live cockpit header and stop auto-refresh ticker\n` +
@@ -3584,13 +3534,6 @@ export class TelegramAlertService {
       case '/alerts':
       case '/pricealerts':
         await this.handleAlertsListCommand(user, botToken, chatId, args[0]);
-        break;
-
-      case '/sounds':
-      case '/tones':
-      case 'sounds':
-      case 'tones':
-        await this.handleDispatchSoundPackCommand(user, botToken, chatId);
         break;
 
       case '/snooze':
@@ -4678,7 +4621,6 @@ export class TelegramAlertService {
       status: 'ARMED',
     });
 
-    const audioBuf = AudioChimeService.getPriceAlertChime();
     const caption =
       `🔔 <b>PRICE ALERT ARMED</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -4689,7 +4631,7 @@ export class TelegramAlertService {
       `Trigger   : ${conditionDesc}\n` +
       `Status    : ARMED (Scanning every 3s)\n` +
       `</pre>\n` +
-      `<i>Audio sample attached. Radar Crystal Ping will sound when breached.</i>`;
+      `<i>Telegram alert will fire immediately when breached.</i>`;
 
     const buttons: ITelegramInlineButton[][] = [
       [
@@ -4698,64 +4640,12 @@ export class TelegramAlertService {
       ],
     ];
 
-    await this.sendAudio(
-      botToken,
-      chatId,
-      audioBuf,
-      `Alert Armed: ${symbol} @ $${targetPrice.toFixed(2)}`,
-      caption,
-      buttons
-    );
-  }
-
-  /**
-   * Dispatches the complete acoustic sound pack directly into Telegram so the user
-   * can listen and tap "Save for Notifications" to use any tone as their locked-screen ringtone.
-   */
-  static async handleDispatchSoundPackCommand(
-    user: any,
-    botToken: string,
-    chatId: string | number
-  ): Promise<void> {
-    await this.sendMessage(
-      botToken,
-      chatId,
-      `🎵 <b>SetupMint Official Alert Sound Pack</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `Here are the 7 official audio tones generated by SetupMint's sound engine.\n\n` +
-      `<b>How to make any tone your phone's ringtone:</b>\n` +
-      `1. Tap & hold (or tap 3 dots) on any sound clip below.\n` +
-      `2. Tap <b>"Save for Notifications"</b>.\n` +
-      `3. Open Bot Profile ➔ Notifications ➔ Sound ➔ Select the saved sound.\n` +
-      `4. Your phone will now ring with this exact sound when locked!`
-    );
-
-    const sounds = [
-      { title: 'Radar Crystal Ping', desc: '🔔 Price Alert Hit (1046Hz -> 1318Hz Bell)', buf: AudioChimeService.getPriceAlertChime() },
-      { title: 'Rising Major Arpeggio', desc: '🎯 Target / Milestone Hit (+1R to +5R)', buf: AudioChimeService.getMilestoneChime(3.0) },
-      { title: 'Urgent Dual Siren', desc: '🚨 Critical Stop Threat (<25% Runway)', buf: AudioChimeService.getStopThreatChime() },
-      { title: 'Electric Dual Snap', desc: '⚡ Order Executed / Scaled-in', buf: AudioChimeService.getOrderExecutedChime() },
-      { title: 'Resolution Bell', desc: '💰 Trade Closed & Realized PnL Receipt', buf: AudioChimeService.getTradeClosedChime() },
-      { title: 'Caution Triad', desc: '⚠️ Profit Giveback Reversal (>35% Leak)', buf: AudioChimeService.getGivebackChime() },
-      { title: 'Triple Fanfare', desc: '📰 High-Impact Gold News Flash', buf: AudioChimeService.getNewsAlertChime() },
-    ];
-
-    for (const s of sounds) {
-      await this.sendAudio(
-        botToken,
-        chatId,
-        s.buf,
-        s.title,
-        `<b>${s.title}</b>\n${s.desc}\n<i>Tap & hold ➔ "Save for Notifications"</i>`,
-        undefined,
-        true
-      );
-    }
+    await this.sendMessage(botToken, chatId, caption, buttons);
   }
 
   /**
    * Evaluates all active ARMED price alerts across live MT5 and global CFD quotes.
-   * Dispatches audible Radar Crystal Ping chimes with rapid execution triggers upon breach.
+   * Dispatches instant price alert cards with rapid execution triggers upon breach.
    */
   static async evaluateArmedPriceAlerts(): Promise<number> {
     const armedAlerts = await PriceAlert.find({ status: 'ARMED' }).populate('userId');
@@ -4811,7 +4701,6 @@ export class TelegramAlertService {
           const botToken = safeDecryptSecret(rawToken) || (rawToken?.startsWith('enc:') ? null : rawToken);
           const chatId = user.liveWatcherSettings?.telegramPinnedCockpitChatId || user.liveWatcherSettings?.telegramChatId;
           if (botToken && chatId) {
-            const audioBuffer = AudioChimeService.getPriceAlertChime();
             const cleanSym = alert.symbol;
             const caption =
               `🔔 <b>PRICE ALERT TRIGGERED: ${cleanSym}</b>\n` +
@@ -4823,7 +4712,7 @@ export class TelegramAlertService {
               `Condition     : ${alert.condition}\n` +
               `Triggered At  : ${new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST\n` +
               `</pre>\n` +
-              `<i>Radar Crystal Ping dispatched. Tap below for rapid 1-tap entry:</i>`;
+              `<i>Tap below for rapid 1-tap entry:</i>`;
 
             const buttons: ITelegramInlineButton[][] = [
               [
@@ -4836,14 +4725,7 @@ export class TelegramAlertService {
               ],
             ];
 
-            await this.sendAudio(
-              botToken,
-              chatId,
-              audioBuffer,
-              `Price Alert: ${cleanSym} @ $${ltp.toFixed(2)}`,
-              caption,
-              buttons
-            );
+            await this.sendMessage(botToken, chatId, caption, buttons);
           }
         }
       }
@@ -10683,8 +10565,6 @@ export class TelegramAlertService {
           ]);
         }
 
-        const audioBuffer = AudioChimeService.getMilestoneChime(tier);
-        const title = `Milestone +${tier.toFixed(1)}R Hit (${cleanSymbol})`;
         const caption =
           `🎯 <b>R-MULTIPLE MILESTONE HIT: +${tier.toFixed(1)}R (${pnlStr})</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -10695,11 +10575,11 @@ export class TelegramAlertService {
           `LTP         : ${sym}${ltp.toFixed(2)} (${pts >= 0 ? '+' : ''}${pts.toFixed(2)} pts)\n` +
           `Initial Risk: ${sym}${riskDist.toFixed(2)} (${sym}${(riskDist * qty * mult).toFixed(2)})\n` +
           `Milestone   : +${tier.toFixed(1)}R Multiplier Achieved\n` +
-          `Status      : Milestone Audio Dispatched\n` +
+          `Status      : Milestone Reached\n` +
           `</pre>\n` +
           `<i>Tap a tactical button below to secure profit or scale into momentum.</i>`;
 
-        await this.sendAudio(botToken, chatId, audioBuffer, title, caption, buttons);
+        await this.sendMessage(botToken, chatId, caption, buttons);
       }
     }
   }

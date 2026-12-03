@@ -32,7 +32,6 @@ export const notificationService = {
       const notif = new Notification(title, {
         icon: '/favicon.ico',
         badge: '/favicon.ico',
-        silent: true, // We use soundEngine for precise synthesized audio
         ...options,
       });
 

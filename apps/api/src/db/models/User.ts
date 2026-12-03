@@ -44,6 +44,8 @@ export interface IUserDoc extends Document {
     eodVoicePromptEnabled?: boolean;
     eodVoicePromptTime?: string;
     eodVoicePromptSkipZeroTradeDays?: boolean;
+    eodVoiceArmedDate?: string;
+    eodVoiceArmedUntil?: Date;
     userTimezone?: string;
   };
   createdAt: Date;
@@ -252,6 +254,8 @@ const UserSchema = new Schema<IUserDoc>(
       eodVoicePromptEnabled: { type: Boolean, default: true },
       eodVoicePromptTime: { type: String, default: '21:30' },
       eodVoicePromptSkipZeroTradeDays: { type: Boolean, default: true },
+      eodVoiceArmedDate: { type: String },
+      eodVoiceArmedUntil: { type: Date },
       userTimezone: { type: String, default: 'Asia/Kolkata' },
     },
   },

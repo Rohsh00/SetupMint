@@ -23,6 +23,18 @@ describe('Storage Layer Unit Tests (Cloud Only)', () => {
       expect(() =>
         assertValidKey('voice_6ae876800a61f8a6ce0ca599_1793619584074_c1572743.oga')
       ).not.toThrow();
+      expect(() =>
+        assertValidKey('voice_6ae876800a61f8a6ce0ca599_1793619584074_c1572743.webm')
+      ).not.toThrow();
+      expect(() =>
+        assertValidKey('eod_brief_6ae876800a61f8a6ce0ca599_1793619584074_c1572743.oga')
+      ).not.toThrow();
+      expect(() =>
+        assertValidKey('eod_brief_6ae876800a61f8a6ce0ca599_1793619584074_c1572743.webm')
+      ).not.toThrow();
+      expect(() =>
+        assertValidKey('12345678-1234-1234-1234-123456789abc.webm')
+      ).not.toThrow();
     });
 
     it('accepts healthcheck probe key', () => {

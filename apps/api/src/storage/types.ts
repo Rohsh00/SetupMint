@@ -8,13 +8,13 @@ export interface IStorageProvider {
   exists(key: string): Promise<boolean>;
 }
 
-// Allows UUID files with approved image/audio extensions (png, jpg, jpeg, webp, svg, oga, ogg, mp3, wav, m4a, aac),
+// Allows UUID files with approved image/audio extensions (png, jpg, jpeg, webp, svg, oga, ogg, opus, webm, mp3, wav, m4a, aac),
 // synthetic demo charts (demo_chart_<tradeId>_<category>_<timestamp>.svg),
-// voice reflections (voice_<tradeOrUserId>_<timestamp>_<rand>.<ext>),
+// voice reflections & EOD closing briefs ((voice|eod_brief)_<tradeOrUserId>_<timestamp>_<rand>.<ext>),
 // and probe healthcheck objects (healthcheck/<uuid>.png).
-const UUID_FILE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp|svg|oga|ogg|mp3|wav|m4a|aac)$/i;
+const UUID_FILE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp|svg|oga|ogg|opus|webm|mp3|wav|m4a|aac)$/i;
 const DEMO_CHART_REGEX = /^demo_chart_[a-f0-9]{24}_[a-z0-9_-]+_\d+\.svg$/i;
-const VOICE_NOTE_REGEX = /^voice_[a-f0-9]{24}_\d+_[a-f0-9]+\.(oga|ogg|mp3|wav|m4a|aac)$/i;
+const VOICE_NOTE_REGEX = /^(voice|eod_brief)_[a-f0-9]{24}_\d+_[a-f0-9]+\.(oga|ogg|opus|webm|mp3|wav|m4a|aac)$/i;
 const PROBE_REGEX = /^healthcheck\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i;
 
 export function assertValidKey(key: string): void {

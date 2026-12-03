@@ -164,16 +164,29 @@ export class TelegramAlertService {
   private static pendingEodVoiceByChatId = new Map<string, { date: string; expiresAt: number }>();
 
   /**
-   * Arms EOD voice brief capture mode for a Telegram chat (20-minute window) so the next
+   * Arms EOD voice brief capture mode for a Telegram chat (60-minute window) so the next
    * voice note is explicitly recorded as an End-of-Day Closing Brief rather than attached to a single trade.
+   * Persists armed state on User.aiSettings when userId is provided so it survives server restarts/deploys.
    */
-  static armEodVoiceCapture(chatId: string | number, dateStr?: string): string {
+  static armEodVoiceCapture(chatId: string | number, dateStr?: string, userId?: string | mongoose.Types.ObjectId): string {
     const cleanDate =
       dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : new Date().toISOString().slice(0, 10);
+    const expiresAtMs = Date.now() + 60 * 60 * 1000;
     this.pendingEodVoiceByChatId.set(String(chatId), {
       date: cleanDate,
-      expiresAt: Date.now() + 20 * 60 * 1000,
+      expiresAt: expiresAtMs,
     });
+    if (userId) {
+      User.updateOne(
+        { _id: userId },
+        {
+          $set: {
+            'aiSettings.eodVoiceArmedDate': cleanDate,
+            'aiSettings.eodVoiceArmedUntil': new Date(expiresAtMs),
+          },
+        }
+      ).catch(() => {});
+    }
     return cleanDate;
   }
 
@@ -247,7 +260,7 @@ export class TelegramAlertService {
           (dayTrades.length > 6 ? `\n… +${dayTrades.length - 6} more` : '')
         : '';
 
-    this.armEodVoiceCapture(chatId, targetDate);
+    this.armEodVoiceCapture(chatId, targetDate, user._id);
 
     const text =
       `🌙 <b>End-of-Day Voice Brief Prompt</b>\n` +
@@ -3795,12 +3808,25 @@ export class TelegramAlertService {
       const replyHasEodButton = replyButtons.some((row: any[]) =>
         row.some((b: any) => String(b?.callback_data || '').startsWith('cmd_eod_voice'))
       );
+      const replyHasTradeRef = Boolean(
+        replyMsg &&
+          !replyHasEodButton &&
+          (replyButtons.some((row: any[]) =>
+            row.some((b: any) => String(b?.callback_data || '').startsWith('x:'))
+          ) ||
+            /[0-9a-fA-F]{24}/.test(replyText))
+      );
       const isReplyToEodPrompt =
         replyHasEodButton ||
         /End-of-Day Voice Brief|EOD Voice Brief|End-of-Day AI Coach Debrief/i.test(replyText);
 
       const pendingEod = this.pendingEodVoiceByChatId.get(String(chatId));
-      const isArmedEod = Boolean(pendingEod && pendingEod.expiresAt > Date.now());
+      const isMemArmedEod = Boolean(pendingEod && pendingEod.expiresAt > Date.now());
+      const dbArmedUntil = user?.aiSettings?.eodVoiceArmedUntil
+        ? new Date(user.aiSettings.eodVoiceArmedUntil).getTime()
+        : 0;
+      const isDbArmedEod = Number.isFinite(dbArmedUntil) && dbArmedUntil > Date.now();
+      const isArmedEod = !replyHasTradeRef && (isMemArmedEod || isDbArmedEod);
 
       const isCaptionEod =
         captionLower === 'eod' ||
@@ -3814,8 +3840,11 @@ export class TelegramAlertService {
       let eodDateStr: string | undefined = undefined;
       if (isEodBriefIntent) {
         const dateInReply = replyText.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
-        eodDateStr = dateInReply || pendingEod?.date || new Date().toISOString().slice(0, 10);
-        this.pendingEodVoiceByChatId.delete(String(chatId));
+        eodDateStr =
+          dateInReply ||
+          (isMemArmedEod ? pendingEod?.date : undefined) ||
+          (isDbArmedEod ? user?.aiSettings?.eodVoiceArmedDate : undefined) ||
+          new Date().toISOString().slice(0, 10);
       }
 
       // 2b. Resolve Target Trade (SKIPPED when recording an End-of-Day Closing Brief)
@@ -3925,6 +3954,15 @@ export class TelegramAlertService {
         journalDate: eodDateStr,
         caption: isCaptionEod ? undefined : msg.caption,
       });
+
+      // Disarm EOD capture mode only AFTER the EOD voice brief is durably saved
+      if (isEodBriefIntent) {
+        this.pendingEodVoiceByChatId.delete(String(chatId));
+        User.updateOne(
+          { _id: user._id },
+          { $unset: { 'aiSettings.eodVoiceArmedDate': '', 'aiSettings.eodVoiceArmedUntil': '' } }
+        ).catch(() => {});
+      }
 
       const score = createdVoiceNote.disciplineScore || 4;
       const stars = '⭐'.repeat(score) + '☆'.repeat(5 - score);

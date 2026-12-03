@@ -40,7 +40,7 @@ export function getVoiceAttachmentMongoCondition() {
     $or: [
       { category: 'VOICE_NOTE' },
       { mimeType: { $regex: /^audio\//i } },
-      { originalName: { $regex: /\.(oga|ogg|mp3|wav|m4a|aac)$/i } },
+      { originalName: { $regex: /\.(oga|ogg|opus|webm|mp3|wav|m4a|aac)$/i } },
     ],
   };
 }

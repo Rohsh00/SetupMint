@@ -139,7 +139,7 @@ describe('Telegram Voice Reflections Integration Tests', () => {
       tradeId: testTrade._id,
     });
     expect(attachment).not.toBeNull();
-    expect(attachment?.category).toBe('REVIEW');
+    expect(attachment?.category).toBe('VOICE_NOTE');
     expect(attachment?.mimeType).toBe('audio/ogg');
     expect(attachment?.description).toContain('Voice Reflection');
     expect(attachment?.description).toContain('18s');
@@ -225,6 +225,80 @@ describe('Telegram Voice Reflections Integration Tests', () => {
     const latest = attachments[attachments.length - 1];
     expect(latest.description).toContain('35s');
     expect(latest.mimeType).toBe('audio/mpeg');
+  });
+
+  it('saves EOD voice brief recorded after Telegram EOD prompt into EOD Vault (even without reply and after memory clear)', async () => {
+    const sentMessages: any[] = [];
+    vi.spyOn(TelegramAlertService as any, 'sendMessage').mockImplementation(
+      async (botToken: string, chatId: string | number, text: string, replyMarkup?: any) => {
+        sentMessages.push({ botToken, chatId, text, replyMarkup });
+        return { ok: true, result: { message_id: 1124 } };
+      }
+    );
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    await TelegramAlertService.sendEodVoicePromptCard(testUser, todayStr, testBotToken, testChatId);
+
+    // Wait briefly for fire-and-forget DB persistence of armed EOD state, then simulate a server restart by clearing in-memory map
+    await new Promise((r) => setTimeout(r, 80));
+    (TelegramAlertService as any).pendingEodVoiceByChatId.clear();
+
+    const fakeEodBuffer = Buffer.from('fake ogg eod closing brief audio');
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/getFile')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            result: {
+              file_id: 'eod_voice_file_001',
+              file_path: 'voice/eod_001.oga',
+              file_size: fakeEodBuffer.length,
+            },
+          }),
+        } as any;
+      }
+      if (urlStr.includes('/file/bot') && urlStr.includes('eod_001.oga')) {
+        return {
+          ok: true,
+          arrayBuffer: async () => fakeEodBuffer.buffer,
+        } as any;
+      }
+      return { ok: true, json: async () => ({ ok: true }) } as any;
+    });
+
+    // User sends voice note directly after EOD prompt (NO reply_to_message)
+    const update = {
+      update_id: 991009,
+      message: {
+        message_id: 4009,
+        chat: { id: Number(testChatId) },
+        from: { id: Number(testChatId) },
+        voice: {
+          file_id: 'eod_voice_file_001',
+          duration: 42,
+          mime_type: 'audio/ogg',
+          file_size: fakeEodBuffer.length,
+        },
+      },
+    };
+
+    await TelegramAlertService.processWebhookUpdate(update, testBotToken);
+
+    const eodAttachment = await Attachment.findOne({
+      userId: testUser._id,
+      category: 'VOICE_NOTE',
+      'voiceMeta.recordedPhase': 'EOD_BRIEF',
+      'voiceMeta.journalDate': todayStr,
+    });
+    expect(eodAttachment).not.toBeNull();
+    expect(eodAttachment?.tradeId).toBeUndefined();
+    expect(eodAttachment?.storedFilename).toMatch(/^eod_brief_[a-f0-9]{24}_\d+_[a-f0-9]+\.oga$/);
+    expect(await testStorage.exists(eodAttachment!.storedFilename)).toBe(true);
+
+    const confirmMsg = sentMessages[sentMessages.length - 1];
+    expect(confirmMsg.text).toContain('EOD Closing Voice Brief Saved');
   });
 
   it('notifies unknown telegram user with instructions and their Chat ID', async () => {

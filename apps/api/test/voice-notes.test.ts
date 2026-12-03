@@ -5,16 +5,18 @@ import { buildApp } from '../src/server.js';
 import { connectDatabase } from '../src/db/connection.js';
 import { User, TradingAccount, Trade, Attachment, DailyJournal } from '../src/db/models/index.js';
 import { setStorageForTests } from '../src/storage/index.js';
-import type { IStorageProvider } from '../src/storage/types.js';
+import { assertValidKey, type IStorageProvider } from '../src/storage/types.js';
 
 class InMemoryTestStorage implements IStorageProvider {
   readonly files = new Map<string, { buffer: Buffer; mimeType: string }>();
 
   async save(filename: string, buffer: Buffer, mimeType: string): Promise<void> {
+    assertValidKey(filename);
     this.files.set(filename, { buffer: Buffer.from(buffer), mimeType });
   }
 
   async read(filename: string): Promise<NodeJS.ReadableStream> {
+    assertValidKey(filename);
     const entry = this.files.get(filename);
     if (!entry) {
       const err: any = new Error(`File not found: ${filename}`);
@@ -25,10 +27,12 @@ class InMemoryTestStorage implements IStorageProvider {
   }
 
   async delete(filename: string): Promise<void> {
+    assertValidKey(filename);
     this.files.delete(filename);
   }
 
   async exists(filename: string): Promise<boolean> {
+    assertValidKey(filename);
     return this.files.has(filename);
   }
 }

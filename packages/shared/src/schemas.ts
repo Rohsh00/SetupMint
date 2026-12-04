@@ -13,11 +13,24 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-export const forgotPasswordSchema = z.object({
+export const forgotPasswordRequestSchema = z.object({
   email: z.string().email('Invalid email address'),
+});
+export type ForgotPasswordRequestInput = z.infer<typeof forgotPasswordRequestSchema>;
+
+export const forgotPasswordConfirmSchema = z.object({
+  email: z.string().email('Invalid email address'),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Verification code must be a 6-digit number'),
   newPassword: z.string().min(8, 'Password must be at least 8 characters long'),
 });
-export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type ForgotPasswordConfirmInput = z.infer<typeof forgotPasswordConfirmSchema>;
+
+// Backwards-compatible export — strictly requires verified 6-digit OTP
+export const forgotPasswordSchema = forgotPasswordConfirmSchema;
+export type ForgotPasswordInput = ForgotPasswordConfirmInput;
 
 export const accountScopeSchema = z.object({
   mode: z.enum(['ALL', 'ACCOUNT', 'TYPE', 'PROP_FIRM']).default('ALL'),

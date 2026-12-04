@@ -111,8 +111,18 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(details),
       }),
-    forgotPassword: (data: { email: string; newPassword: string }) =>
-      request<{ success: boolean; message: string }>('/auth/forgot-password', {
+    requestPasswordReset: (data: { email: string }) =>
+      request<{ message: string; expiresInMinutes: number }>('/auth/forgot-password/request', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    confirmPasswordReset: (data: { email: string; otp: string; newPassword: string }) =>
+      request<{ success: boolean; message: string }>('/auth/forgot-password/confirm', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    forgotPassword: (data: { email: string; otp: string; newPassword: string }) =>
+      request<{ success: boolean; message: string }>('/auth/forgot-password/confirm', {
         method: 'POST',
         body: JSON.stringify(data),
       }),

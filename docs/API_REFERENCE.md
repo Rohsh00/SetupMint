@@ -153,6 +153,16 @@ Endpoints honoring `AccountScope`: `GET /trades`, `POST /trades/drilldown`, `GET
   - `200 OK`: Returns `{ success: true, message: "All other sessions revoked successfully", revokedCount: number }`.
   - `401 Unauthorized`: Missing or invalid session token.
 
+### `POST /api/v1/auth/forgot-password/request`
+- **Purpose:** Step 1 of hybrid verified password reset. Generates a cryptographically random 6-digit OTP, stores its keyed SHA-256 hash in `PasswordResetToken` (10-minute TTL, max 5 attempts), and delivers it via the user's linked Telegram Bot and/or Resend Email API (when `RESEND_API_KEY` is configured).
+- **Auth:** Public (Rate limit: `5 req / 5 min`).
+- **Anti-Enumeration:** Always returns `200 OK` with a generic confirmation message regardless of whether the email exists.
+
+### `POST /api/v1/auth/forgot-password/confirm` *(and hardened `/api/v1/auth/forgot-password`)*
+- **Purpose:** Step 2 of verified password reset. Verifies `{ email, otp, newPassword }` via constant-time hash comparison, updates `passwordHash`, deletes the OTP token (preventing replay), revokes all active sessions, logs `AuditLog`, and sends a Telegram security confirmation alert. Unverified password resets without a valid 6-digit OTP are strictly rejected (`400 VALIDATION_ERROR`).
+- **Auth:** Public (Rate limit: `10 req / 5 min`).
+- **Responses:** `200 OK`, `400 INVALID_OR_EXPIRED_OTP`, `429 TOO_MANY_ATTEMPTS`.
+
 ---
 
 ## 4. Trading Accounts (`/api/v1/accounts`)

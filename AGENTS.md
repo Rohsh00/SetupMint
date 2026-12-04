@@ -7,7 +7,7 @@ Before inspecting or writing code in this repository, you **MUST** read the perm
 
 It contains:
 - Complete product identity, tech stack, and directory mappings.
-- All 21 application REST route groups, 27 MongoDB database models, 7 background workers, and endpoints.
+- All 21 application REST route groups, 28 MongoDB database models, 7 background workers, and endpoints.
 - Single source-of-truth account-driven architecture (`TradingAccount.profile`, `resolveAccountContext`, unified `AccountContext`).
 - Exact financial calculation specifications in `@tradevault/financial-engine` with 30-digit Decimal.js precision and zero cross-currency aggregation.
 - Full-stack AI Trading Suite (Gemini / Local LLM Gateway), Voice Vault & Daily EOD Closing Voice Brief, Live Watcher & Telegram/MT5/FYERS execution, Prop Firm Guard, and CarPlay Siri Voice Briefings.

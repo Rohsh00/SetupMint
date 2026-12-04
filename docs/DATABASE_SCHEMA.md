@@ -6,9 +6,10 @@ This document provides the exhaustive specification for all MongoDB collections 
 
 ## 1. Schema Overview
 
-SetupMint defines **27 core Mongoose models**:
+SetupMint defines **28 core Mongoose models**:
 1. `User` — Trader identity, password hash, preferences, discipline risk guardrails, AI gateway/quota settings (`aiSettings`), and encrypted Telegram/CarPlay/EOD voice prompt settings (`liveWatcherSettings`).
 2. `Session` — Stateful authentication tokens with SHA-256 token hashing, sliding renewal, absolute cap, and exact MongoDB TTL expiration (`expireAfterSeconds: 0`).
+3. `PasswordResetToken` — Keyed SHA-256 hashed 6-digit password reset OTPs with 10-minute MongoDB TTL (`expireAfterSeconds: 0`), delivery channel (`TELEGRAM` | `EMAIL` | `BOTH`), and 5-attempt lockout protection.
 3. `TradingAccount` — Segregated multi-broker ledgers with exact `Decimal128` balance fields, authoritative `profile`, and `propFirm` challenge state.
 4. `AccountTransaction` — Capital deposits, withdrawals, transfers, and adjustments.
 5. `Trade` — Master trade ledger recording execution fills, risk metrics, SMC thesis, psychology, excursion analytics, AI analysis, and audit logs.

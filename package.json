@@ -45,6 +45,7 @@
     "backup:restore-test": "node scripts/backup-restore-test.js",
     "backup:schedule:install": "node scripts/schedule/install-launchd.js",
     "backup:schedule:uninstall": "node scripts/schedule/uninstall-launchd.js",
+    "auth:reset-password": "tsx apps/api/src/scripts/reset-password.ts",
     "docs:glossary": "tsx scripts/generate-glossary.ts"
   },
   "devDependencies": {

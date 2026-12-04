@@ -100,6 +100,11 @@ export async function buildApp() {
         'req.headers["x-telegram-bot-api-secret-token"]',
         'secret_token',
         'req.body.secret_token',
+        'otp',
+        'req.body.otp',
+        'otpHash',
+        'newPassword',
+        'req.body.newPassword',
       ],
       transport: config.isDev
         ? {

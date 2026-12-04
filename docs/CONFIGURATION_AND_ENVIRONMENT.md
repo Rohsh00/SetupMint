@@ -126,6 +126,8 @@ BACKUP_ALERT_TELEGRAM_CHAT_ID=
 | `BACKUP_ALERT_TELEGRAM_CHAT_ID` | No | None (Disabled) | Optional Telegram chat ID receiving failure alerts. | Never transmits raw trading data. |
 | `TELEGRAM_DEFAULT_BOT_TOKEN` | No | None (Disabled) | Optional system-level fallback bot token for unlinked `/start` onboard replies. | Primary bot tokens are configured per-user in UI Settings. |
 | `GEMINI_API_KEY` | No | `''` (Disabled) | Optional server-level fallback Google Gemini API key for AI Copilot, Voice Transcription, EOD Voice Briefs, and Trade/Journal Analysis. | Users may also save personal encrypted keys or configure local Ollama/OpenAI-compatible providers in Settings > Profile & System. |
+| `RESEND_API_KEY` | No | `''` (Disabled) | Optional Resend API key for delivering 6-digit Forgot Password verification OTPs via email alongside Telegram OTP. | Stored exclusively in untracked `.env`. Telegram OTP works automatically without email config. |
+| `EMAIL_FROM` | No | `'SetupMint Security <onboarding@resend.dev>'` | Sender address for outbound password reset emails when `RESEND_API_KEY` is configured. | Must be a verified domain/sender in Resend for production use. |
 
 ---
 

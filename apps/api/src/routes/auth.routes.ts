@@ -1,6 +1,12 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import bcrypt from 'bcryptjs';
-import { loginSchema, registerSchema, forgotPasswordSchema, DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
+import {
+  loginSchema,
+  registerSchema,
+  forgotPasswordRequestSchema,
+  forgotPasswordConfirmSchema,
+  DEFAULT_LIVE_WATCHER_SETTINGS,
+} from '@tradevault/shared';
 import { Session, Trade, User } from '../db/models/index.js';
 import { config } from '../config.js';
 import {
@@ -12,6 +18,7 @@ import {
   SESSION_COOKIE_NAME,
 } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
+import { PasswordResetService } from '../services/password-reset.service.js';
 
 export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   // Register with stricter rate limiting
@@ -235,55 +242,107 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
   );
 
-  // Forgot / Reset Password endpoint
+  // Forgot Password — Step 1: Request 6-digit OTP via Telegram and/or Email (anti-enumeration)
+  app.post(
+    '/forgot-password/request',
+    {
+      config: {
+        rateLimit: {
+          max: 5,
+          timeWindow: '5 minutes',
+        },
+      },
+    },
+    async (req, reply) => {
+      const parseResult = forgotPasswordRequestSchema.safeParse(req.body);
+      if (!parseResult.success) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Please enter a valid email address.',
+            details: parseResult.error.format(),
+          },
+        });
+      }
+
+      const result = await PasswordResetService.requestPasswordReset(parseResult.data.email, {
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+
+      return reply.send({
+        success: true,
+        message: result.message,
+        data: result,
+      });
+    }
+  );
+
+  // Shared handler for verified OTP password reset confirmation
+  const handleConfirmPasswordReset = async (req: any, reply: any) => {
+    const parseResult = forgotPasswordConfirmSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'A valid email, 6-digit verification code, and new password (min 8 characters) are required.',
+          details: parseResult.error.format(),
+        },
+      });
+    }
+
+    const result = await PasswordResetService.confirmPasswordReset({
+      email: parseResult.data.email,
+      otp: parseResult.data.otp,
+      newPassword: parseResult.data.newPassword,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+
+    if (!result.success) {
+      return reply.status(result.statusCode).send({
+        success: false,
+        error: {
+          code: result.code || 'RESET_FAILED',
+          message: result.message,
+        },
+      });
+    }
+
+    return reply.send({
+      success: true,
+      message: result.message,
+    });
+  };
+
+  // Forgot Password — Step 2: Verify 6-digit OTP and set new password
+  app.post(
+    '/forgot-password/confirm',
+    {
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: '5 minutes',
+        },
+      },
+    },
+    handleConfirmPasswordReset
+  );
+
+  // Legacy path hardened: strictly requires verified 6-digit OTP (unverified overwrite permanently removed)
   app.post(
     '/forgot-password',
     {
       config: {
         rateLimit: {
           max: 10,
-          timeWindow: '1 minute',
+          timeWindow: '5 minutes',
         },
       },
     },
-    async (req, reply) => {
-      const parseResult = forgotPasswordSchema.safeParse(req.body);
-      if (!parseResult.success) {
-        return reply.status(400).send({
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: 'Invalid password reset request',
-            details: parseResult.error.format(),
-          },
-        });
-      }
-
-      const { email, newPassword } = parseResult.data;
-      const normalizedEmail = email.toLowerCase().trim();
-      const user = await User.findOne({ email: normalizedEmail });
-
-      if (!user) {
-        return reply.status(404).send({
-          success: false,
-          error: {
-            code: 'USER_NOT_FOUND',
-            message: 'No registered account found with this email address.',
-          },
-        });
-      }
-
-      user.passwordHash = await bcrypt.hash(newPassword, 10);
-      await user.save();
-
-      // Revoke all existing sessions for this user for security
-      await Session.deleteMany({ userId: user._id }).catch(() => {});
-
-      return reply.send({
-        success: true,
-        message: 'Password updated successfully. You can now sign in with your new password.',
-      });
-    }
+    handleConfirmPasswordReset
   );
 
   // Logout

@@ -25,5 +25,6 @@ export * from './TelegramCallbackLock.js';
 export * from './Mt5Command.js';
 export * from './PriceAlert.js';
 export * from './AiUsageDaily.js';
+export * from './PasswordResetToken.js';
 
 

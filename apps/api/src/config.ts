@@ -63,6 +63,10 @@ export const config = {
   // AI Coach (Google Gemini Free Tier)
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || '',
 
+  // Optional Email Delivery (Resend HTTP API) for Password Reset OTPs
+  resendApiKey: process.env.RESEND_API_KEY?.trim() || '',
+  emailFrom: process.env.EMAIL_FROM?.trim() || 'SetupMint Security <onboarding@resend.dev>',
+
   // Off-Site Backup Configuration
   backupS3Endpoint: process.env.BACKUP_S3_ENDPOINT || process.env.S3_ENDPOINT || '',
   backupS3Bucket: process.env.BACKUP_S3_BUCKET || '',

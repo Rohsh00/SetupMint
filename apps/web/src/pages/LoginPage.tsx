@@ -39,13 +39,16 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Forgot / Reset Password state
+  // Forgot / Reset Password state (2-step verified OTP flow)
   const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'REQUEST' | 'CONFIRM'>('REQUEST');
   const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
   const [forgotNewPassword, setForgotNewPassword] = useState('');
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotInfo, setForgotInfo] = useState<string | null>(null);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -91,22 +94,62 @@ export function LoginPage() {
   };
 
   const handleOpenForgotDialog = () => {
+    setForgotStep('REQUEST');
     setForgotEmail(email.trim());
+    setForgotOtp('');
     setForgotNewPassword('');
     setForgotConfirmPassword('');
     setForgotError(null);
+    setForgotInfo(null);
     setShowNewPassword(false);
     setShowConfirmPassword(false);
     setForgotOpen(true);
   };
 
-  const handleForgotSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleRequestResetOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setForgotError(null);
 
     const targetEmail = forgotEmail.trim();
     if (!targetEmail) {
+      setForgotError('Please enter your registered email address.');
+      return;
+    }
+
+    setForgotLoading(true);
+    try {
+      const res = await api.auth.requestPasswordReset({ email: targetEmail });
+      setForgotInfo(
+        res.message ||
+          'If this account has Telegram or Email recovery configured, a 6-digit verification code has been sent (valid for 10 minutes).'
+      );
+      setForgotStep('CONFIRM');
+      toast.info('Verification code requested. Check your Telegram bot or email.');
+    } catch (err: any) {
+      setForgotError(err.message || 'Unable to send verification code. Please try again.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (forgotStep === 'REQUEST') {
+      await handleRequestResetOtp();
+      return;
+    }
+
+    setForgotError(null);
+    const targetEmail = forgotEmail.trim();
+    const cleanOtp = forgotOtp.trim();
+
+    if (!targetEmail) {
       setForgotError('Please enter your email address.');
+      return;
+    }
+
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setForgotError('Please enter the 6-digit verification code sent to your Telegram bot or email.');
       return;
     }
 
@@ -127,8 +170,9 @@ export function LoginPage() {
 
     setForgotLoading(true);
     try {
-      const res = await api.auth.forgotPassword({
+      const res = await api.auth.confirmPasswordReset({
         email: targetEmail,
+        otp: cleanOtp,
         newPassword: forgotNewPassword,
       });
 
@@ -138,7 +182,7 @@ export function LoginPage() {
       setError(null);
       setForgotOpen(false);
     } catch (err: any) {
-      const msg = err.message || 'Failed to reset password. Please check your email.';
+      const msg = err.message || 'Verification code is invalid or expired.';
       setForgotError(msg);
     } finally {
       setForgotLoading(false);
@@ -306,77 +350,162 @@ export function LoginPage() {
 
         <form onSubmit={handleForgotSubmit}>
           <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
-            <Typography variant="body2" color="text.secondary">
-              Enter your registered account email and choose a new password.
-            </Typography>
+            {forgotStep === 'REQUEST' ? (
+              <>
+                <Typography variant="body2" color="text.secondary">
+                  Enter your registered account email. We&apos;ll send a <strong>6-digit verification code</strong> to your linked Telegram bot (and email if configured).
+                </Typography>
 
-            {forgotError && (
-              <Alert severity="error" sx={{ py: 0.5 }}>
-                {forgotError}
-              </Alert>
+                {forgotError && (
+                  <Alert severity="error" sx={{ py: 0.5 }}>
+                    {forgotError}
+                  </Alert>
+                )}
+
+                <TextField
+                  label="Account Email"
+                  type="email"
+                  size="small"
+                  required
+                  fullWidth
+                  autoFocus
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  autoComplete="email"
+                />
+
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+                  Don&apos;t have Telegram or Email recovery configured? Use the server CLI fallback:{' '}
+                  <code>npm run auth:reset-password</code>
+                </Typography>
+              </>
+            ) : (
+              <>
+                {forgotInfo && (
+                  <Alert severity="info" sx={{ py: 0.5 }}>
+                    {forgotInfo}
+                  </Alert>
+                )}
+
+                {forgotError && (
+                  <Alert severity="error" sx={{ py: 0.5 }}>
+                    {forgotError}
+                  </Alert>
+                )}
+
+                <TextField
+                  label="Account Email"
+                  type="email"
+                  size="small"
+                  required
+                  fullWidth
+                  disabled
+                  value={forgotEmail}
+                />
+
+                <TextField
+                  label="6-Digit Verification Code"
+                  size="small"
+                  required
+                  fullWidth
+                  autoFocus
+                  value={forgotOtp}
+                  onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  helperText="Enter the 6-digit code sent to your Telegram bot or email (expires in 10 min)"
+                  slotProps={{
+                    htmlInput: {
+                      inputMode: 'numeric',
+                      maxLength: 6,
+                      style: {
+                        fontFamily: 'monospace',
+                        fontSize: '1.15rem',
+                        letterSpacing: '0.35em',
+                        textAlign: 'center',
+                        fontWeight: 700,
+                      },
+                    },
+                  }}
+                />
+
+                <TextField
+                  label="New Password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  size="small"
+                  required
+                  fullWidth
+                  value={forgotNewPassword}
+                  onChange={(e) => setForgotNewPassword(e.target.value)}
+                  helperText="Must be at least 8 characters"
+                  slotProps={{
+                    input: {
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <IconButton
+                            size="small"
+                            onClick={() => setShowNewPassword((prev) => !prev)}
+                            edge="end"
+                          >
+                            {showNewPassword ? <VisibilityOffRounded fontSize="small" /> : <VisibilityRounded fontSize="small" />}
+                          </IconButton>
+                        </InputAdornment>
+                      ),
+                    },
+                  }}
+                />
+
+                <TextField
+                  label="Confirm New Password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  size="small"
+                  required
+                  fullWidth
+                  value={forgotConfirmPassword}
+                  onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                  slotProps={{
+                    input: {
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <IconButton
+                            size="small"
+                            onClick={() => setShowConfirmPassword((prev) => !prev)}
+                            edge="end"
+                          >
+                            {showConfirmPassword ? <VisibilityOffRounded fontSize="small" /> : <VisibilityRounded fontSize="small" />}
+                          </IconButton>
+                        </InputAdornment>
+                      ),
+                    },
+                  }}
+                />
+
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="caption"
+                    disabled={forgotLoading}
+                    onClick={() => {
+                      setForgotStep('REQUEST');
+                      setForgotError(null);
+                    }}
+                    sx={{ cursor: 'pointer', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+                  >
+                    ← Change email
+                  </Link>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="caption"
+                    disabled={forgotLoading}
+                    onClick={() => handleRequestResetOtp()}
+                    sx={{ cursor: 'pointer', fontWeight: 600, textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+                  >
+                    Resend code
+                  </Link>
+                </Box>
+              </>
             )}
-
-            <TextField
-              label="Account Email"
-              type="email"
-              size="small"
-              required
-              fullWidth
-              value={forgotEmail}
-              onChange={(e) => setForgotEmail(e.target.value)}
-              autoComplete="email"
-            />
-
-            <TextField
-              label="New Password"
-              type={showNewPassword ? 'text' : 'password'}
-              size="small"
-              required
-              fullWidth
-              value={forgotNewPassword}
-              onChange={(e) => setForgotNewPassword(e.target.value)}
-              helperText="Must be at least 8 characters"
-              slotProps={{
-                input: {
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton
-                        size="small"
-                        onClick={() => setShowNewPassword((prev) => !prev)}
-                        edge="end"
-                      >
-                        {showNewPassword ? <VisibilityOffRounded fontSize="small" /> : <VisibilityRounded fontSize="small" />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
-
-            <TextField
-              label="Confirm New Password"
-              type={showConfirmPassword ? 'text' : 'password'}
-              size="small"
-              required
-              fullWidth
-              value={forgotConfirmPassword}
-              onChange={(e) => setForgotConfirmPassword(e.target.value)}
-              slotProps={{
-                input: {
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton
-                        size="small"
-                        onClick={() => setShowConfirmPassword((prev) => !prev)}
-                        edge="end"
-                      >
-                        {showConfirmPassword ? <VisibilityOffRounded fontSize="small" /> : <VisibilityRounded fontSize="small" />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
           </DialogContent>
 
           <DialogActions sx={{ px: 3, pb: 2, pt: 1, gap: 1 }}>
@@ -397,7 +526,13 @@ export function LoginPage() {
               startIcon={<LockResetRounded />}
               sx={{ fontWeight: 600 }}
             >
-              {forgotLoading ? 'Updating...' : 'Update Password'}
+              {forgotStep === 'REQUEST'
+                ? forgotLoading
+                  ? 'Sending Code...'
+                  : 'Send Verification Code'
+                : forgotLoading
+                  ? 'Verifying...'
+                  : 'Verify & Update Password'}
             </Button>
           </DialogActions>
         </form>

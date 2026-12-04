@@ -4,9 +4,10 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { buildApp } from '../src/server.js';
 import { connectDatabase, disconnectDatabase } from '../src/db/connection.js';
-import { Session, User } from '../src/db/models/index.js';
+import { Session, User, PasswordResetToken } from '../src/db/models/index.js';
 import { config, validateConfig } from '../src/config.js';
 import { hashSessionToken, SESSION_COOKIE_NAME } from '../src/middleware/auth.js';
+import { PasswordResetService } from '../src/services/password-reset.service.js';
 
 describe('Persistent Sliding Sessions & Device Management Integration Tests', () => {
   let app: FastifyInstance;
@@ -348,8 +349,8 @@ describe('Persistent Sliding Sessions & Device Management Integration Tests', ()
     expect(currMe.statusCode).toBe(200);
   });
 
-  it('13. Forgot / Reset Password flow validates input, handles non-existent users, updates password, and revokes sessions', async () => {
-    // A. Validation failure on invalid email or short password
+  it('13. Forgot / Reset Password flow requires verified 6-digit OTP, prevents enumeration, updates password, and revokes sessions', async () => {
+    // A. Validation failure on invalid email, missing OTP, or short password
     const invalidRes = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/forgot-password',
@@ -357,15 +358,23 @@ describe('Persistent Sliding Sessions & Device Management Integration Tests', ()
     });
     expect(invalidRes.statusCode).toBe(400);
 
-    // B. Non-existent user returns 404
-    const notFoundRes = await app.inject({
+    // B. Anti-enumeration: request endpoint always returns generic 200 OK for unknown users
+    const reqUnknownRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/auth/forgot-password',
-      payload: { email: 'nobody_exists_here@test.com', newPassword: 'BrandNewPassword123' },
+      url: '/api/v1/auth/forgot-password/request',
+      payload: { email: 'nobody_exists_here@test.com' },
     });
-    expect(notFoundRes.statusCode).toBe(404);
+    expect(reqUnknownRes.statusCode).toBe(200);
 
-    // C. Existing user reset password
+    // C. Confirm with invalid/unissued OTP returns 400 (never 404 enumeration)
+    const badOtpRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/forgot-password/confirm',
+      payload: { email: 'nobody_exists_here@test.com', otp: '123456', newPassword: 'BrandNewPassword123' },
+    });
+    expect(badOtpRes.statusCode).toBe(400);
+
+    // D. Existing user reset password with verified 6-digit OTP
     // Establish a session first
     const sessionBefore = await createTestSession(testUser._id.toString());
     const meBefore = await app.inject({
@@ -375,11 +384,23 @@ describe('Persistent Sliding Sessions & Device Management Integration Tests', ()
     });
     expect(meBefore.statusCode).toBe(200);
 
-    // Reset password
+    // Issue a valid hashed 6-digit OTP token for testUser
+    const validOtp = '654321';
+    await PasswordResetToken.deleteMany({ userId: testUser._id });
+    await PasswordResetToken.create({
+      userId: testUser._id,
+      email: testUser.email,
+      otpHash: PasswordResetService.hashOtp(testUser._id.toString(), validOtp),
+      channel: 'TELEGRAM',
+      attempts: 0,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    // Reset password using verified OTP
     const resetRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/auth/forgot-password',
-      payload: { email: testUser.email, newPassword: 'UpdatedSecurePassword123' },
+      url: '/api/v1/auth/forgot-password/confirm',
+      payload: { email: testUser.email, otp: validOtp, newPassword: 'UpdatedSecurePassword123' },
     });
     expect(resetRes.statusCode).toBe(200);
     const resetBody = JSON.parse(resetRes.payload);

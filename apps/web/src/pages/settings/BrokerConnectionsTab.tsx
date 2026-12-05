@@ -162,7 +162,7 @@ export function BrokerConnectionsTab({
   onNavigateToTelegramTab,
 }: BrokerConnectionsTabProps) {
   const muiTheme = useMuiTheme();
-  const [mt5Accounts, setMt5Accounts] = useState<Array<{ _id: string; name: string; broker: string }>>([]);
+  const [mt5Accounts, setMt5Accounts] = useState<Array<{ id: string; name: string; broker: string }>>([]);
   const [selectedMt5AccountId, setSelectedMt5AccountId] = useState('');
   const [mt5WebhookInfo, setMt5WebhookInfo] = useState<{
     hasSecret: boolean;
@@ -180,13 +180,21 @@ export function BrokerConnectionsTab({
       .then((res: any) => {
         if (!active) return;
         const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-        const activeRows = rows.filter((a: any) => a.status !== 'ARCHIVED');
+        const activeRows = rows
+          .filter((a: any) => a.status !== 'ARCHIVED')
+          .map((a: any) => ({
+            ...a,
+            id: String(a.id || a._id || ''),
+          }))
+          .filter((a: any) => Boolean(a.id));
         setMt5Accounts(activeRows);
         if (activeRows.length > 0 && !selectedMt5AccountId) {
+          const urlAccountId = new URLSearchParams(window.location.search).get('account');
           const preferred =
+            (urlAccountId ? activeRows.find((a: any) => a.id === urlAccountId) : null) ||
             activeRows.find((a: any) => a.profile?.executionAdapterKey === 'ELEFIN_MT5' || /mt5|elefin/i.test(`${a.broker} ${a.name}`)) ||
             activeRows[0];
-          setSelectedMt5AccountId(preferred._id);
+          setSelectedMt5AccountId(preferred.id);
         }
       })
       .catch(() => {});
@@ -817,7 +825,7 @@ export function BrokerConnectionsTab({
                   onChange={(e) => setSelectedMt5AccountId(e.target.value)}
                 >
                   {mt5Accounts.map((acc) => (
-                    <MenuItem key={acc._id} value={acc._id}>
+                    <MenuItem key={acc.id} value={acc.id}>
                       {acc.name} ({acc.broker})
                     </MenuItem>
                   ))}

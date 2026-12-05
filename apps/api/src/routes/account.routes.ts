@@ -1795,6 +1795,20 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     });
   });
 
+  function resolvePublicApiOrigin(req: any): string {
+    const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+    const host = fwdHost || String(req.headers.host || '').trim();
+    if (host && !host.startsWith('127.0.0.1') && !host.startsWith('localhost')) {
+      const proto = fwdProto || (req.protocol === 'https' ? 'https' : 'https');
+      return `${proto}://${host}`;
+    }
+    if (config.webAppUrl && !config.webAppUrl.includes('localhost') && !config.webAppUrl.includes('127.0.0.1')) {
+      return config.webAppUrl.replace(/\/+$/, '');
+    }
+    return `${fwdProto || req.protocol}://${host || `127.0.0.1:${config.port}`}`;
+  }
+
   // Get per-account MT5 webhook secret metadata (and auto-provision on first view if requested)
   app.get('/:id/mt5-webhook', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
     const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id });
@@ -1808,7 +1822,7 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     const decryptedSecret = account.mt5WebhookSecretEncrypted
       ? safeDecryptSecret(account.mt5WebhookSecretEncrypted)
       : undefined;
-    const apiOrigin = `${req.protocol}://${req.headers.host || `127.0.0.1:${config.port}`}`;
+    const apiOrigin = resolvePublicApiOrigin(req);
     const baseWebhookUrl = `${apiOrigin}/api/v1/integrations/mt5/webhook`;
 
     return reply.send({
@@ -1844,7 +1858,7 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     account.mt5WebhookSecretUpdatedAt = new Date();
     await account.save();
 
-    const apiOrigin = `${req.protocol}://${req.headers.host || `127.0.0.1:${config.port}`}`;
+    const apiOrigin = resolvePublicApiOrigin(req);
     return reply.send({
       success: true,
       data: {

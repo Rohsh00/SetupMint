@@ -301,14 +301,23 @@ export function LoginPage() {
             startIcon={<AutoAwesomeRounded />}
             sx={{ fontWeight: 600, py: 1 }}
           >
-            Login with Seed Demo Account
+            Explore Read-Only Demo Account
           </Button>
 
-          <Box sx={{ textAlign: 'center' }}>
+          <Box sx={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 1 }}>
             <Typography variant="body2" color="text.secondary">
               Don&apos;t have an account?{' '}
               <Link component={RouterLink} to="/register" sx={{ fontWeight: 600, color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>
                 Create an Account
+              </Link>
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              <Link component={RouterLink} to="/terms" color="inherit" sx={{ textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>
+                Terms &amp; Risk Disclaimer
+              </Link>
+              {' • '}
+              <Link component={RouterLink} to="/privacy" color="inherit" sx={{ textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>
+                Privacy Policy
               </Link>
             </Typography>
           </Box>
@@ -375,8 +384,7 @@ export function LoginPage() {
                 />
 
                 <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
-                  Don&apos;t have Telegram or Email recovery configured? Use the server CLI fallback:{' '}
-                  <code>npm run auth:reset-password</code>
+                  Need help recovering an account without Telegram or Email configured? Contact the platform administrator for verified account recovery.
                 </Typography>
               </>
             ) : (

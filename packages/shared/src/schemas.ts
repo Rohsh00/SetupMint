@@ -6,6 +6,8 @@ export const registerSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters long'),
   name: z.string().min(2, 'Name must be at least 2 characters long'),
   baseCurrency: z.string().optional(),
+  accountPreset: z.enum(['FOREX_CFD', 'INDIA_EQUITIES_FNO', 'PROP_FIRM', 'CUSTOM']).optional(),
+  acceptedTerms: z.boolean().optional(),
 });
 
 export const loginSchema = z.object({

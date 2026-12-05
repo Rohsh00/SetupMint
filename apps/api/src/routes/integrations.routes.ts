@@ -362,41 +362,60 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
     };
   }
 
+  /**
+   * Authenticates an incoming MT5 EA webhook/screenshot request to a single active TradingAccount.
+   * Security invariant: NEVER falls back to arbitrary `findOne({ broker: /elefin/i })` accounts.
+   * Primary auth: SHA-256 hash match against per-account cryptographic `mt5WebhookSecretHash`.
+   * Legacy migration fallback: raw ObjectId is ONLY permitted when `config.mt5AllowLegacyAccountId` is true
+   * AND the account has not yet generated a cryptographic secret.
+   */
+  async function resolveAuthenticatedMt5Account(rawToken: any): Promise<any | null> {
+    if (!rawToken || typeof rawToken !== 'string') return null;
+    const trimmed = rawToken.trim();
+    if (!trimmed) return null;
+
+    // 1. Cryptographic per-account webhook secret (SHA-256)
+    const tokenHash = crypto.createHash('sha256').update(trimmed).digest('hex');
+    const bySecret = await TradingAccount.findOne({
+      mt5WebhookSecretHash: tokenHash,
+      status: 'ACTIVE',
+    });
+    if (bySecret) return bySecret;
+
+    // 2. Legacy raw ObjectId fallback ONLY when explicitly enabled and account has no secret configured yet
+    if (config.mt5AllowLegacyAccountId && mongoose.isValidObjectId(trimmed)) {
+      const byLegacyId = await TradingAccount.findOne({
+        _id: trimmed,
+        status: 'ACTIVE',
+        $or: [{ mt5WebhookSecretHash: { $exists: false } }, { mt5WebhookSecretHash: null }, { mt5WebhookSecretHash: '' }],
+      });
+      if (byLegacyId) return byLegacyId;
+    }
+
+    return null;
+  }
+
   // Public MetaTrader 5 (MT5) & Elefin Webhook Endpoint
   // Supports automated real-time trade open, modify, and close syncing from MT5 Expert Advisors
   app.post('/mt5/webhook', async (req: any, reply: any) => {
     const rawToken =
+      req.headers['x-mt5-secret'] ||
       req.headers['x-api-key'] ||
       req.headers['x-webhook-token'] ||
       req.query?.token ||
       req.query?.key ||
       req.body?.token;
 
-    // Locate target trading account
-    let account: any = null;
-    if (rawToken && mongoose.isValidObjectId(rawToken)) {
-      account = await TradingAccount.findById(rawToken);
-    }
-    if (!account && (rawToken === 'elefin' || !rawToken)) {
-      // Default to active Elefin account
-      account = await TradingAccount.findOne({ broker: /elefin/i, status: 'ACTIVE' });
-    }
+    const account = await resolveAuthenticatedMt5Account(rawToken);
     if (!account) {
-      account = await TradingAccount.findOne({
-        $or: [
-          { broker: /elefin/i },
-          { name: /elefin/i },
-          { broker: /mt5/i },
-          { name: /mt5/i },
-          { 'profile.executionAdapterKey': 'ELEFIN_MT5' },
-        ],
-        status: 'ACTIVE',
+      req.log.warn('[MT5Webhook] Rejected unauthorized MT5 webhook request');
+      return reply.status(401).send({
+        success: false,
+        error: {
+          code: 'MT5_UNAUTHORIZED',
+          message: 'Valid per-account MT5 webhook secret is required. Generate your secret in SetupMint Settings > Broker Connections.',
+        },
       });
-    }
-
-    if (!account) {
-      req.log.warn('[MT5Webhook] Target trading account not found for token: %s', rawToken);
-      return reply.status(404).send({ success: false, error: 'Trading account not found' });
     }
 
     // Record heartbeat for MT5 Bridge EA connection status
@@ -1489,35 +1508,23 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
   // Receives automated or on-demand chart screenshots directly from SetupMint MT5 EA Bridge
   app.post('/mt5/screenshot', async (req: any, reply: any) => {
     const rawToken =
+      req.headers['x-mt5-secret'] ||
       req.headers['x-api-key'] ||
       req.headers['x-webhook-token'] ||
       req.query?.token ||
       req.query?.key ||
       req.body?.token;
 
-    let account: any = null;
-    if (rawToken && mongoose.isValidObjectId(rawToken)) {
-      account = await TradingAccount.findById(rawToken);
-    }
-    if (!account && (rawToken === 'elefin' || !rawToken)) {
-      account = await TradingAccount.findOne({ broker: /elefin/i, status: 'ACTIVE' });
-    }
+    const account = await resolveAuthenticatedMt5Account(rawToken);
     if (!account) {
-      account = await TradingAccount.findOne({
-        $or: [
-          { broker: /elefin/i },
-          { name: /elefin/i },
-          { broker: /mt5/i },
-          { name: /mt5/i },
-          { 'profile.executionAdapterKey': 'ELEFIN_MT5' },
-        ],
-        status: 'ACTIVE',
+      req.log.warn('[MT5Screenshot] Rejected unauthorized MT5 screenshot upload');
+      return reply.status(401).send({
+        success: false,
+        error: {
+          code: 'MT5_UNAUTHORIZED',
+          message: 'Valid per-account MT5 webhook secret is required.',
+        },
       });
-    }
-
-    if (!account) {
-      req.log.warn('[MT5Screenshot] Target trading account not found for token: %s', rawToken);
-      return reply.status(404).send({ success: false, error: 'Trading account not found' });
     }
 
     const { ticket, eventType = 'ENTRY', symbol = '', timeframe = 'M15', imageBase64, mimeType = 'image/png' } = req.body || {};
@@ -1534,9 +1541,9 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
         return reply.status(400).send({ success: false, error: 'Invalid or empty screenshot buffer' });
       }
 
-      // Optimize image buffer
+      // Optimize image buffer and store using UUID key compliant with R2 assertValidKey()
       const optimized = await optimizeImage(rawBuffer, mimeType, '.png');
-      const safeFilename = `mt5-${ticket || Date.now()}-${crypto.randomUUID()}.${optimized.ext.replace(/^\./, '')}`;
+      const safeFilename = `${crypto.randomUUID()}.${optimized.ext.replace(/^\./, '')}`;
 
       const storage = getStorage();
       await storage.save(safeFilename, optimized.buffer, optimized.mimeType);

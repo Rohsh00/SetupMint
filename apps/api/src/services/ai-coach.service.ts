@@ -12,6 +12,7 @@ import mongoose from 'mongoose';
 import { IAiCoachDebrief } from '@tradevault/shared';
 import { DailyJournal, Trade, User } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -107,14 +108,7 @@ export class AiCoachService {
     const quantAnalysis = this.analyzeQuantitativeMetrics(date, trades, userRiskSettings);
 
     // Check for Gemini API key
-    let geminiApiKey: string | undefined = undefined;
-    if (user?.aiSettings?.geminiApiKey) {
-      const dec = safeDecryptSecret(user.aiSettings.geminiApiKey);
-      geminiApiKey = dec || (user.aiSettings.geminiApiKey.startsWith('••') ? undefined : user.aiSettings.geminiApiKey);
-    }
-    if (!geminiApiKey && config.geminiApiKey) {
-      geminiApiKey = config.geminiApiKey;
-    }
+    const { apiKey: geminiApiKey } = resolveUserGeminiApiKey(user);
 
     // If no key or AI disabled, return deterministic quant debrief immediately
     if (!geminiApiKey || user?.aiSettings?.enabled === false) {

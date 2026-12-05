@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 import { IOcrStatementParseResult } from '@tradevault/shared';
 import { User } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -39,14 +40,7 @@ export class AiStatementParserService {
     }
 
     // 2. Multimodal AI Extraction via Google Gemini
-    let geminiApiKey: string | undefined = undefined;
-    if (user?.aiSettings?.geminiApiKey) {
-      const dec = safeDecryptSecret(user.aiSettings.geminiApiKey);
-      geminiApiKey = dec || (user.aiSettings.geminiApiKey.startsWith('••') ? undefined : user.aiSettings.geminiApiKey);
-    }
-    if (!geminiApiKey && config.geminiApiKey) {
-      geminiApiKey = config.geminiApiKey;
-    }
+    const { apiKey: geminiApiKey } = resolveUserGeminiApiKey(user);
 
     if (geminiApiKey) {
       try {

@@ -13,6 +13,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { User, Session, PasswordResetToken, AuditLog, PasswordResetChannel } from '../db/models/index.js';
 import { config } from '../config.js';
+import { isDemoEmail } from '../middleware/auth.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { TelegramAlertService } from './telegram-alert.service.js';
 
@@ -117,6 +118,12 @@ export class PasswordResetService {
     meta?: { ipAddress?: string; userAgent?: string }
   ): Promise<IPasswordResetRequestResult> {
     const normalizedEmail = email.toLowerCase().trim();
+    if (isDemoEmail(normalizedEmail)) {
+      return {
+        message: GENERIC_REQUEST_MESSAGE,
+        expiresInMinutes: 10,
+      };
+    }
     const user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {

@@ -16,6 +16,7 @@ import mongoose from 'mongoose';
 import { IAiDailyBriefing } from '@tradevault/shared';
 import { DailyJournal, Trade, User, Strategy } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -105,14 +106,8 @@ export class AiDailyBriefingService {
       maxDailyTrades: user?.riskSettings?.maxDailyTrades ?? 4,
     });
 
-    // 3. Try Gemini Flash if Key is Configured
-    let activeKey = '';
-    if (user?.aiSettings?.geminiApiKey) {
-      activeKey = safeDecryptSecret(user.aiSettings.geminiApiKey) || '';
-    }
-    if (!activeKey && config.geminiApiKey) {
-      activeKey = config.geminiApiKey;
-    }
+    // 3. Try Gemini Flash if Key is Configured (BYOK for public users)
+    const activeKey = resolveUserGeminiApiKey(user).apiKey || '';
 
     if (activeKey && user?.aiSettings?.enabled !== false) {
       try {

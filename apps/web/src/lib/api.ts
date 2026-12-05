@@ -233,6 +233,24 @@ export const api = {
         accountName: string;
         broker: string;
       }>(`/accounts/${id}/mt5-status`),
+    getMt5Webhook: (id: string) =>
+      request<{
+        accountId: string;
+        hasSecret: boolean;
+        secret: string | null;
+        webhookUrl: string;
+        screenshotUrl: string;
+        updatedAt: string | null;
+      }>(`/accounts/${id}/mt5-webhook`),
+    rotateMt5Webhook: (id: string) =>
+      request<{
+        accountId: string;
+        hasSecret: boolean;
+        secret: string;
+        webhookUrl: string;
+        screenshotUrl: string;
+        updatedAt: string;
+      }>(`/accounts/${id}/mt5-webhook/rotate`, { method: 'POST' }),
     updatePropLedger: (
       id: string,
       payload: {
@@ -1026,6 +1044,11 @@ export const api = {
       request('/settings/change-password', { method: 'POST', body: JSON.stringify(data) }),
     systemStatus: () => request<any>('/settings/system-status'),
     runBackup: () => request<any>('/settings/run-backup', { method: 'POST' }),
+    deleteAccount: (data: { password: string; confirmText: string }) =>
+      request<{ success: boolean; message: string }>('/settings/account', {
+        method: 'DELETE',
+        body: JSON.stringify(data),
+      }),
     testTelegram: (data: { botToken?: string; chatId?: string }) =>
       request<any>('/settings/test-telegram', { method: 'POST', body: JSON.stringify(data) }),
     registerTelegramWebhook: (data: { botToken: string; webhookUrl: string }) =>

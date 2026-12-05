@@ -8,14 +8,41 @@ import bcrypt from 'bcryptjs';
 
 const execFileAsync = promisify(execFile);
 import { DEFAULT_PATTERN_DETECTION_SETTINGS, DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
-import { User, Trade, TradingAccount, Attachment, Session } from '../db/models/index.js';
-import { requireAuth } from '../middleware/auth.js';
+import {
+  User,
+  Trade,
+  TradingAccount,
+  AccountTransaction,
+  Attachment,
+  Session,
+  DailyJournal,
+  WeeklyReview,
+  Strategy,
+  Instrument,
+  TradeTemplate,
+  BrokerIntegration,
+  BrokerImportMapping,
+  BrokerFundsSnapshot,
+  TradeCandleSnapshot,
+  MarketDataIntegration,
+  Mt5Command,
+  PriceAlert,
+  AlertState,
+  AlertEvent,
+  AiUsageDaily,
+  PasswordResetToken,
+  AuditLog,
+} from '../db/models/index.js';
+import { requireAuth, requireAdmin, isAdminUser, isDemoEmail, clearSessionCookie } from '../middleware/auth.js';
 import { BackupStatusService } from '../services/backup-status.service.js';
 import { TelegramAlertService } from '../services/telegram-alert.service.js';
 import { TelegramPollingService } from '../services/telegram-polling.service.js';
 import { EconomicCalendarService } from '../services/economic-calendar.service.js';
 import { encryptSecret, decryptSecret, safeDecryptSecret } from '../services/crypto.service.js';
 import { AiUsageTrackerService } from '../services/ai-usage-tracker.service.js';
+import { resolveUserGeminiApiKey } from '../services/ai-gateway.service.js';
+import { QuotaService } from '../services/quota.service.js';
+import { getStorage } from '../storage/index.js';
 import { config } from '../config.js';
 
 function maskLiveWatcherSettings(settings: any) {
@@ -39,12 +66,23 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
     if (!user) {
       return reply.status(404).send({ success: false, error: { code: 'NOT_FOUND', message: 'User not found' } });
     }
+    const geminiResolution = resolveUserGeminiApiKey(user);
+    const hasGeminiKey = Boolean(geminiResolution.apiKey);
+    const maskedGeminiKey =
+      geminiResolution.source === 'USER_BYOK'
+        ? '••••••••'
+        : geminiResolution.source === 'SERVER_DEFAULT'
+        ? '•••••••• (Server Default)'
+        : '';
+
     return reply.send({
       success: true,
       data: {
         id: user._id.toString(),
         name: user.name,
         email: user.email,
+        role: isAdminUser(user) ? 'ADMIN' : 'USER',
+        isDemo: isDemoEmail(user.email),
         baseCurrency: user.baseCurrency,
         theme: user.theme,
         defaultAccountScope: user.defaultAccountScope || 'ALL',
@@ -56,8 +94,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           model: user.aiSettings.model || 'gemini-3.5-flash-lite',
           autoAnalyzeTrades: user.aiSettings.autoAnalyzeTrades ?? true,
           autoApplyTradeDetails: user.aiSettings.autoApplyTradeDetails ?? false,
-          hasGeminiApiKey: Boolean(user.aiSettings.geminiApiKey || config.geminiApiKey),
-          geminiApiKey: user.aiSettings.geminiApiKey ? '••••••••' : (config.geminiApiKey ? '•••••••• (Server Default)' : ''),
+          hasGeminiApiKey: hasGeminiKey,
+          geminiApiKey: maskedGeminiKey,
           dailyRequestLimit: user.aiSettings.dailyRequestLimit ?? 1500,
           minuteRequestLimit: user.aiSettings.minuteRequestLimit ?? 15,
           tier: user.aiSettings.tier || 'free',
@@ -74,8 +112,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           model: 'gemini-3.5-flash-lite',
           autoAnalyzeTrades: true,
           autoApplyTradeDetails: false,
-          hasGeminiApiKey: Boolean(config.geminiApiKey),
-          geminiApiKey: config.geminiApiKey ? '•••••••• (Server Default)' : '',
+          hasGeminiApiKey: hasGeminiKey,
+          geminiApiKey: maskedGeminiKey,
           dailyRequestLimit: 1500,
           minuteRequestLimit: 15,
           tier: 'free',
@@ -369,12 +407,23 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       TelegramPollingService.stop();
     }
 
+    const updatedGemini = resolveUserGeminiApiKey(user);
+    const updatedHasKey = Boolean(updatedGemini.apiKey);
+    const updatedMaskedKey =
+      updatedGemini.source === 'USER_BYOK'
+        ? '••••••••'
+        : updatedGemini.source === 'SERVER_DEFAULT'
+        ? '•••••••• (Server Default)'
+        : '';
+
     return reply.send({
       success: true,
       data: {
         id: user!._id.toString(),
         name: user!.name,
         email: user!.email,
+        role: isAdminUser(user) ? 'ADMIN' : 'USER',
+        isDemo: isDemoEmail(user!.email),
         baseCurrency: user!.baseCurrency,
         theme: user!.theme,
         defaultAccountScope: user!.defaultAccountScope || 'ALL',
@@ -386,8 +435,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           model: user!.aiSettings.model || 'gemini-3.5-flash-lite',
           autoAnalyzeTrades: user!.aiSettings.autoAnalyzeTrades ?? true,
           autoApplyTradeDetails: user!.aiSettings.autoApplyTradeDetails ?? false,
-          hasGeminiApiKey: Boolean(user!.aiSettings.geminiApiKey || config.geminiApiKey),
-          geminiApiKey: user!.aiSettings.geminiApiKey ? '••••••••' : (config.geminiApiKey ? '•••••••• (Server Default)' : ''),
+          hasGeminiApiKey: updatedHasKey,
+          geminiApiKey: updatedMaskedKey,
           eodVoicePromptEnabled: user!.aiSettings.eodVoicePromptEnabled ?? true,
           eodVoicePromptTime: user!.aiSettings.eodVoicePromptTime || '21:30',
           eodVoicePromptSkipZeroTradeDays: user!.aiSettings.eodVoicePromptSkipZeroTradeDays ?? true,
@@ -396,8 +445,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
           model: 'gemini-3.5-flash-lite',
           autoAnalyzeTrades: true,
           autoApplyTradeDetails: false,
-          hasGeminiApiKey: Boolean(config.geminiApiKey),
-          geminiApiKey: config.geminiApiKey ? '•••••••• (Server Default)' : '',
+          hasGeminiApiKey: updatedHasKey,
+          geminiApiKey: updatedMaskedKey,
         },
       },
     });
@@ -518,8 +567,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       }
     }
 
-    if (!apiKey && config.geminiApiKey) {
-      apiKey = config.geminiApiKey;
+    if (!apiKey) {
+      apiKey = resolveUserGeminiApiKey(user).apiKey;
     }
 
     if (!apiKey) {
@@ -916,12 +965,16 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
     });
   });
 
-  // Get system statistics for settings overview
+  // Get system statistics for settings overview (global backup status restricted to ADMIN)
   app.get('/system-status', async (req, reply) => {
     const tradeCount = await Trade.countDocuments({ userId: req.user!.id });
     const accountCount = await TradingAccount.countDocuments({ userId: req.user!.id });
     const attachmentCount = await Attachment.countDocuments({ userId: req.user!.id });
-    const backup = await BackupStatusService.getStatus();
+    const admin = isAdminUser(req.user);
+    const [backup, quota] = await Promise.all([
+      admin ? BackupStatusService.getStatus() : Promise.resolve(null),
+      QuotaService.getUserQuotaUsage(req.user!.id, req.user),
+    ]);
 
     return reply.send({
       success: true,
@@ -929,16 +982,18 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         tradeCount,
         accountCount,
         attachmentCount,
-        database: 'MongoDB Atlas Dedicated Cloud Cluster',
-        privacyMode: '100% Private Cloud (Dedicated Atlas + Cloudflare R2)',
+        database: 'MongoDB Atlas Cloud Cluster',
+        privacyMode: 'Private Cloud (Isolated Tenant Data + Cloudflare R2)',
         appVersion: '1.0.0',
-        backup,
+        isAdmin: admin,
+        quota,
+        ...(admin ? { backup } : {}),
       },
     });
   });
 
-  // Trigger an immediate off-site encrypted cloud backup
-  app.post('/run-backup', async (_req, reply) => {
+  // Admin-only: Trigger an immediate off-site encrypted cloud backup
+  app.post('/run-backup', { preHandler: [requireAdmin] }, async (_req, reply) => {
     const candidates = [
       path.resolve(process.cwd(), 'scripts/backup-scheduled.js'),
       path.resolve(process.cwd(), '../../scripts/backup-scheduled.js'),
@@ -974,5 +1029,94 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         data: { backup },
       });
     }
+  });
+
+  // Self-Service Account Deletion (GDPR / Privacy compliance — strictly deletes ONLY the authenticated user's own data)
+  app.delete('/account', async (req: any, reply) => {
+    const { password, confirmText } = req.body || {};
+    if (isDemoEmail(req.user?.email)) {
+      return reply.status(403).send({
+        success: false,
+        error: { code: 'DEMO_READ_ONLY', message: 'The shared demo account cannot be deleted.' },
+      });
+    }
+
+    if (String(confirmText || '').trim().toUpperCase() !== 'DELETE MY ACCOUNT') {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'CONFIRMATION_REQUIRED',
+          message: 'Please type "DELETE MY ACCOUNT" exactly to confirm permanent deletion.',
+        },
+      });
+    }
+
+    if (!password || typeof password !== 'string') {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'PASSWORD_REQUIRED', message: 'Current password is required to delete your account.' },
+      });
+    }
+
+    const user = await User.findById(req.user!.id);
+    if (!user) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'USER_NOT_FOUND', message: 'User not found' },
+      });
+    }
+
+    const validPassword = await bcrypt.compare(password, user.passwordHash);
+    if (!validPassword) {
+      return reply.status(401).send({
+        success: false,
+        error: { code: 'INVALID_PASSWORD', message: 'Incorrect password.' },
+      });
+    }
+
+    const uId = user._id;
+
+    // 1. Delete all R2 objects owned strictly by this user
+    const userAttachments = await Attachment.find({ userId: uId }).select('storedFilename').lean();
+    const storage = getStorage();
+    for (const att of userAttachments) {
+      if (att.storedFilename) {
+        await storage.delete(att.storedFilename).catch(() => {});
+      }
+    }
+
+    // 2. Delete ONLY this user's tenant-scoped records across all collections
+    await Promise.all([
+      Attachment.deleteMany({ userId: uId }),
+      Trade.deleteMany({ userId: uId }),
+      TradingAccount.deleteMany({ userId: uId }),
+      AccountTransaction.deleteMany({ userId: uId }),
+      DailyJournal.deleteMany({ userId: uId }),
+      WeeklyReview.deleteMany({ userId: uId }),
+      Strategy.deleteMany({ userId: uId }),
+      Instrument.deleteMany({ userId: uId }),
+      TradeTemplate.deleteMany({ userId: uId }),
+      BrokerIntegration.deleteMany({ userId: uId }),
+      BrokerImportMapping.deleteMany({ userId: uId }),
+      BrokerFundsSnapshot.deleteMany({ userId: uId }),
+      TradeCandleSnapshot.deleteMany({ userId: uId }),
+      MarketDataIntegration.deleteMany({ userId: uId }),
+      Mt5Command.deleteMany({ userId: uId }),
+      PriceAlert.deleteMany({ userId: uId }),
+      AlertState.deleteMany({ userId: uId }),
+      AlertEvent.deleteMany({ userId: uId }),
+      AiUsageDaily.deleteMany({ userId: uId }),
+      PasswordResetToken.deleteMany({ userId: uId }),
+      AuditLog.deleteMany({ userId: uId }),
+      Session.deleteMany({ userId: uId }),
+    ]);
+
+    await User.deleteOne({ _id: uId });
+    clearSessionCookie(reply);
+
+    return reply.send({
+      success: true,
+      message: 'Your account and all associated trading records, voice notes, and attachments have been permanently deleted.',
+    });
   });
 };

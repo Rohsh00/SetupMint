@@ -82,15 +82,17 @@ Endpoints honoring `AccountScope`: `GET /trades`, `POST /trades/drilldown`, `GET
 ## 3. Authentication Routes (`/api/v1/auth`)
 
 ### `POST /api/v1/auth/register`
-- **Purpose:** Register new user account.
+- **Purpose:** Register new user account. Optionally accepts `accountPreset` (`FOREX_CFD` | `INDIA_EQUITIES_FNO` | `PROP_FIRM` | `CUSTOM`) and `acceptedTerms: true` to automatically provision the user's starter `TradingAccount`.
 - **Auth:** Public (Rate limit: 15 req/min).
 - **Request Body:**
   ```json
   {
     "email": "user@example.com",
     "password": "Password123",
-    "name": "Jane Trader",
-    "baseCurrency": "INR"
+    "name": "Alex Mercer",
+    "baseCurrency": "USD",
+    "accountPreset": "FOREX_CFD",
+    "acceptedTerms": true
   }
   ```
 - **Responses:**
@@ -1392,16 +1394,18 @@ Hands-free spoken briefings and trade actions authenticated via per-user CarPlay
 
 ### Exchange Holidays (`/api/v1/holidays`)
 - `GET /api/v1/holidays` — Query stored exchange holidays (`NSE`, `BSE`, `MCX`) by year/exchange.
-- `POST /api/v1/holidays/sync` *(Auth required)* — Sync official exchange holiday schedules.
-- `POST /api/v1/holidays` *(Auth required)* — Upsert a custom holiday or special trading session (e.g. Diwali Muhurat).
+- `POST /api/v1/holidays/sync` *(Admin required — `requireAdmin`)* — Sync official exchange holiday schedules.
+- `POST /api/v1/holidays` *(Admin required — `requireAdmin`)* — Upsert a custom holiday or special trading session (e.g. Diwali Muhurat).
 
 ---
 
-## 20. Additional Live, MT5 & Advanced Analytics Endpoints
+## 20. Additional Live, MT5, Account Governance & Self-Service Endpoints
 - **Live SSE & Execution (`/api/v1/trades`):** `GET /live/stream` (SSE tick stream), `GET /live/quotes`, `POST /:id/live-pulse`, `GET / PUT /:id/ladder-rules`, `POST /:id/mt5-capture-screenshot`, `POST /:id/auto-classify`, `POST /auto-classify-batch`.
-- **MT5 / Elefin Bridge (`/api/v1/integrations/mt5`):** `POST /api/v1/integrations/mt5/webhook` (execution sync + command polling for `Mt5Command`), `POST /api/v1/integrations/mt5/screenshot` (terminal chart upload).
+- **MT5 / Elefin Bridge (`/api/v1/integrations/mt5` & `/api/v1/accounts`):**
+  - `GET /api/v1/accounts/:id/mt5-webhook` & `POST /api/v1/accounts/:id/mt5-webhook/rotate` — View or rotate per-account cryptographic MT5 webhook secret (`sm_mt5_...`).
+  - `POST /api/v1/integrations/mt5/webhook` & `POST /api/v1/integrations/mt5/screenshot` — Authenticated strictly via per-account cryptographic secret (`x-mt5-secret` / `token`); unauthenticated requests return `401 MT5_UNAUTHORIZED`.
 - **Extended Analytics (`/api/v1/analytics`):** `GET /pyramiding`, `GET /sizing`, `GET /killzones`, `GET /news-impact`, `GET /summary`.
-- **Settings Utilities (`/api/v1/settings`):** `POST /test-gold-news-result-alert`, `POST /test-session-alert`, `POST /sample-alert`, `POST /run-backup`.
+- **Settings, Quotas & Account Deletion (`/api/v1/settings`):** `POST /test-gold-news-result-alert`, `POST /test-session-alert`, `POST /sample-alert`, `POST /run-backup` *(Admin only — `requireAdmin`)*, `DELETE /account` *(Self-service permanent deletion requiring password + `"DELETE MY ACCOUNT"` confirmation)*. `GET /system-status` includes per-user `quota` usage and restricts global `backup` status to `ADMIN`.
 
 
 

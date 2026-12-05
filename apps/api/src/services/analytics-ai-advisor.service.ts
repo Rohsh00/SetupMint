@@ -13,6 +13,7 @@ import mongoose from 'mongoose';
 import { IAnalyticsAiAudit, IAnalyticsAiDirective } from '@tradevault/shared';
 import { User } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -196,14 +197,7 @@ export class AnalyticsAiAdvisorService {
     });
 
     // 3. Check for Active Google Gemini API Key
-    let geminiApiKey: string | undefined = undefined;
-    if (user?.aiSettings?.geminiApiKey) {
-      const dec = safeDecryptSecret(user.aiSettings.geminiApiKey);
-      geminiApiKey = dec || (user.aiSettings.geminiApiKey.startsWith('••') ? undefined : user.aiSettings.geminiApiKey);
-    }
-    if (!geminiApiKey && config.geminiApiKey) {
-      geminiApiKey = config.geminiApiKey;
-    }
+    const { apiKey: geminiApiKey } = resolveUserGeminiApiKey(user);
 
     // If no closed trades, no key, or AI disabled, return deterministic quantitative audit immediately
     if (totalCount === 0 || !geminiApiKey || user?.aiSettings?.enabled === false) {

@@ -11,8 +11,40 @@
 
 import { User } from '../db/models/index.js';
 import { config } from '../config.js';
+import { isAdminUser } from '../middleware/auth.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
+
+/**
+ * Single source of truth for resolving a user's Gemini API key.
+ * Multi-tenant safety: In production public deployments, standard users must bring their own
+ * free Google AI Studio key (or local Ollama) and do NOT drain the server's shared GEMINI_API_KEY
+ * unless ALLOW_PUBLIC_SERVER_GEMINI_KEY=true or the user is an ADMIN.
+ */
+export function resolveUserGeminiApiKey(user: any): {
+  apiKey: string | undefined;
+  source: 'USER_BYOK' | 'SERVER_DEFAULT' | 'NONE';
+} {
+  if (user?.aiSettings?.geminiApiKey) {
+    const raw = String(user.aiSettings.geminiApiKey);
+    const dec = safeDecryptSecret(raw);
+    const candidate = dec || (raw.startsWith('••') || raw.startsWith('enc:') ? undefined : raw);
+    if (candidate) {
+      return { apiKey: candidate, source: 'USER_BYOK' };
+    }
+  }
+
+  const serverKey = process.env.GEMINI_API_KEY?.trim() || config.geminiApiKey;
+  const allowPublic =
+    process.env.ALLOW_PUBLIC_SERVER_GEMINI_KEY === 'true' ||
+    (process.env.ALLOW_PUBLIC_SERVER_GEMINI_KEY !== 'false' && config.allowPublicServerGeminiKey);
+
+  if (serverKey && (isAdminUser(user) || allowPublic)) {
+    return { apiKey: serverKey, source: 'SERVER_DEFAULT' };
+  }
+
+  return { apiKey: undefined, source: 'NONE' };
+}
 
 export interface IGatewayRequest {
   user: any;
@@ -69,18 +101,11 @@ export class AiGatewayService {
       };
     }
 
-    // 3. Google Gemini Cloud API
-    let geminiApiKey: string | undefined = undefined;
-    if (user?.aiSettings?.geminiApiKey) {
-      const dec = safeDecryptSecret(user.aiSettings.geminiApiKey);
-      geminiApiKey = dec || (user.aiSettings.geminiApiKey.startsWith('••') ? undefined : user.aiSettings.geminiApiKey);
-    }
-    if (!geminiApiKey && config.geminiApiKey) {
-      geminiApiKey = config.geminiApiKey;
-    }
+    // 3. Google Gemini Cloud API (BYOK for public users; server default only for admins or when explicitly enabled)
+    const { apiKey: geminiApiKey } = resolveUserGeminiApiKey(user);
 
     if (!geminiApiKey) {
-      throw new Error('No Gemini API key available and local provider is not configured.');
+      throw new Error('No Gemini API key configured. Add your own free Google AI Studio key or configure Local Ollama in Settings > Profile & System.');
     }
 
     const candidateModels = [

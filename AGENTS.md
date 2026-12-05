@@ -27,9 +27,9 @@ It contains:
 
 ### Quick Reference Commands:
 - `npm run dev` — Start Fastify backend (4000) and Vite frontend (5173).
-- `npm run test` — Run all unit and integration tests (515 financial engine tests across 44 suites + 64 API integration test suites).
+- `npm run test` — Run all unit and integration tests (515 financial engine tests across 44 suites + 66 API integration test suites).
 - `npm run test:engine` — Run all 515 financial engine unit tests across 44 test suites.
-- `npm run test:api` — Run all 64 backend API integration test suites.
+- `npm run test:api` — Run all 66 backend API integration test suites.
 - `npm run typecheck` — Typecheck all workspaces.
 - `npm run build` — Build production bundles across all workspaces.
 - `npm run db:seed` — Populate realistic demo trading records.

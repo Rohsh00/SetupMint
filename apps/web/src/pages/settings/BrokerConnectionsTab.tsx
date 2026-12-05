@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -7,6 +7,7 @@ import {
   Card,
   CardContent,
   TextField,
+  MenuItem,
   Chip,
   Switch,
   IconButton,
@@ -17,6 +18,7 @@ import {
   CircularProgress,
   useTheme as useMuiTheme,
 } from '@mui/material';
+import { api } from '../../lib/api.js';
 import KeyRounded from '@mui/icons-material/KeyRounded';
 import LinkRounded from '@mui/icons-material/LinkRounded';
 import LinkOffRounded from '@mui/icons-material/LinkOffRounded';
@@ -160,6 +162,67 @@ export function BrokerConnectionsTab({
   onNavigateToTelegramTab,
 }: BrokerConnectionsTabProps) {
   const muiTheme = useMuiTheme();
+  const [mt5Accounts, setMt5Accounts] = useState<Array<{ _id: string; name: string; broker: string }>>([]);
+  const [selectedMt5AccountId, setSelectedMt5AccountId] = useState('');
+  const [mt5WebhookInfo, setMt5WebhookInfo] = useState<{
+    hasSecret: boolean;
+    secret: string | null;
+    webhookUrl: string;
+    screenshotUrl: string;
+  } | null>(null);
+  const [isRotatingMt5Secret, setIsRotatingMt5Secret] = useState(false);
+
+  useEffect(() => {
+    if (!hasMt5Account) return;
+    let active = true;
+    api.accounts
+      .list()
+      .then((res: any) => {
+        if (!active) return;
+        const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        const activeRows = rows.filter((a: any) => a.status !== 'ARCHIVED');
+        setMt5Accounts(activeRows);
+        if (activeRows.length > 0 && !selectedMt5AccountId) {
+          const preferred =
+            activeRows.find((a: any) => a.profile?.executionAdapterKey === 'ELEFIN_MT5' || /mt5|elefin/i.test(`${a.broker} ${a.name}`)) ||
+            activeRows[0];
+          setSelectedMt5AccountId(preferred._id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasMt5Account]);
+
+  useEffect(() => {
+    if (!selectedMt5AccountId) return;
+    let active = true;
+    api.accounts
+      .getMt5Webhook(selectedMt5AccountId)
+      .then((res: any) => {
+        if (!active) return;
+        setMt5WebhookInfo(res?.data || res || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedMt5AccountId]);
+
+  const handleRotateMt5Secret = async () => {
+    if (!selectedMt5AccountId) return;
+    setIsRotatingMt5Secret(true);
+    try {
+      const res: any = await api.accounts.rotateMt5Webhook(selectedMt5AccountId);
+      setMt5WebhookInfo(res?.data || res || null);
+      toast.success('New cryptographic MT5 webhook secret generated! Update your MT5 EA URL.');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to rotate MT5 webhook secret');
+    } finally {
+      setIsRotatingMt5Secret(false);
+    }
+  };
   const isDark = muiTheme.palette.mode === 'dark';
 
   if (!hasFyersAccount && !hasMarketDataAccount && !hasMt5Account) {
@@ -710,6 +773,91 @@ export function BrokerConnectionsTab({
                 ⚡ Configure Telegram MT5 Presets &amp; Sizing
               </Button>
             </Box>
+
+            {/* Per-Account Cryptographic MT5 Webhook Secret Manager */}
+            {mt5Accounts.length > 0 && (
+              <Box
+                sx={{
+                  p: 2,
+                  borderRadius: 1.5,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 1.5,
+                }}
+              >
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                    <KeyRounded fontSize="small" color="primary" />
+                    Secure MT5 Webhook Secret (Per-Account)
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="warning"
+                    disabled={isRotatingMt5Secret}
+                    onClick={handleRotateMt5Secret}
+                    sx={{ fontWeight: 700, textTransform: 'none' }}
+                  >
+                    {isRotatingMt5Secret
+                      ? 'Generating...'
+                      : mt5WebhookInfo?.hasSecret
+                        ? 'Rotate Secret'
+                        : 'Generate Secret'}
+                  </Button>
+                </Box>
+
+                <TextField
+                  select
+                  label="Target Trading Account"
+                  size="small"
+                  fullWidth
+                  value={selectedMt5AccountId}
+                  onChange={(e) => setSelectedMt5AccountId(e.target.value)}
+                >
+                  {mt5Accounts.map((acc) => (
+                    <MenuItem key={acc._id} value={acc._id}>
+                      {acc.name} ({acc.broker})
+                    </MenuItem>
+                  ))}
+                </TextField>
+
+                {mt5WebhookInfo?.hasSecret ? (
+                  <TextField
+                    label="Authenticated MT5 EA Webhook URL (pass via URL or x-mt5-secret header)"
+                    size="small"
+                    fullWidth
+                    value={mt5WebhookInfo.webhookUrl}
+                    slotProps={{
+                      input: {
+                        readOnly: true,
+                        sx: { fontFamily: 'monospace', fontSize: '0.75rem' },
+                        endAdornment: (
+                          <InputAdornment position="end">
+                            <Tooltip title="Copy Webhook URL">
+                              <IconButton
+                                size="small"
+                                onClick={async () => {
+                                  await onCopyText(mt5WebhookInfo.webhookUrl);
+                                  toast.success('MT5 Webhook URL copied!');
+                                }}
+                              >
+                                <ContentCopyRounded fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </InputAdornment>
+                        ),
+                      },
+                    }}
+                  />
+                ) : (
+                  <Alert severity="warning" sx={{ py: 0.5, fontSize: '0.78rem' }}>
+                    No webhook secret generated yet for this account. Click <strong>Generate Secret</strong> above to authenticate your MT5 EA securely.
+                  </Alert>
+                )}
+              </Box>
+            )}
           </CardContent>
         </Card>
       )}

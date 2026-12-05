@@ -22,6 +22,7 @@ import type {
 import { Attachment, Trade, TradingAccount, IAttachmentDoc } from '../db/models/index.js';
 import { getStorage } from '../storage/index.js';
 import { AiVoiceJournalService } from './ai-voice-journal.service.js';
+import { QuotaService } from './quota.service.js';
 
 const PLACEHOLDER_TRANSCRIPT = 'Voice reflection recorded.';
 
@@ -650,6 +651,8 @@ export class VoiceNoteService {
     skipAi?: boolean;
   }): Promise<IVoiceNote> {
     const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    await QuotaService.assertStorageQuota(uId, params.audioBuffer.length);
+    await QuotaService.assertVoiceNoteDailyQuota(uId);
     const isEodBrief = params.recordedPhase === 'EOD_BRIEF';
 
     let linkedTrade: any = null;

@@ -15,10 +15,13 @@ export interface IUserRiskSettings {
   revengeTradingMinutes?: number;
 }
 
+export type UserRole = 'USER' | 'ADMIN';
+
 export interface IUserDoc extends Document {
   email: string;
   passwordHash: string;
   name: string;
+  role: UserRole;
   baseCurrency: string;
   theme: 'dark' | 'light' | 'system';
   defaultAccountScope?: string;
@@ -70,6 +73,11 @@ const UserSchema = new Schema<IUserDoc>(
       type: String,
       required: true,
       trim: true,
+    },
+    role: {
+      type: String,
+      enum: ['USER', 'ADMIN'],
+      default: 'USER',
     },
     baseCurrency: {
       type: String,

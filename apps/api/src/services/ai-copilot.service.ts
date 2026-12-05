@@ -24,6 +24,7 @@ import {
 } from '@tradevault/shared';
 import { Trade, User, Strategy, DailyJournal, TradingAccount } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -83,14 +84,7 @@ export class AiCopilotService {
     const quantContext = await this.gatherQuantitativeContext(uId, scopeKey, accountId);
 
     // 2. Check for Google Gemini API Key
-    let geminiApiKey: string | undefined = undefined;
-    if (user?.aiSettings?.geminiApiKey) {
-      const dec = safeDecryptSecret(user.aiSettings.geminiApiKey);
-      geminiApiKey = dec || (user.aiSettings.geminiApiKey.startsWith('••') ? undefined : user.aiSettings.geminiApiKey);
-    }
-    if (!geminiApiKey && config.geminiApiKey) {
-      geminiApiKey = config.geminiApiKey;
-    }
+    const { apiKey: geminiApiKey } = resolveUserGeminiApiKey(user);
 
     const preferredModel = user?.aiSettings?.model || 'gemini-2.5-flash';
     const isAiEnabled = user?.aiSettings?.enabled !== false;

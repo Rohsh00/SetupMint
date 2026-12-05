@@ -8,8 +8,9 @@ This document details all routes and pages discovered in the **SetupMint** front
 
 | Route Path | Page Component | Access | Layout | Primary Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `/login` | `LoginPage` | Public (Guest) | Minimal (No nav) | User login via email & password |
-| `/register` | `RegisterPage` | Public (Guest) | Minimal (No nav) | User account registration |
+| `/login` | `LoginPage` | Public (Guest) | Minimal (No nav) | User login, read-only Demo exploration, and 2-step OTP password reset |
+| `/register` | `RegisterPage` | Public (Guest) | Minimal (No nav) | User registration with Terms/Disclaimer acceptance & starter account auto-provisioning |
+| `/terms` & `/privacy` | `LegalPage` | Public (Any) | Minimal (No nav) | Terms of Service, Privacy Policy & Trading/Live Broker Execution Risk Disclaimer |
 | `/` | `DashboardPage` | Authenticated | `AppLayout` | Executive performance overview & equity curve |
 | `/trades` | `TradesPage` | Authenticated | `AppLayout` | Master trade ledger with filtering & bulk actions |
 | `/trades/:id` | `TradeDetailPage` | Authenticated | `AppLayout` | In-depth trade review, fills, and screenshot gallery |

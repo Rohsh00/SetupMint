@@ -22,6 +22,7 @@ const ReportsPage = React.lazy(() => import('./pages/ReportsPage.js').then(m => 
 const SettingsPage = React.lazy(() => import('./pages/SettingsPage.js').then(m => ({ default: m.SettingsPage })));
 const LoginPage = React.lazy(() => import('./pages/LoginPage.js').then(m => ({ default: m.LoginPage })));
 const RegisterPage = React.lazy(() => import('./pages/RegisterPage.js').then(m => ({ default: m.RegisterPage })));
+const LegalPage = React.lazy(() => import('./pages/LegalPage.js').then(m => ({ default: m.LegalPage })));
 
 function PageLoader() {
   return (
@@ -65,6 +66,8 @@ export function App() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/terms" element={<LegalPage />} />
+              <Route path="/privacy" element={<LegalPage />} />
 
               {/* Protected App Routes */}
               <Route

@@ -50,6 +50,7 @@ SetupMint defines **28 core Mongoose models**:
 | `email` | `String` | **Yes** | — | Unique, lowercase, trim | User login email address |
 | `passwordHash` | `String` | **Yes** | — | — | Bcrypt hashed password (cost: 10) |
 | `name` | `String` | **Yes** | — | Trim | User display name |
+| `role` | `String` | No | `'USER'` | Enum: `['USER', 'ADMIN']` | Platform authorization role (`ADMIN` required for global backups & holiday mutations) |
 | `baseCurrency` | `String` | No | `'INR'` | Trim | Account baseline reporting currency |
 | `theme` | `String` | No | `'dark'` | Enum: `['dark', 'light', 'system']` | User interface color theme |
 | `riskSettings` | `Object` | No | Embedded | Subdocument | User discipline & risk guardrails |
@@ -129,6 +130,8 @@ SetupMint defines **28 core Mongoose models**:
 | `propFirm.breachedRule` | `String` | No | — | String | Breached rule key (`dailyLoss`, `maxLoss`, etc.) |
 | `propFirm.ruleSetOverrides` | `Object` | No | — | Mixed | Per-account rule overrides (custom prop firm) |
 | `propFirmConfig` | `Object` | No | Embedded | Subdocument | Legacy configuration (synchronized for backward compatibility) |
+| `mt5WebhookSecretHash` | `String` | No | — | Indexed, Sparse | SHA-256 hash of per-account cryptographic MT5 webhook secret (`sm_mt5_...`) stripped from JSON |
+| `mt5WebhookSecretEncrypted` | `String` | No | — | AES-256-GCM encrypted | Encrypted copy of MT5 webhook secret for self-service copy in Settings (stripped from JSON) |
 | `notes` | `String` | No | — | — | User notes |
 | `profile` | `Object` | **Yes** | Embedded | Subdocument | Authoritative operational profile for the account |
 | `profile.marketRegion` | `String` | **Yes** | `'INDIA'` | Enum: `['INDIA', 'GLOBAL', 'US']` | Geographic market region |
@@ -159,6 +162,8 @@ SetupMint defines **28 core Mongoose models**:
 | `amount` | `Decimal128` | **Yes** | — | Exact 128-bit decimal | Monetary transaction amount |
 | `currency` | `String` | No | `'INR'` | — | Transaction currency |
 | `date` | `Date` | **Yes** | — | Indexed | Effective date |
+| `mt5WebhookSecretHash` | `String` | No | — | Indexed, Sparse | SHA-256 hash of per-account cryptographic MT5 webhook secret (`sm_mt5_...`) stripped from JSON |
+| `mt5WebhookSecretEncrypted` | `String` | No | — | AES-256-GCM encrypted | Encrypted copy of MT5 webhook secret for self-service copy in Settings (stripped from JSON) |
 | `notes` | `String` | No | — | — | User notes |
 | `profile` | `Object` | **Yes** | Embedded | Subdocument | Authoritative operational profile for the account |
 | `profile.marketRegion` | `String` | **Yes** | `'INDIA'` | Enum: `['INDIA', 'GLOBAL', 'US']` | Geographic market region |

@@ -20,8 +20,15 @@ import {
   FormControlLabel,
   Collapse,
   IconButton,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
   useTheme as useMuiTheme,
 } from '@mui/material';
+import DeleteForeverRounded from '@mui/icons-material/DeleteForeverRounded';
+import { api } from '../../lib/api.js';
+import { toast } from '../../context/ToastContext.js';
 import PersonRounded from '@mui/icons-material/PersonRounded';
 import LockRounded from '@mui/icons-material/LockRounded';
 import ShieldRounded from '@mui/icons-material/ShieldRounded';
@@ -207,8 +214,46 @@ export function ProfileSystemTab({
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
   const [showDisplayPrefs, setShowDisplayPrefs] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   const sysData = systemStatus?.data || systemStatus;
+  const isDemoAccount = String(email || '').toLowerCase() === 'trader@tradevault.local';
+  const storageUsedMb = sysData?.quota?.storageUsedBytes
+    ? (sysData.quota.storageUsedBytes / (1024 * 1024)).toFixed(1)
+    : '0.0';
+  const storageLimitMb = sysData?.quota?.storageLimitBytes
+    ? Math.round(sysData.quota.storageLimitBytes / (1024 * 1024))
+    : 100;
+
+  const handleDeleteAccount = async () => {
+    setDeleteError(null);
+    if (!deletePassword) {
+      setDeleteError('Please enter your current password.');
+      return;
+    }
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE MY ACCOUNT') {
+      setDeleteError('Please type DELETE MY ACCOUNT exactly to confirm.');
+      return;
+    }
+    setIsDeletingAccount(true);
+    try {
+      const res = await api.settings.deleteAccount({
+        password: deletePassword,
+        confirmText: deleteConfirmText.trim(),
+      });
+      toast.success(res.message || 'Account permanently deleted.');
+      localStorage.removeItem('tv_token');
+      window.location.href = '/login';
+    } catch (err: any) {
+      setDeleteError(err.message || 'Failed to delete account.');
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
@@ -1155,25 +1200,128 @@ export function ProfileSystemTab({
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
               <Chip
                 icon={<StorageRounded sx={{ fontSize: '0.875rem !important' }} />}
-                label={`${sysData?.tradeCount || 0} Trades Stored`}
+                label={`${sysData?.tradeCount || 0} Trades • ${storageUsedMb}/${storageLimitMb} MB`}
                 size="small"
                 variant="outlined"
                 sx={{ fontSize: '0.6875rem', fontWeight: 600 }}
               />
-              <Chip
-                label={sysData?.backup?.result === 'OK' ? 'Backup Healthy' : 'Backup Checked'}
-                size="small"
-                color={sysData?.backup?.result === 'OK' ? 'success' : 'default'}
-                variant="outlined"
-                sx={{ fontSize: '0.6875rem', fontWeight: 600 }}
-              />
+              {sysData?.isAdmin && (
+                <Chip
+                  label={sysData?.backup?.result === 'OK' ? 'Admin Backup Healthy' : 'Admin Backup Checked'}
+                  size="small"
+                  color={sysData?.backup?.result === 'OK' ? 'success' : 'default'}
+                  variant="outlined"
+                  sx={{ fontSize: '0.6875rem', fontWeight: 600 }}
+                />
+              )}
               <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.6875rem' }}>
-                100% Private Cloud • v1.0.0
+                Private Tenant Cloud • v1.0.0
               </Typography>
             </Box>
           </Box>
+
+          {/* Danger Zone: Self-Service Permanent Account Deletion */}
+          {!isDemoAccount && (
+            <>
+              <Divider sx={{ my: 2.5 }} />
+              <Box
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: { xs: 'flex-start', sm: 'center' },
+                  flexDirection: { xs: 'column', sm: 'row' },
+                  gap: 1.5,
+                  p: 1.5,
+                  borderRadius: 1.5,
+                  border: '1px solid',
+                  borderColor: 'error.main',
+                  bgcolor: 'rgba(239, 68, 68, 0.05)',
+                }}
+              >
+                <Box>
+                  <Typography variant="body2" sx={{ fontWeight: 700, color: 'error.main' }}>
+                    Danger Zone — Permanently Delete Account
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Irreversibly removes your profile, all trading accounts, trades, journals, voice notes, and cloud screenshots.
+                  </Typography>
+                </Box>
+                <Button
+                  variant="outlined"
+                  color="error"
+                  size="small"
+                  startIcon={<DeleteForeverRounded />}
+                  onClick={() => {
+                    setDeletePassword('');
+                    setDeleteConfirmText('');
+                    setDeleteError(null);
+                    setDeleteDialogOpen(true);
+                  }}
+                  sx={{ fontWeight: 700, flexShrink: 0 }}
+                >
+                  Delete Account
+                </Button>
+              </Box>
+            </>
+          )}
         </CardContent>
       </Card>
+
+      {/* Delete Account Confirmation Dialog */}
+      <Dialog
+        open={deleteDialogOpen}
+        onClose={() => !isDeletingAccount && setDeleteDialogOpen(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700, color: 'error.main' }}>
+          Permanently Delete Account?
+        </DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+          <Alert severity="error" sx={{ py: 0.5 }}>
+            This action is irreversible. All your trades, journals, voice notes, and chart screenshots will be permanently erased. Export a backup from Reports first if needed.
+          </Alert>
+          {deleteError && <Alert severity="warning" sx={{ py: 0.5 }}>{deleteError}</Alert>}
+          <TextField
+            label="Current Password"
+            type="password"
+            size="small"
+            fullWidth
+            required
+            value={deletePassword}
+            onChange={(e) => setDeletePassword(e.target.value)}
+          />
+          <TextField
+            label='Type "DELETE MY ACCOUNT" to confirm'
+            size="small"
+            fullWidth
+            required
+            value={deleteConfirmText}
+            onChange={(e) => setDeleteConfirmText(e.target.value)}
+            placeholder="DELETE MY ACCOUNT"
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button
+            variant="text"
+            color="inherit"
+            disabled={isDeletingAccount}
+            onClick={() => setDeleteDialogOpen(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={isDeletingAccount}
+            onClick={handleDeleteAccount}
+            startIcon={<DeleteForeverRounded />}
+            sx={{ fontWeight: 700 }}
+          >
+            {isDeletingAccount ? 'Deleting...' : 'Permanently Delete'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

@@ -15,6 +15,7 @@ import sharp from 'sharp';
 import { ITradeAiAnalysis } from '@tradevault/shared';
 import { Trade, Attachment, TradeCandleSnapshot, User, Strategy } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { getStorage } from '../storage/index.js';
 import { detectHtfTrend4h, detectLtfSetup5m } from '@tradevault/financial-engine';
@@ -228,14 +229,8 @@ export class TradeAiAnalyzerService {
       availableStrategies,
     });
 
-    // 6. Try Google Gemini Flash Multimodal Synthesis (if key configured)
-    let activeKey = '';
-    if (user?.aiSettings?.geminiApiKey) {
-      activeKey = safeDecryptSecret(user.aiSettings.geminiApiKey) || '';
-    }
-    if (!activeKey && config.geminiApiKey) {
-      activeKey = config.geminiApiKey;
-    }
+    // 6. Try Google Gemini Flash Multimodal Synthesis (BYOK for public users)
+    const activeKey = resolveUserGeminiApiKey(user).apiKey || '';
 
     let finalAnalysis = quantAnalysis;
 

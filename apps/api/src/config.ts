@@ -67,6 +67,27 @@ export const config = {
   resendApiKey: process.env.RESEND_API_KEY?.trim() || '',
   emailFrom: process.env.EMAIL_FROM?.trim() || 'SetupMint Security <onboarding@resend.dev>',
 
+  // Public SaaS Launch & Multi-Tenant Governance
+  adminEmails: (process.env.ADMIN_EMAILS || 'komal@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
+  enableSwaggerDocs:
+    process.env.ENABLE_SWAGGER_DOCS === 'true' ||
+    (process.env.NODE_ENV || 'development') !== 'production',
+  allowPublicServerGeminiKey:
+    process.env.ALLOW_PUBLIC_SERVER_GEMINI_KEY === 'true' ||
+    (process.env.NODE_ENV || 'development') !== 'production',
+  publicAiDailyLimit: Number(process.env.PUBLIC_AI_DAILY_LIMIT || 25),
+  mt5AllowLegacyAccountId:
+    process.env.MT5_ALLOW_LEGACY_ACCOUNT_ID === 'true' ||
+    (process.env.NODE_ENV || 'development') !== 'production',
+  telegramPollingEnabled:
+    process.env.TELEGRAM_POLLING_ENABLED !== 'false',
+  maxUserStorageMb: Number(process.env.MAX_USER_STORAGE_MB || 100),
+  maxUserTrades: Number(process.env.MAX_USER_TRADES || 10000),
+  maxUserVoiceNotesPerDay: Number(process.env.MAX_USER_VOICE_NOTES_PER_DAY || 25),
+
   // Off-Site Backup Configuration
   backupS3Endpoint: process.env.BACKUP_S3_ENDPOINT || process.env.S3_ENDPOINT || '',
   backupS3Bucket: process.env.BACKUP_S3_BUCKET || '',

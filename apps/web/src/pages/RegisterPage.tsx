@@ -10,6 +10,8 @@ import {
   Button,
   Alert,
   Link,
+  Checkbox,
+  FormControlLabel,
   useTheme,
 } from '@mui/material';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
@@ -27,6 +29,7 @@ export function RegisterPage() {
   const [password, setPassword] = useState('');
   const [accountPreset, setAccountPreset] = useState<'INDIA_EQUITIES_FNO' | 'FOREX_CFD' | 'PROP_FIRM' | 'CUSTOM'>('FOREX_CFD');
   const [baseCurrency, setBaseCurrency] = useState('USD');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -47,13 +50,17 @@ export function RegisterPage() {
       toast.warning('Password must be at least 8 characters long.');
       return;
     }
+    if (!acceptedTerms) {
+      setError('Please review and accept the Terms of Service, Privacy Policy, and Risk Disclaimer to create an account.');
+      return;
+    }
 
     setError(null);
     setLoading(true);
 
     try {
-      await registerUser({ name, email, password, baseCurrency });
-      toast.success('Account created successfully!');
+      await registerUser({ name, email, password, baseCurrency, accountPreset, acceptedTerms: true });
+      toast.success('Account created with your starter trading ledger ready!');
       navigate('/');
     } catch (err: any) {
       const msg = err.message || 'Registration failed';
@@ -114,7 +121,7 @@ export function RegisterPage() {
               fullWidth
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Komal Trader"
+              placeholder="e.g. Alex Mercer"
             />
 
             <TextField
@@ -174,17 +181,41 @@ export function RegisterPage() {
               <MenuItem value="AED">UAE Dirham (AED)</MenuItem>
             </TextField>
 
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                />
+              }
+              label={
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4, display: 'block' }}>
+                  I agree to the{' '}
+                  <Link component={RouterLink} to="/terms" target="_blank" sx={{ fontWeight: 600 }}>
+                    Terms of Service &amp; Risk Disclaimer
+                  </Link>{' '}
+                  and{' '}
+                  <Link component={RouterLink} to="/privacy" target="_blank" sx={{ fontWeight: 600 }}>
+                    Privacy Policy
+                  </Link>
+                  .
+                </Typography>
+              }
+              sx={{ alignItems: 'flex-start', mt: 0.5 }}
+            />
+
             <Button
               type="submit"
               variant="contained"
               color="primary"
               fullWidth
               size="large"
-              disabled={loading}
+              disabled={loading || !acceptedTerms}
               endIcon={<ArrowForwardRounded />}
-              sx={{ fontWeight: 700, mt: 1 }}
+              sx={{ fontWeight: 700, mt: 0.5 }}
             >
-              {loading ? 'Creating account...' : 'Create Account'}
+              {loading ? 'Creating account...' : 'Create Free Account'}
             </Button>
           </form>
 

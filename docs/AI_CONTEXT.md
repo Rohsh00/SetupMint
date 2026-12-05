@@ -77,7 +77,7 @@ Trading Vault/
 
 ## 5. Primary Application Routes
 
-- `/login` & `/register` — Authentication pages
+- `/login`, `/register`, `/terms`, & `/privacy` — Authentication, starter account onboarding, 2-step OTP password reset & public Terms/Privacy/Risk Disclaimer pages
 - `/` — Performance Overview & Equity Curve (`DashboardPage`)
 - `/trades` — Master Trade Ledger with filtering & bulk actions (`TradesPage`)
 - `/trades/:id` — In-Depth Trade Review & Chart Gallery (`TradeDetailPage`)
@@ -97,8 +97,8 @@ Trading Vault/
 
 ## 6. Database Entities & Consistency Invariants
 
-### Entities (27 Mongoose Models):
-- `User` (with `aiSettings`, `riskSettings`, `liveWatcherSettings`, `patternDetectionSettings`), `Session` (SHA-256 tokenHash, sliding idle + absolute TTL), `TradingAccount` (`Decimal128`, `profile`, `propFirm`), `AccountTransaction`, `Trade` (with `setup` variant metadata, `risk.initialStopLoss` entry anchor, `risk.currentStopLoss`, `risk.plannedRiskAmount`, `calculated.excursion`, `calculated.liveMfeSummary`, `aiAnalysis`, and `auditLog`), `Instrument`, `CommodityMaster`, `HolidayCalendar`, `Strategy` (with `variants` array), `TradeTemplate`, `DailyJournal` (scoped by `{ userId, date, scopeKey }` + `aiDebrief`), `WeeklyReview`, `Attachment` (chart snapshots `AUTO_CHART` + voice recordings `VOICE_NOTE` with `voiceMeta` supporting `EOD_BRIEF`), `BrokerIntegration`, `BrokerImportMapping`, `BrokerFundsSnapshot`, `TradeCandleSnapshot`, `MarketDataIntegration` (Angel One SmartAPI fallback), `AngelOneInstrument`, `Mt5Command`, `PriceAlert`, `AlertState`, `AlertEvent`, `TelegramUpdateAudit`, `TelegramCallbackLock`, `AiUsageDaily`, `AuditLog`.
+### Entities (28 Mongoose Models):
+- `User` (with `role: 'USER' | 'ADMIN'`, `aiSettings`, `riskSettings`, `liveWatcherSettings`, `patternDetectionSettings`), `Session` (SHA-256 tokenHash, sliding idle + absolute TTL), `PasswordResetToken` (keyed HMAC-SHA256 OTP hash, 10m TTL, 5-attempt lockout), `TradingAccount` (`Decimal128`, `profile`, `propFirm`, per-account `mt5WebhookSecretHash`), `AccountTransaction`, `Trade` (with `setup` variant metadata, `risk.initialStopLoss` entry anchor, `risk.currentStopLoss`, `risk.plannedRiskAmount`, `calculated.excursion`, `calculated.liveMfeSummary`, `aiAnalysis`, and `auditLog`), `Instrument`, `CommodityMaster`, `HolidayCalendar`, `Strategy` (with `variants` array), `TradeTemplate`, `DailyJournal` (scoped by `{ userId, date, scopeKey }` + `aiDebrief`), `WeeklyReview`, `Attachment` (chart snapshots `AUTO_CHART` + voice recordings `VOICE_NOTE` with `voiceMeta` supporting `EOD_BRIEF`), `BrokerIntegration`, `BrokerImportMapping`, `BrokerFundsSnapshot`, `TradeCandleSnapshot`, `MarketDataIntegration` (Angel One SmartAPI fallback), `AngelOneInstrument`, `Mt5Command`, `PriceAlert`, `AlertState`, `AlertEvent`, `TelegramUpdateAudit`, `TelegramCallbackLock`, `AiUsageDaily`, `AuditLog`.
 
 ### Server Background Workers (Started in `apps/api/src/server.ts`):
 - `LiveExecutionWorker` — Live open trade monitoring, stop-threat/giveback evaluation, armed price alert triggers, dynamic step-trailing ratchet, and R-milestone alerts.

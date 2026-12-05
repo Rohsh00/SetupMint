@@ -7,6 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { config } from '../config.js';
 import { VoiceNoteService, isVoiceAttachmentDoc } from '../services/voice-note.service.js';
+import { QuotaService } from '../services/quota.service.js';
 
 /**
  * Validates file signature (magic bytes) directly against the in-memory buffer
@@ -93,6 +94,9 @@ export const attachmentRoutes: FastifyPluginAsync = async (app: FastifyInstance)
         error: { code: 'FILE_TOO_LARGE', message: `File exceeds maximum allowed size of ${config.maxFileSizeMb} MB` },
       });
     }
+
+    // Enforce per-user total storage quota before uploading to Cloudflare R2
+    await QuotaService.assertStorageQuota(req.user!.id, fileBuffer.length, req.user);
 
     // Validate file magic bytes signature BEFORE optimizing or saving to Cloudflare R2
     const isValidSignature = verifyImageMagicBytes(fileBuffer, data.mimetype);

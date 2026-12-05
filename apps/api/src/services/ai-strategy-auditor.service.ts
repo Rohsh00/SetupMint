@@ -16,6 +16,7 @@ import mongoose from 'mongoose';
 import { IAiStrategyAudit } from '@tradevault/shared';
 import { Strategy, Trade, User } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -140,14 +141,8 @@ export class AiStrategyAuditorService {
       description: strategy.description,
     });
 
-    // 2. Enhance with Gemini Flash if Key is Configured
-    let activeKey = '';
-    if (user?.aiSettings?.geminiApiKey) {
-      activeKey = safeDecryptSecret(user.aiSettings.geminiApiKey) || '';
-    }
-    if (!activeKey && config.geminiApiKey) {
-      activeKey = config.geminiApiKey;
-    }
+    // 2. Enhance with Gemini Flash if Key is Configured (BYOK for public users)
+    const activeKey = resolveUserGeminiApiKey(user).apiKey || '';
 
     if (activeKey && user?.aiSettings?.enabled !== false) {
       try {

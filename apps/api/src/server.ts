@@ -105,6 +105,9 @@ export async function buildApp() {
         'otpHash',
         'newPassword',
         'req.body.newPassword',
+        'mt5WebhookSecret',
+        'mt5WebhookSecretHash',
+        'req.headers["x-mt5-secret"]',
       ],
       transport: config.isDev
         ? {
@@ -122,33 +125,46 @@ export async function buildApp() {
     hsts: false, // Prevent browser from locking into HTTPS on IP / HTTP deployments
   });
 
-  // CORS (supports comma-separated origins, production domains, and local dev)
+  // CORS (strict exact-origin allowlist — never uses substring .includes() matching with credentials: true)
   const configuredOrigins = config.corsOrigin
-    ? config.corsOrigin.split(',').map((s) => s.trim()).filter(Boolean)
+    ? config.corsOrigin.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
     : [];
-  const allowedOrigins = Array.from(
-    new Set([...configuredOrigins, 'http://localhost:5173', 'http://127.0.0.1:5173'])
-  );
+  const devOrigins = config.nodeEnv === 'production' ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'];
+  const allowedOrigins = new Set([...configuredOrigins, ...devOrigins]);
 
   await app.register(cors, {
     origin: (origin, cb) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
+      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server webhooks)
       if (!origin) return cb(null, true);
-      const isAllowed =
-        allowedOrigins.includes(origin) ||
-        allowedOrigins.includes('*') ||
-        origin.includes('onrender.com') ||
-        origin.includes('localhost') ||
-        origin.includes('127.0.0.1');
-
-      if (isAllowed) {
+      const normalizedOrigin = origin.trim().replace(/\/+$/, '');
+      if (allowedOrigins.has(normalizedOrigin) || allowedOrigins.has('*')) {
         return cb(null, true);
+      }
+      // In non-production only, allow exact localhost / 127.0.0.1 hostnames on any port
+      if (config.nodeEnv !== 'production') {
+        try {
+          const parsed = new URL(normalizedOrigin);
+          if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+            return cb(null, true);
+          }
+        } catch {
+          // Malformed origin rejected below
+        }
       }
       return cb(new Error(`CORS origin not allowed: ${origin}`), false);
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key', 'x-idempotency-key'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Requested-With',
+      'X-Idempotency-Key',
+      'x-idempotency-key',
+      'x-mt5-secret',
+      'x-api-key',
+      'x-webhook-token',
+    ],
   });
 
   // Cookie Support
@@ -185,24 +201,26 @@ export async function buildApp() {
     }
   });
 
-  // OpenAPI Documentation
-  await app.register(swagger, {
-    openapi: {
-      info: {
-        title: 'TradeVault REST API',
-        description: 'Professional Trading Journal API documentation',
-        version: '1.0.0',
+  // OpenAPI Documentation (disabled in production unless ENABLE_SWAGGER_DOCS=true)
+  if (config.enableSwaggerDocs) {
+    await app.register(swagger, {
+      openapi: {
+        info: {
+          title: 'SetupMint REST API',
+          description: 'Professional Trading Journal API documentation',
+          version: '1.0.0',
+        },
       },
-    },
-  });
+    });
 
-  await app.register(swaggerUi, {
-    routePrefix: '/api/docs',
-    uiConfig: {
-      docExpansion: 'list',
-      deepLinking: false,
-    },
-  });
+    await app.register(swaggerUi, {
+      routePrefix: '/api/docs',
+      uiConfig: {
+        docExpansion: 'list',
+        deepLinking: false,
+      },
+    });
+  }
 
   // Root welcome endpoint
   app.get('/', async () => {
@@ -210,7 +228,7 @@ export async function buildApp() {
       name: 'SetupMint API Server',
       status: 'ONLINE',
       version: '1.0.0',
-      docs: '/api/docs',
+      ...(config.enableSwaggerDocs ? { docs: '/api/docs' } : {}),
       health: '/api/health',
       timestamp: new Date().toISOString(),
     };
@@ -303,10 +321,12 @@ if (
 
       const app = await buildApp();
 
-      // Start server-side execution worker, broker auto-sync, telegram polling and cockpit ticker daemons
+      // Start server-side execution worker, broker auto-sync, telegram polling (when enabled) and cockpit ticker daemons
       LiveExecutionWorker.start();
       BrokerAutoSyncWorker.start();
-      await TelegramPollingService.start();
+      if (config.telegramPollingEnabled) {
+        await TelegramPollingService.start();
+      }
       TelegramCockpitTickerWorker.start();
       GoldNewsAlertWorker.start();
       AiSchedulerWorker.start();

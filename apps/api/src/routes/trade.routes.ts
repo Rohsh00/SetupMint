@@ -42,6 +42,7 @@ import {
 } from '../db/models/index.js';
 import { getStorage } from '../storage/index.js';
 import { requireAuth } from '../middleware/auth.js';
+import { QuotaService } from '../services/quota.service.js';
 import { AccountService } from '../services/account.service.js';
 import { InstrumentService } from '../services/instrument.service.js';
 import { InstrumentClassifier } from '../services/instrument-classifier.service.js';
@@ -693,6 +694,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
   // Create trade
   app.post('/', async (req, reply) => {
+    await QuotaService.assertTradeQuota(req.user!.id, 1, req.user);
     // Check opt-in Hard Discipline Lockout Mode (scoped to target account when provided)
     const user = await User.findById(req.user!.id);
     if (user?.liveWatcherSettings?.hardDisciplineLockoutEnabled) {

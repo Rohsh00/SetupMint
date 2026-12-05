@@ -128,6 +128,12 @@ BACKUP_ALERT_TELEGRAM_CHAT_ID=
 | `GEMINI_API_KEY` | No | `''` (Disabled) | Optional server-level fallback Google Gemini API key for AI Copilot, Voice Transcription, EOD Voice Briefs, and Trade/Journal Analysis. | Users may also save personal encrypted keys or configure local Ollama/OpenAI-compatible providers in Settings > Profile & System. |
 | `RESEND_API_KEY` | No | `''` (Disabled) | Optional Resend API key for delivering 6-digit Forgot Password verification OTPs via email alongside Telegram OTP. | Stored exclusively in untracked `.env`. Telegram OTP works automatically without email config. |
 | `EMAIL_FROM` | No | `'SetupMint Security <onboarding@resend.dev>'` | Sender address for outbound password reset emails when `RESEND_API_KEY` is configured. | Must be a verified domain/sender in Resend for production use. |
+| `ADMIN_EMAILS` | No | `'komal@gmail.com'` | Comma-separated list of platform admin emails granted `ADMIN` role (`requireAdmin` for `/settings/run-backup` & `/holidays`). | Never list untrusted public emails. |
+| `ENABLE_SWAGGER_DOCS` | No | `false` in prod, `true` in dev | Controls whether `/api/docs` OpenAPI Swagger UI is mounted. | Keep `false` in public production deployments. |
+| `ALLOW_PUBLIC_SERVER_GEMINI_KEY` | No | `false` in prod, `true` in dev | When `false`, public `USER` accounts must provide their own free Google AI Studio key or local Ollama (BYOK) and cannot consume the server `GEMINI_API_KEY`. | Keep `false` in public production deployments to prevent quota drain. |
+| `MT5_ALLOW_LEGACY_ACCOUNT_ID` | No | `false` in prod, `true` in dev | When `false`, MT5 webhooks strictly require per-account `sm_mt5_...` cryptographic secrets. | Keep `false` in public production. |
+| `TELEGRAM_POLLING_ENABLED` | No | `true` | Enables/disables `TelegramPollingService` background loop on startup. | Set `false` in production behind HTTPS Telegram webhooks to save RAM. |
+| `MAX_USER_STORAGE_MB` / `MAX_USER_TRADES` / `MAX_USER_VOICE_NOTES_PER_DAY` | No | `100` / `10000` / `25` | Fair-use per-user multi-tenant quotas enforced by `QuotaService` (admins exempt). | Prevents R2/Atlas resource exhaustion from abusive public signups. |
 
 ---
 

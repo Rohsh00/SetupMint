@@ -11,6 +11,7 @@
 import mongoose from 'mongoose';
 import { DailyJournal, User, Trade } from '../db/models/index.js';
 import { config } from '../config.js';
+import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
 
@@ -55,15 +56,7 @@ export class AiVoiceJournalService {
    */
   static resolveGeminiApiKey(user: any): string | undefined {
     let geminiApiKey: string | undefined = undefined;
-    if (user?.aiSettings?.geminiApiKey) {
-      const dec = safeDecryptSecret(user.aiSettings.geminiApiKey);
-      geminiApiKey =
-        dec || (user.aiSettings.geminiApiKey.startsWith('••') ? undefined : user.aiSettings.geminiApiKey);
-    }
-    if (!geminiApiKey && config.geminiApiKey) {
-      geminiApiKey = config.geminiApiKey;
-    }
-    return geminiApiKey;
+    return resolveUserGeminiApiKey(user).apiKey;
   }
 
   /**

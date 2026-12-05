@@ -30,7 +30,7 @@ import { EconomicCalendarService } from '../services/economic-calendar.service.j
 import { PropMonteCarloService } from '../services/prop-monte-carlo.service.js';
 import { GlobalCfdCandleProvider } from '../services/market-data/global-cfd.provider.js';
 import { FyersService } from '../services/fyers.service.js';
-import { decryptSecret } from '../services/crypto.service.js';
+import { decryptSecret, encryptSecret, safeDecryptSecret } from '../services/crypto.service.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { config } from '../config.js';
 
@@ -1791,6 +1791,69 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         message: status.isActive
           ? 'History fetch command queued to connected MT5 EA. The EA will sync all today’s deals momentarily.'
           : 'Command queued to MT5 Bridge. If MT5 is closed, please start MT5 with the SetupMint EA attached or paste the trades report below.',
+      },
+    });
+  });
+
+  // Get per-account MT5 webhook secret metadata (and auto-provision on first view if requested)
+  app.get('/:id/mt5-webhook', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id });
+    if (!account) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+      });
+    }
+
+    const decryptedSecret = account.mt5WebhookSecretEncrypted
+      ? safeDecryptSecret(account.mt5WebhookSecretEncrypted)
+      : undefined;
+    const apiOrigin = `${req.protocol}://${req.headers.host || `127.0.0.1:${config.port}`}`;
+    const baseWebhookUrl = `${apiOrigin}/api/v1/integrations/mt5/webhook`;
+
+    return reply.send({
+      success: true,
+      data: {
+        accountId: account._id.toString(),
+        hasSecret: Boolean(account.mt5WebhookSecretHash),
+        secret: decryptedSecret || null,
+        webhookUrl: decryptedSecret ? `${baseWebhookUrl}?token=${decryptedSecret}` : baseWebhookUrl,
+        screenshotUrl: decryptedSecret
+          ? `${apiOrigin}/api/v1/integrations/mt5/screenshot?token=${decryptedSecret}`
+          : `${apiOrigin}/api/v1/integrations/mt5/screenshot`,
+        updatedAt: account.mt5WebhookSecretUpdatedAt || null,
+      },
+    });
+  });
+
+  // Generate or rotate per-account cryptographic MT5 webhook secret (sm_mt5_...)
+  app.post('/:id/mt5-webhook/rotate', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id });
+    if (!account) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+      });
+    }
+
+    const rawSecret = `sm_mt5_${crypto.randomBytes(24).toString('hex')}`;
+    const secretHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
+
+    account.mt5WebhookSecretHash = secretHash;
+    account.mt5WebhookSecretEncrypted = encryptSecret(rawSecret) || undefined;
+    account.mt5WebhookSecretUpdatedAt = new Date();
+    await account.save();
+
+    const apiOrigin = `${req.protocol}://${req.headers.host || `127.0.0.1:${config.port}`}`;
+    return reply.send({
+      success: true,
+      data: {
+        accountId: account._id.toString(),
+        hasSecret: true,
+        secret: rawSecret,
+        webhookUrl: `${apiOrigin}/api/v1/integrations/mt5/webhook?token=${rawSecret}`,
+        screenshotUrl: `${apiOrigin}/api/v1/integrations/mt5/screenshot?token=${rawSecret}`,
+        updatedAt: account.mt5WebhookSecretUpdatedAt,
       },
     });
   });

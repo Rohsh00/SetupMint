@@ -35,6 +35,9 @@ export interface ITradingAccountDoc extends Document {
   };
   propFirmConfig?: IPropFirmConfig;
   propFirm?: IPropFirmAccountData;
+  mt5WebhookSecretHash?: string;
+  mt5WebhookSecretEncrypted?: string;
+  mt5WebhookSecretUpdatedAt?: Date;
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -292,9 +295,21 @@ const TradingAccountSchema = new Schema<ITradingAccountDoc>(
       breachedRule: { type: String },
       breachReason: { type: String },
     },
+    mt5WebhookSecretHash: { type: String, index: true, sparse: true },
+    mt5WebhookSecretEncrypted: { type: String },
+    mt5WebhookSecretUpdatedAt: { type: Date },
     notes: { type: String },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret: any) => {
+        delete ret.mt5WebhookSecretHash;
+        delete ret.mt5WebhookSecretEncrypted;
+        return ret;
+      },
+    },
+  }
 );
 
 TradingAccountSchema.pre('validate', function (next) {

@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAdmin } from '../middleware/auth.js';
 import { HolidayService } from '../services/holiday.service.js';
 import { HolidayCalendar } from '../db/models/HolidayCalendar.js';
 
@@ -25,8 +25,8 @@ export const holidayRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     });
   });
 
-  // Authenticated endpoint to trigger external holiday sync (from Upstox API)
-  app.post('/sync', { preHandler: [requireAuth] }, async (req: any, reply) => {
+  // Admin-only endpoint to trigger external holiday sync (from Upstox API)
+  app.post('/sync', { preHandler: [requireAdmin] }, async (req: any, reply) => {
     try {
       const result = await HolidayService.syncFromUpstox();
       return reply.send({
@@ -45,8 +45,8 @@ export const holidayRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     }
   });
 
-  // Authenticated endpoint to add custom or emergency market holiday
-  app.post('/', { preHandler: [requireAuth] }, async (req: any, reply) => {
+  // Admin-only endpoint to add custom or emergency market holiday
+  app.post('/', { preHandler: [requireAdmin] }, async (req: any, reply) => {
     const { date, exchange = 'NSE', description, morningSessionClosed = true, eveningSessionClosed = true, isSpecialTrading = false } = req.body || {};
 
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {

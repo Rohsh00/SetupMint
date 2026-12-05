@@ -1,5 +1,6 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import {
   loginSchema,
   registerSchema,
@@ -7,18 +8,23 @@ import {
   forgotPasswordConfirmSchema,
   DEFAULT_LIVE_WATCHER_SETTINGS,
 } from '@tradevault/shared';
-import { Session, Trade, User } from '../db/models/index.js';
+import { Session, Trade, TradingAccount, User } from '../db/models/index.js';
 import { config } from '../config.js';
 import {
   clearSession,
   clearSessionCookie,
   createSession,
   hashSessionToken,
+  isAdminUser,
+  isDemoEmail,
   requireAuth,
   SESSION_COOKIE_NAME,
 } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { PasswordResetService } from '../services/password-reset.service.js';
+import { resolveUserGeminiApiKey } from '../services/ai-gateway.service.js';
+
+let activeDemoSeedPromise: Promise<void> | null = null;
 
 export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   // Register with stricter rate limiting
@@ -45,7 +51,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       });
     }
 
-    const { email, password, name, baseCurrency } = parseResult.data;
+    const { email, password, name, baseCurrency, accountPreset } = parseResult.data;
 
     const existing = await User.findOne({ email });
     if (existing) {
@@ -56,13 +62,64 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
+    const resolvedRole = isAdminUser({ email }) ? 'ADMIN' : 'USER';
     const user = await User.create({
       email,
       passwordHash,
       name,
-      baseCurrency,
+      role: resolvedRole,
+      baseCurrency: baseCurrency || (accountPreset === 'INDIA_EQUITIES_FNO' ? 'INR' : 'USD'),
       theme: 'dark',
     });
+
+    // Auto-provision starter TradingAccount when accountPreset is selected on signup
+    if (accountPreset) {
+      const starterCurrency = (user.baseCurrency || 'USD').toUpperCase();
+      const presetConfig =
+        accountPreset === 'INDIA_EQUITIES_FNO'
+          ? {
+              name: 'Primary NSE / F&O Account',
+              broker: 'Manual / Indian Broker',
+              accountType: 'FUTURES_OPTIONS' as const,
+              baseCurrency: 'INR',
+              initialBalance: '100000.00',
+            }
+          : accountPreset === 'PROP_FIRM'
+          ? {
+              name: 'Prop Firm Challenge Account',
+              broker: 'Prop Firm',
+              accountType: 'PROP_FIRM' as const,
+              baseCurrency: 'USD',
+              initialBalance: '10000.00',
+            }
+          : accountPreset === 'FOREX_CFD'
+          ? {
+              name: 'Primary Forex & CFD Account',
+              broker: 'MT5 / CFD Broker',
+              accountType: 'FOREX' as const,
+              baseCurrency: 'USD',
+              initialBalance: '10000.00',
+            }
+          : {
+              name: 'Primary Trading Account',
+              broker: 'Manual',
+              accountType: 'EQUITY' as const,
+              baseCurrency: starterCurrency,
+              initialBalance: '10000.00',
+            };
+
+      const decBalance = mongoose.Types.Decimal128.fromString(presetConfig.initialBalance);
+      await TradingAccount.create({
+        userId: user._id,
+        name: presetConfig.name,
+        broker: presetConfig.broker,
+        accountType: presetConfig.accountType,
+        baseCurrency: presetConfig.baseCurrency,
+        initialBalance: decBalance,
+        currentBalance: decBalance,
+        status: 'ACTIVE',
+      }).catch(() => {});
+    }
 
     const token = await createSession(user._id.toString(), req, reply);
 
@@ -73,6 +130,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           id: user._id.toString(),
           email: user.email,
           name: user.name,
+          role: resolvedRole,
+          isDemo: false,
           baseCurrency: user.baseCurrency,
           theme: user.theme,
           defaultAccountScope: user.defaultAccountScope || 'ALL',
@@ -123,13 +182,20 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
 
       if (needsSeed) {
-        req.log.info('[Auth] Demo account missing or out of date. Seeding demo dataset with live trades...');
-        const { SetupMintSeedEngine } = await import('../seed/seed-engine.js');
-        await SetupMintSeedEngine.run({
-          profile: 'active-trader',
-          density: 'minimal',
-          randomSeed: 42,
-        });
+        if (!activeDemoSeedPromise) {
+          req.log.info('[Auth] Demo account missing or out of date. Seeding demo dataset with live trades...');
+          activeDemoSeedPromise = (async () => {
+            const { SetupMintSeedEngine } = await import('../seed/seed-engine.js');
+            await SetupMintSeedEngine.run({
+              profile: 'active-trader',
+              density: 'minimal',
+              randomSeed: 42,
+            });
+          })().finally(() => {
+            activeDemoSeedPromise = null;
+          });
+        }
+        await activeDemoSeedPromise;
         user = await User.findOne({ email });
       }
     }
@@ -170,6 +236,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           id: user._id.toString(),
           email: user.email,
           name: user.name,
+          role: isAdminUser(user) ? 'ADMIN' : 'USER',
+          isDemo: isDemoEmail(user.email),
           baseCurrency: user.baseCurrency,
           theme: user.theme,
           defaultAccountScope: user.defaultAccountScope || 'ALL',
@@ -206,13 +274,20 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
 
       if (needsSeed) {
-        req.log.info('[Auth] Demo account missing or out of date. Seeding demo dataset with live trades...');
-        const { SetupMintSeedEngine } = await import('../seed/seed-engine.js');
-        await SetupMintSeedEngine.run({
-          profile: 'active-trader',
-          density: 'minimal',
-          randomSeed: 42,
-        });
+        if (!activeDemoSeedPromise) {
+          req.log.info('[Auth] Demo account missing or out of date. Seeding demo dataset with live trades...');
+          activeDemoSeedPromise = (async () => {
+            const { SetupMintSeedEngine } = await import('../seed/seed-engine.js');
+            await SetupMintSeedEngine.run({
+              profile: 'active-trader',
+              density: 'minimal',
+              randomSeed: 42,
+            });
+          })().finally(() => {
+            activeDemoSeedPromise = null;
+          });
+        }
+        await activeDemoSeedPromise;
         user = await User.findOne({ email });
       }
 
@@ -383,6 +458,15 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       watcherObj.telegramBotToken = '••••••••';
     }
 
+    const meGemini = resolveUserGeminiApiKey(user);
+    const meHasGeminiKey = Boolean(meGemini.apiKey);
+    const meMaskedGeminiKey =
+      meGemini.source === 'USER_BYOK'
+        ? '••••••••'
+        : meGemini.source === 'SERVER_DEFAULT'
+        ? '•••••••• (Server Default)'
+        : '';
+
     return reply.send({
       success: true,
       data: {
@@ -390,6 +474,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           id: user._id.toString(),
           email: user.email,
           name: user.name,
+          role: isAdminUser(user) ? 'ADMIN' : 'USER',
+          isDemo: isDemoEmail(user.email),
           baseCurrency: user.baseCurrency,
           theme: user.theme,
           defaultAccountScope: user.defaultAccountScope || 'ALL',
@@ -401,15 +487,15 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             model: user.aiSettings.model || 'gemini-3.5-flash-lite',
             autoAnalyzeTrades: user.aiSettings.autoAnalyzeTrades ?? true,
             autoApplyTradeDetails: user.aiSettings.autoApplyTradeDetails ?? false,
-            hasGeminiApiKey: Boolean(user.aiSettings.geminiApiKey || config.geminiApiKey),
-            geminiApiKey: user.aiSettings.geminiApiKey ? '••••••••' : (config.geminiApiKey ? '•••••••• (Server Default)' : ''),
+            hasGeminiApiKey: meHasGeminiKey,
+            geminiApiKey: meMaskedGeminiKey,
           } : {
             enabled: true,
             model: 'gemini-3.5-flash-lite',
             autoAnalyzeTrades: true,
             autoApplyTradeDetails: false,
-            hasGeminiApiKey: Boolean(config.geminiApiKey),
-            geminiApiKey: config.geminiApiKey ? '•••••••• (Server Default)' : '',
+            hasGeminiApiKey: meHasGeminiKey,
+            geminiApiKey: meMaskedGeminiKey,
           },
           createdAt: user.createdAt,
         },

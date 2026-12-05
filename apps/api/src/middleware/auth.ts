@@ -3,11 +3,80 @@ import crypto from 'crypto';
 import { Session, User } from '../db/models/index.js';
 import { config } from '../config.js';
 
+export const DEMO_USER_EMAIL = 'trader@tradevault.local';
+
 export interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
   baseCurrency: string;
+  role: 'USER' | 'ADMIN';
+  isDemo: boolean;
+}
+
+export function isDemoEmail(email?: string | null): boolean {
+  return Boolean(email && email.toLowerCase().trim() === DEMO_USER_EMAIL);
+}
+
+export function isAdminUser(user?: { role?: string; email?: string } | null): boolean {
+  if (!user) return false;
+  if (user.role === 'ADMIN') return true;
+  if (user.email && config.adminEmails.includes(user.email.toLowerCase().trim())) return true;
+  return false;
+}
+
+export async function requireAdmin(
+  req: FastifyRequest,
+  reply: FastifyReply
+): Promise<void> {
+  if (!req.user) {
+    await requireAuth(req, reply);
+    if (reply.sent || !req.user) return;
+  }
+
+  if (!isAdminUser(req.user)) {
+    return reply.status(403).send({
+      success: false,
+      error: {
+        code: 'ADMIN_REQUIRED',
+        message: 'Administrator privileges are required to perform this action.',
+      },
+    });
+  }
+}
+
+const DEMO_READ_LIKE_POST_PATHS = [
+  '/api/v1/auth/logout',
+  '/api/v1/auth/login',
+  '/api/v1/auth/demo-login',
+  '/api/v1/trades/drilldown',
+  '/api/v1/analytics/what-if',
+  '/api/v1/risk/calculate',
+];
+
+/**
+ * Protects the shared public demo account (trader@tradevault.local) from being mutated
+ * or vandalized by concurrent visitors while allowing full read/analytics exploration.
+ */
+export async function blockDemoMutations(
+  req: FastifyRequest,
+  reply: FastifyReply
+): Promise<void> {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+
+  if (!req.user || !req.user.isDemo) return;
+
+  const cleanPath = (req.url || '').split('?')[0];
+  if (DEMO_READ_LIKE_POST_PATHS.includes(cleanPath)) return;
+
+  return reply.status(403).send({
+    success: false,
+    error: {
+      code: 'DEMO_READ_ONLY',
+      message: 'The shared demo account is read-only. Create a free account to log trades, edit settings, or connect brokers.',
+    },
+  });
 }
 
 declare module 'fastify' {
@@ -218,12 +287,19 @@ export async function requireAuth(
     });
   }
 
+  const resolvedRole: 'USER' | 'ADMIN' = isAdminUser(user) ? 'ADMIN' : 'USER';
+
   req.user = {
     id: user._id.toString(),
     email: user.email,
     name: user.name,
     baseCurrency: user.baseCurrency,
+    role: resolvedRole,
+    isDemo: isDemoEmail(user.email),
   };
   req.sessionId = session._id.toString();
+
+  // Enforce read-only protection on the shared public demo account
+  await blockDemoMutations(req, reply);
 }
 

@@ -486,29 +486,30 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     }
     if (activeAccount) {
       const isFyers = (activeAccount.broker || '').toUpperCase() === 'FYERS';
-      const isElefin = (activeAccount.broker || '').toUpperCase().includes('ELEFIN');
+      const brokerUpper = (activeAccount.broker || '').toUpperCase();
+      const isMt5 = brokerUpper.includes('MT5') || brokerUpper.includes('METATRADER') || brokerUpper.includes('ELEFIN');
       const isProp =
         activeAccount.accountType === 'PROP_FIRM' ||
         Boolean(activeAccount.propFirm?.firmKey) ||
         Boolean(activeAccount.propFirmConfig?.enabled);
 
       return {
-        marketRegion: isFyers ? 'IN' : isElefin ? 'GLOBAL' : isProp ? 'GLOBAL' : 'GLOBAL',
+        marketRegion: isFyers ? 'IN' : isMt5 ? 'GLOBAL' : isProp ? 'GLOBAL' : 'GLOBAL',
         baseCurrency: activeAccount.baseCurrency || (isFyers ? 'INR' : 'USD'),
         timezone: isFyers ? 'Asia/Kolkata' : 'UTC',
-        feeModelKey: isFyers ? 'INDIA_STATUTORY' : isElefin ? 'FOREX_COMMISSION' : isProp ? 'FOREX_COMMISSION' : 'NONE',
-        executionAdapterKey: isFyers ? 'FYERS' : isElefin ? 'ELEFIN_MT5' : isProp ? 'PROP_SIM' : 'MANUAL',
-        positionModel: isElefin ? 'HEDGING' : 'NETTING_FIFO',
-        sessionCalendarKey: isFyers ? 'NSE' : isElefin ? 'FOREX_24_5' : isProp ? 'FOREX_24_5' : 'FOREX_24_5',
+        feeModelKey: isFyers ? 'INDIA_STATUTORY' : isMt5 ? 'FOREX_COMMISSION' : isProp ? 'FOREX_COMMISSION' : 'NONE',
+        executionAdapterKey: isFyers ? 'FYERS' : isMt5 ? 'ELEFIN_MT5' : isProp ? 'PROP_SIM' : 'MANUAL',
+        positionModel: isMt5 ? 'HEDGING' : 'NETTING_FIFO',
+        sessionCalendarKey: isFyers ? 'NSE' : isMt5 ? 'FOREX_24_5' : isProp ? 'FOREX_24_5' : 'FOREX_24_5',
         capabilities: activeAccount.capabilities || {
-          canPlaceOrders: isFyers || isElefin || isProp,
-          canModifyStopLoss: isFyers || isElefin || isProp,
-          canExitPositions: isFyers || isElefin || isProp,
-          canScaleLadder: isFyers || isElefin || isProp,
-          canAutoExecute: isFyers || isElefin || isProp,
+          canPlaceOrders: isFyers || isMt5 || isProp,
+          canModifyStopLoss: isFyers || isMt5 || isProp,
+          canExitPositions: isFyers || isMt5 || isProp,
+          canScaleLadder: isFyers || isMt5 || isProp,
+          canAutoExecute: isFyers || isMt5 || isProp,
           canSyncFunds: isFyers,
           canFetchHistory: isFyers,
-          canStreamQuotes: isFyers || isElefin || isProp,
+          canStreamQuotes: isFyers || isMt5 || isProp,
         },
       };
     }

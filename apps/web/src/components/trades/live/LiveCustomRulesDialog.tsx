@@ -64,7 +64,7 @@ export function LiveCustomRulesDialog({
   const currSym = getCurrencySymbol(metric?.currency);
 
   const isMt5 = Boolean((metric as any)?.isMt5 || /elefin|mt5/i.test((metric as any)?.accountBroker || ''));
-  const brokerLabel = isMt5 ? 'MT5 (Elefin)' : 'FYERS';
+  const brokerLabel = isMt5 ? 'MetaTrader 5 (MT5)' : 'FYERS';
 
   const isForexOrMt5 = Boolean(
     (metric as any)?.isMt5 ||

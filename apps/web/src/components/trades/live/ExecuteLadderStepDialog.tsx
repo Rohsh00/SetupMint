@@ -62,7 +62,7 @@ export function ExecuteLadderStepDialog({
   const currSym = caps.currency.symbol || getCurrencySymbol((metric as any)?.currency || caps.currency.code || 'USD');
 
   const isMt5 = Boolean((metric as any)?.isMt5 || /elefin|mt5/i.test((metric as any)?.accountBroker || ''));
-  const brokerLabel = isMt5 ? 'MT5 (Elefin)' : 'FYERS';
+  const brokerLabel = isMt5 ? 'MetaTrader 5 (MT5)' : 'FYERS';
 
   // Data health check
   const effectiveDataHealth: ILiveDataHealth | undefined = dataHealth || metric?.dataHealth;

@@ -1090,7 +1090,7 @@ export function QuickCloseTradeDialog({
               />
               <Box>
                 <Typography variant="body2" sx={{ fontWeight: 800, color: executeOnBroker ? '#10B981' : 'text.secondary' }}>
-                  Live Broker Order ({isMt5Trade ? 'MT5 / Elefin Bridge' : 'FYERS API v3'})
+                  Live Broker Order ({isMt5Trade ? 'MetaTrader 5 (MT5) Bridge' : 'FYERS API v3'})
                 </Typography>
                 <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', fontSize: '0.72rem' }}>
                   {isBrokerExecutionBlocked
@@ -1270,7 +1270,7 @@ export function QuickCloseTradeDialog({
           </Box>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Typography variant="caption" sx={{ color: muiTheme.palette.text.secondary }}>
-              {tradeCurrency === 'USD' ? 'Total Costs (Forex / Elefin: Spread-based)' : 'Total Costs & Taxes (STT, Stamp, Exchange, GST)'}
+              {tradeCurrency === 'USD' ? 'Total Costs (Forex / MT5: Spread & Commission)' : 'Total Costs & Taxes (STT, Stamp, Exchange, GST)'}
             </Typography>
             <Typography variant="body2" sx={{ fontFamily: `'JetBrains Mono', monospace`, color: muiTheme.palette.text.secondary }}>
               {isPriceValid ? formatCurrency(totalCosts, tradeCurrency) : '—'}

@@ -271,7 +271,7 @@ export function ExecutionQualityTab({
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
           {caps.broker.adapter === 'ELEFIN_MT5' ? (
-            <Tooltip title="Elefin MT5 excursion is synchronized directly via real MT5 tickets and spot CFD candles. Domestic broker backfill is disabled for Elefin." arrow>
+            <Tooltip title="MT5 excursion is synchronized directly via live MT5 tickets and spot CFD candles. Domestic Indian broker backfill is disabled for MT5 accounts." arrow>
               <Chip
                 icon={<CheckCircleRoundedIcon style={{ fontSize: 14 }} />}
                 label="MT5 Bridge Synchronized"

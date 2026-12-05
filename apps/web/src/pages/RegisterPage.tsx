@@ -158,7 +158,7 @@ export function RegisterPage() {
               onChange={(e) => handlePresetChange(e.target.value as any)}
               helperText="Determines your market sessions, fee calculations, and base currency"
             >
-              <MenuItem value="FOREX_CFD">Global Forex & CFD / Elefin (USD, 24/5 Calendar)</MenuItem>
+              <MenuItem value="FOREX_CFD">Global Forex &amp; CFD / MT5 (USD, 24/5 Calendar)</MenuItem>
               <MenuItem value="INDIA_EQUITIES_FNO">Indian Equities & F&O / FYERS (INR, NSE/IST)</MenuItem>
               <MenuItem value="PROP_FIRM">Prop Firm Challenge (USD, Pre-trade Risk Guards)</MenuItem>
               <MenuItem value="CUSTOM">Custom Market & Base Currency</MenuItem>

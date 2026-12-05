@@ -4720,7 +4720,7 @@ export function LiveOpenTradeWatcher({
                     />
                     <Box>
                       <Typography variant="caption" sx={{ fontWeight: 800, display: 'block', color: executeSlOnBroker ? '#10B981' : 'text.secondary' }}>
-                        {isMt5Metric ? 'Live Broker Execution (MT5 / Elefin Bridge)' : 'Live Broker Execution (FYERS API v3)'}
+                        {isMt5Metric ? 'Live Broker Execution (MetaTrader 5 Bridge)' : 'Live Broker Execution (FYERS API v3)'}
                       </Typography>
                       <Typography variant="caption" sx={{ fontSize: '0.68rem', color: 'text.secondary' }}>
                         {executeSlOnBroker

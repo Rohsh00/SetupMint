@@ -690,7 +690,7 @@ export function AppLayout() {
                             <span>💼 {acc.name}</span>
                             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                               <Chip size="small" label={acc.baseCurrency} sx={{ height: 18, fontSize: '0.625rem', fontWeight: 700 }} />
-                              <Chip size="small" variant="outlined" label={acc.profile?.executionAdapterKey || acc.broker || 'MANUAL'} sx={{ height: 18, fontSize: '0.6rem' }} />
+                              <Chip size="small" variant="outlined" label={acc.profile?.executionAdapterKey === 'ELEFIN_MT5' ? 'MT5' : acc.profile?.executionAdapterKey || acc.broker || 'MANUAL'} sx={{ height: 18, fontSize: '0.6rem' }} />
                             </Box>
                           </Box>
                         </MenuItem>
@@ -701,7 +701,7 @@ export function AppLayout() {
                             <span>🏆 {acc.name}</span>
                             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                               <Chip size="small" label={acc.baseCurrency} sx={{ height: 18, fontSize: '0.625rem', fontWeight: 700 }} />
-                              <Chip size="small" variant="outlined" label={acc.profile?.executionAdapterKey || acc.broker || 'MANUAL'} sx={{ height: 18, fontSize: '0.6rem' }} />
+                              <Chip size="small" variant="outlined" label={acc.profile?.executionAdapterKey === 'ELEFIN_MT5' ? 'MT5' : acc.profile?.executionAdapterKey || acc.broker || 'MANUAL'} sx={{ height: 18, fontSize: '0.6rem' }} />
                             </Box>
                           </Box>
                         </MenuItem>
@@ -712,7 +712,7 @@ export function AppLayout() {
                             <span>🧪 {acc.name}</span>
                             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                               <Chip size="small" label={acc.baseCurrency} sx={{ height: 18, fontSize: '0.625rem', fontWeight: 700 }} />
-                              <Chip size="small" variant="outlined" label={acc.profile?.executionAdapterKey || acc.broker || 'MANUAL'} sx={{ height: 18, fontSize: '0.6rem' }} />
+                              <Chip size="small" variant="outlined" label={acc.profile?.executionAdapterKey === 'ELEFIN_MT5' ? 'MT5' : acc.profile?.executionAdapterKey || acc.broker || 'MANUAL'} sx={{ height: 18, fontSize: '0.6rem' }} />
                             </Box>
                           </Box>
                         </MenuItem>

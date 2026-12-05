@@ -130,8 +130,8 @@ export function SyncMt5Modal({ open, onClose, accountId, accountName }: SyncMt5M
   };
 
   const handleCopyToken = () => {
-    navigator.clipboard.writeText(accountId || 'elefin');
-    toast.info('Account Token copied to clipboard!');
+    navigator.clipboard.writeText(accountId || '');
+    toast.info('Account ID copied — generate your secure sm_mt5_ secret in Settings > Broker Connections.');
   };
 
   return (
@@ -165,7 +165,7 @@ export function SyncMt5Modal({ open, onClose, accountId, accountName }: SyncMt5M
               Sync MetaTrader 5 Trades
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-              {accountName || 'Elefin MT5 Account'}
+              {accountName || 'MetaTrader 5 (MT5) Account'}
             </Typography>
           </Box>
         </Box>
@@ -350,7 +350,7 @@ export function SyncMt5Modal({ open, onClose, accountId, accountName }: SyncMt5M
 
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, fontSize: '0.75rem', color: 'text.secondary' }}>
                 <Typography variant="caption" sx={{ display: 'block', lineHeight: 1.5 }}>
-                  <strong>Step 1:</strong> Place <code>SetupMint_Elefin_Bridge.mq5</code> in your MT5 <code>MQL5/Experts</code> directory (in MT5: <em>File → Open Data Folder → MQL5 → Experts</em>).
+                  <strong>Step 1:</strong> Place your <code>SetupMint MT5 Bridge</code> Expert Advisor (<code>.mq5</code>) in your MT5 <code>MQL5/Experts</code> directory (in MT5: <em>File → Open Data Folder → MQL5 → Experts</em>).
                 </Typography>
                 <Typography variant="caption" sx={{ display: 'block', lineHeight: 1.5 }}>
                   <strong>Step 2:</strong> In MetaEditor (press <strong>F4</strong>), open the file and press <strong>F7 (Compile)</strong>.
@@ -362,7 +362,7 @@ export function SyncMt5Modal({ open, onClose, accountId, accountName }: SyncMt5M
                   </Box>
                 </Typography>
                 <Typography variant="caption" sx={{ display: 'block', lineHeight: 1.5 }}>
-                  <strong>Step 4:</strong> Attach the EA to any chart (e.g. <code>XAUUSD</code>). Under the <strong>Inputs</strong> tab, set <code>InpToken</code> to <code>{accountId || 'elefin'}</code> and <code>InpSyncTimerSec = 1</code> for 1-second live ticks.
+                  <strong>Step 4:</strong> Attach the EA to any chart (e.g. <code>XAUUSD</code>). Under the <strong>Inputs</strong> tab, paste your per-account webhook secret (<code>sm_mt5_...</code> from <strong>Settings → Broker Connections</strong>) into <code>InpToken</code> and set <code>InpSyncTimerSec = 1</code> for 1-second live ticks.
                 </Typography>
                 <Typography variant="caption" sx={{ display: 'block', lineHeight: 1.5, color: '#10B981', fontWeight: 600 }}>
                   ⚡ When connected, the Live Watcher shows a green <strong>MT5 LIVE</strong> badge and streams prices directly from your MT5 terminal!

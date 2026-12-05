@@ -1209,7 +1209,7 @@ export function AccountsPage() {
                 onChange={(e) => setExecutionAdapterKey(e.target.value)}
               >
                 <MenuItem value="FYERS">FYERS Direct Live</MenuItem>
-                <MenuItem value="ELEFIN_MT5">Elefin MT5 Bridge</MenuItem>
+                <MenuItem value="ELEFIN_MT5">MetaTrader 5 (MT5) Bridge</MenuItem>
                 <MenuItem value="PROP_SIM">Prop Firm Simulated</MenuItem>
                 <MenuItem value="MANUAL">Manual / Read-Only</MenuItem>
               </TextField>

@@ -741,7 +741,7 @@ export function BrokerConnectionsTab({
 
             <Alert severity="info" sx={{ fontSize: '0.8125rem', py: 0.75 }}>
               <span>
-                <strong>Forex &amp; Crypto Execution:</strong> SetupMint communicates directly with your MT5 terminal via the <code>SetupMint_Elefin_Bridge.mq5</code> Expert Advisor. You can place market orders, manage SL/TP, and track live Gold (<code>XAUUSD</code>) and Ethereum (<code>ETHUSD</code>) quotes from your Telegram Bot.
+                <strong>Forex &amp; Crypto Execution:</strong> SetupMint communicates directly with any MetaTrader 5 broker terminal via the <code>SetupMint MT5 Bridge EA</code>. You can place market orders, manage SL/TP, and track live Gold (<code>XAUUSD</code>), Crypto, Forex, and Index quotes from your Telegram Bot.
               </span>
             </Alert>
 

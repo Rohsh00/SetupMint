@@ -701,4 +701,89 @@ describe('MetaTrader 5 / Elefin Webhook Duplicate Fill Prevention & Self-Healing
     expect(trade?.calculated?.openQuantity).toBe(0);
     expect(trade?.calculated?.closedQuantity).toBe(0.05);
   });
+
+  it('reconciles multiple distinct partial exit deals when an untracked position is backfilled via FETCH_HISTORY', async () => {
+    const backfillTicket = '19348648';
+
+    // Deal #1 arrives first for an untracked trade (creates trade with 0.02 entry & 0.02 exit)
+    const deal1Res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/integrations/mt5/webhook?token=${accountId}`,
+      payload: {
+        action: 'CLOSE',
+        ticket: backfillTicket,
+        deal_id: '30285358',
+        symbol: 'XAUUSD',
+        type: 'BUY',
+        volume: 0.02,
+        open_price: 3756.41,
+        close_price: 3766.38,
+        profit: 19.94,
+        commission: 0,
+        swap: 0,
+        open_time: '2026-12-07T05:57:19.000Z',
+        close_time: '2026-12-07T06:08:55.000Z',
+      },
+    });
+    expect(deal1Res.statusCode).toBe(200);
+
+    // Deal #2 arrives with a DIFFERENT deal_id for the second 0.02 partial exit
+    const deal2Res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/integrations/mt5/webhook?token=${accountId}`,
+      payload: {
+        action: 'CLOSE',
+        ticket: backfillTicket,
+        deal_id: '30285499',
+        symbol: 'XAUUSD',
+        type: 'BUY',
+        volume: 0.02,
+        open_price: 3756.41,
+        close_price: 3769.25,
+        profit: 25.68,
+        commission: 0,
+        swap: 0,
+        open_time: '2026-12-07T05:57:19.000Z',
+        close_time: '2026-12-07T06:10:27.000Z',
+      },
+    });
+    expect(deal2Res.statusCode).toBe(200);
+    expect(JSON.parse(deal2Res.body).results[0].status).toBe('CLOSED');
+
+    // Re-delivering Deal #2 with the SAME deal_id must remain idempotent (ALREADY_CLOSED)
+    const deal2DupRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/integrations/mt5/webhook?token=${accountId}`,
+      payload: {
+        action: 'CLOSE',
+        ticket: backfillTicket,
+        deal_id: '30285499',
+        symbol: 'XAUUSD',
+        type: 'BUY',
+        volume: 0.02,
+        open_price: 3756.41,
+        close_price: 3769.25,
+        profit: 25.68,
+        commission: 0,
+        swap: 0,
+        open_time: '2026-12-07T05:57:19.000Z',
+        close_time: '2026-12-07T06:10:27.000Z',
+      },
+    });
+    expect(deal2DupRes.statusCode).toBe(200);
+    expect(JSON.parse(deal2DupRes.body).results[0].status).toBe('ALREADY_CLOSED');
+
+    const trade = await Trade.findOne({
+      userId: new mongoose.Types.ObjectId(userId),
+      tags: `MT5_TICKET_${backfillTicket}`,
+    });
+    expect(trade).toBeDefined();
+    expect(trade?.status).toBe('CLOSED');
+    expect(trade?.executionMode).toBe('ADVANCED');
+    expect(trade?.simpleExecution?.quantity).toBe(0.04);
+    expect(trade?.fills?.length).toBe(3); // 1 expanded ENTRY (0.04) + 2 distinct EXIT deals (0.02 + 0.02)
+    expect(trade?.calculated?.closedQuantity).toBe(0.04);
+    expect(trade?.calculated?.openQuantity).toBe(0);
+    expect(trade?.calculated?.netPnL).toBeCloseTo(45.62, 2);
+  });
 });

@@ -1053,11 +1053,18 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
             (f: any) => String(f.type || '').toUpperCase() === 'EXIT'
           ).length;
 
+          // A CLOSE webhook carrying a brand-new, unseen broker deal_id on an existing ticket
+          // represents a distinct partial exit deal (e.g., backfilled via FETCH_HISTORY when the
+          // original OPEN event was missed and Deal #1 created the trade with only Deal #1's volume).
+          // Never drop a brand-new distinct broker deal_id as a duplicate!
+          const isNewDistinctBrokerDeal = Boolean(dealIdStr) && !alreadyHasThisFill && !replacedPendingFill;
+
           const isDuplicate =
             !replacedPendingFill &&
             (alreadyHasThisFill ||
-              (trade.status === 'CLOSED' && totalExitQty >= totalEntryQty - 1e-8) ||
-              remainingOpenQty <= 0);
+              (!isNewDistinctBrokerDeal &&
+                ((trade.status === 'CLOSED' && totalExitQty >= totalEntryQty - 1e-8) ||
+                  remainingOpenQty <= 0)));
 
           if (isDuplicate) {
             // Already closed or duplicate exit webhook: do NOT push duplicate fills
@@ -1139,15 +1146,50 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
           }
 
           // Legitimate close or partial close (or upgraded pending fill)
+          let effectiveEntryQty = totalEntryQty;
           if (!replacedPendingFill) {
-            const fillQty = Math.min(volume, remainingOpenQty > 0 ? remainingOpenQty : volume);
+            let fillQty = volume;
+
+            // If this is a brand-new distinct broker deal_id whose cumulative exit volume exceeds
+            // the recorded entry volume (happens when a multi-partial trade is backfilled from
+            // closed deal history without the original OPEN snapshot), expand the ENTRY fill and
+            // simpleExecution.quantity so all partial exits reconcile accurately.
+            const projectedTotalExits = Number((totalExitQty + volume).toFixed(8));
+            if (isNewDistinctBrokerDeal && projectedTotalExits > totalEntryQty + 1e-8) {
+              const deficit = Number((projectedTotalExits - totalEntryQty).toFixed(8));
+              const entryFillIdx = (trade.fills || []).findIndex(
+                (f: any) => String(f.type || '').toUpperCase() === 'ENTRY'
+              );
+              if (entryFillIdx >= 0) {
+                trade.fills[entryFillIdx].quantity = Number(
+                  ((Number(trade.fills[entryFillIdx].quantity) || 0) + deficit).toFixed(8)
+                );
+              } else {
+                trade.fills.unshift({
+                  fillId: `mt5_${ticketStr}_entry`,
+                  timestamp: trade.entryTime || (item.open_time ? new Date(item.open_time) : new Date()),
+                  type: 'ENTRY',
+                  price: trade.simpleExecution?.entryPrice || entryPrice,
+                  quantity: projectedTotalExits,
+                  fee: 0,
+                } as any);
+              }
+              effectiveEntryQty = projectedTotalExits;
+              if (trade.simpleExecution) {
+                trade.simpleExecution.quantity = effectiveEntryQty;
+              }
+              fillQty = volume;
+            } else {
+              fillQty = Math.min(volume, remainingOpenQty > 0 ? remainingOpenQty : volume);
+            }
+
             trade.fills.push({
               fillId: targetExitFillId,
               timestamp: item.close_time ? new Date(item.close_time) : new Date(),
               type: 'EXIT',
               price: exitPriceFinal,
               quantity: fillQty,
-              fee: commission > 0 ? Number((commission / 2).toFixed(2)) : 0,
+              fee: commission > 0 ? Number(commission.toFixed(2)) : 0,
             } as any);
           }
 
@@ -1155,18 +1197,26 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
           trade.fills = sanitizedAfter.fills as any;
           trade.markModified('fills');
 
+          const totalEntryAfter = (trade.fills || [])
+            .filter((f: any) => String(f.type || '').toUpperCase() === 'ENTRY')
+            .reduce((sum: number, f: any) => sum + (Number(f.quantity) || 0), 0);
           const totalExitedAfter = (trade.fills || [])
             .filter((f: any) => String(f.type || '').toUpperCase() === 'EXIT')
             .reduce((sum: number, f: any) => sum + (Number(f.quantity) || 0), 0);
           const exitCountAfter = (trade.fills || [])
             .filter((f: any) => String(f.type || '').toUpperCase() === 'EXIT')
             .length;
-          isFullyClosed = totalExitedAfter >= totalEntryQty - 1e-8 && totalEntryQty > 0;
+          effectiveEntryQty = totalEntryAfter > 0 ? totalEntryAfter : effectiveEntryQty;
+          isFullyClosed = totalExitedAfter >= effectiveEntryQty - 1e-8 && effectiveEntryQty > 0;
 
           trade.status = isFullyClosed ? 'CLOSED' : 'OPEN';
           trade.executionMode = !isFullyClosed || exitCountAfter > 1 ? 'ADVANCED' : 'SIMPLE';
           if (isFullyClosed) {
-            trade.exitTime = item.close_time ? new Date(item.close_time) : new Date();
+            const incomingCloseDate = item.close_time ? new Date(item.close_time) : new Date();
+            trade.exitTime =
+              trade.exitTime && trade.exitTime.getTime() > incomingCloseDate.getTime()
+                ? trade.exitTime
+                : incomingCloseDate;
           } else {
             trade.exitTime = undefined;
           }
@@ -1174,8 +1224,16 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
             if (isFullyClosed && exitCountAfter <= 1 && exitPriceFinal > 0) {
               trade.simpleExecution.exitPrice = exitPriceFinal;
             }
-            if (commission > 0) trade.simpleExecution.brokerage = commission;
-            if (swap > 0) trade.simpleExecution.otherFees = swap;
+            if (commission > 0) {
+              trade.simpleExecution.brokerage = Number(
+                ((exitCountAfter > 1 ? Number(trade.simpleExecution.brokerage || 0) : 0) + commission).toFixed(2)
+              );
+            }
+            if (swap > 0) {
+              trade.simpleExecution.otherFees = Number(
+                ((exitCountAfter > 1 ? Number(trade.simpleExecution.otherFees || 0) : 0) + swap).toFixed(2)
+              );
+            }
           }
 
           const rawMfePrice = item.mfe_price !== undefined ? parseFloat(item.mfe_price) : undefined;
@@ -1295,6 +1353,23 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
               trade.fills = trade.fills.filter(
                 (f: any) => !String(f.fillId || '').includes('_exit_auto')
               ) as any;
+              // If the trade was created from a partial close while offline and still has open broker volume,
+              // expand the ENTRY fill quantity so openQuantity matches the live broker remaining volume.
+              const realExitQty = trade.fills
+                .filter((f: any) => String(f.type || '').toUpperCase() === 'EXIT')
+                .reduce((sum: number, f: any) => sum + (Number(f.quantity) || 0), 0);
+              const requiredEntryQty = Number((realExitQty + reportedVolume).toFixed(8));
+              if (reportedVolume > 0 && requiredEntryQty > totalEntryQty + 1e-8) {
+                const entryIdx = trade.fills.findIndex(
+                  (f: any) => String(f.type || '').toUpperCase() === 'ENTRY'
+                );
+                if (entryIdx >= 0) {
+                  trade.fills[entryIdx].quantity = requiredEntryQty;
+                }
+                if (trade.simpleExecution) {
+                  trade.simpleExecution.quantity = requiredEntryQty;
+                }
+              }
               trade.markModified('fills');
             }
             const exitCount = (trade.fills || []).filter((f: any) => String(f.type || '').toUpperCase() === 'EXIT').length;

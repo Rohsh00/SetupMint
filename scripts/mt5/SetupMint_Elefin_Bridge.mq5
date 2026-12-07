@@ -1133,6 +1133,9 @@ void SyncAllTodayClosedDeals()
    datetime fromTime = (now - 86400) < startOfDay ? (now - 86400) : startOfDay;
 
    Print("[SetupMint] ⚡ Querying all closed deals since ", TimeToString(fromTime), "...");
+   // Reset processed deal cache so manual/remote FETCH_HISTORY re-pushes all today's deals
+   // (SetupMint backend deduplicates idempotently by broker deal_id)
+   g_processedCount = 0;
    lastHistoryCheckTime = fromTime;
    CheckClosedDeals();
 }

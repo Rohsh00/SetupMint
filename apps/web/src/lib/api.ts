@@ -17,6 +17,9 @@ import type {
   IAiStrategyAudit,
   IAiWeeklySummary,
   IAiQuotaStatus,
+  IPreTradeChecklistSettings,
+  IPreTradeChecklistEvaluateInput,
+  IPreTradeChecklistEvaluateResult,
 } from '@tradevault/shared';
 
 export function getApiBaseUrl(): string {
@@ -877,12 +880,24 @@ export const api = {
       request<any>('/analytics/ai-audit', { method: 'POST', body: JSON.stringify(body) }),
   },
 
-  // Risk Calculator
+  // Risk Calculator & Pre-Trade Execution Checklist
   risk: {
     calculate: (params: any) =>
       request<any>('/risk/calculate', { method: 'POST', body: JSON.stringify(params) }),
     aiPreTradeCheck: (params: IAiPreTradeCheckInput) =>
       request<IAiPreTradeCheckResult>('/risk/ai-pretrade-check', { method: 'POST', body: JSON.stringify(params) }),
+    getPreTradeChecklistConfig: () =>
+      request<IPreTradeChecklistSettings>('/risk/pretrade-checklist/config'),
+    updatePreTradeChecklistConfig: (config: Partial<IPreTradeChecklistSettings>) =>
+      request<IPreTradeChecklistSettings>('/risk/pretrade-checklist/config', {
+        method: 'PUT',
+        body: JSON.stringify(config),
+      }),
+    evaluatePreTradeChecklist: (params: IPreTradeChecklistEvaluateInput) =>
+      request<IPreTradeChecklistEvaluateResult>('/risk/pretrade-checklist/evaluate', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      }),
   },
 
   // Attachments

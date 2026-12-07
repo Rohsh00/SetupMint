@@ -23,6 +23,7 @@ import {
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { PasswordResetService } from '../services/password-reset.service.js';
 import { resolveUserGeminiApiKey } from '../services/ai-gateway.service.js';
+import { PreTradeChecklistService } from '../services/pre-trade-checklist.service.js';
 
 let activeDemoSeedPromise: Promise<void> | null = null;
 
@@ -482,6 +483,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           riskSettings: user.riskSettings,
           patternDetectionSettings: user.patternDetectionSettings,
           liveWatcherSettings: watcherObj,
+          preTradeChecklistSettings: PreTradeChecklistService.normalizeSettings((user as any).preTradeChecklistSettings),
           aiSettings: user.aiSettings ? {
             enabled: user.aiSettings.enabled ?? true,
             model: user.aiSettings.model || 'gemini-3.5-flash-lite',

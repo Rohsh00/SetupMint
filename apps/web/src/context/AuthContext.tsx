@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { IRiskSettings, IPatternDetectionSettings, ILiveWatcherSettings } from '@tradevault/shared';
+import {
+  IRiskSettings,
+  IPatternDetectionSettings,
+  ILiveWatcherSettings,
+  IPreTradeChecklistSettings,
+} from '@tradevault/shared';
 import { api, ApiError } from '../lib/api.js';
 
 export interface User {
@@ -12,6 +17,7 @@ export interface User {
   riskSettings?: IRiskSettings;
   patternDetectionSettings?: IPatternDetectionSettings;
   liveWatcherSettings?: ILiveWatcherSettings;
+  preTradeChecklistSettings?: IPreTradeChecklistSettings;
 }
 
 interface AuthContextType {

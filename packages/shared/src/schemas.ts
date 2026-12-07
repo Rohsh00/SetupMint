@@ -584,6 +584,37 @@ export const createTradeSchema = z.object({
     }),
 
   setup: tradeSetupSchema.optional(),
+  preTradeChecklist: z
+    .object({
+      completedAt: z.string().optional(),
+      enforcementMode: z.enum(['OFF', 'ADVISORY', 'STRICT']).default('ADVISORY'),
+      scorePercent: z.number().min(0).max(100),
+      totalCount: z.number().int().min(0),
+      checkedCount: z.number().int().min(0),
+      requiredCount: z.number().int().min(0),
+      requiredPassedCount: z.number().int().min(0),
+      passedAllRequired: z.boolean(),
+      overridden: z.boolean().default(false),
+      overrideReason: z.string().max(300).optional(),
+      strategyId: z.string().optional(),
+      strategyName: z.string().optional(),
+      variantKey: z.string().optional(),
+      items: z
+        .array(
+          z.object({
+            id: z.string().optional(),
+            label: z.string(),
+            source: z.enum(['AUTO_GUARD', 'GLOBAL', 'STRATEGY']),
+            required: z.boolean(),
+            checked: z.boolean(),
+            category: z.enum(['STRUCTURE', 'RISK', 'PSYCHOLOGY', 'EXECUTION']).optional(),
+            autoStatus: z.enum(['PASS', 'WARN', 'FAIL']).optional(),
+            detail: z.string().optional(),
+          })
+        )
+        .default([]),
+    })
+    .optional(),
   customLadderRules: z.record(z.string(), z.any()).optional(),
   screenshotIds: z.array(z.string()).default([]),
 });

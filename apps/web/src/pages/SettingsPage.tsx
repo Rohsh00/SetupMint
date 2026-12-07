@@ -31,6 +31,8 @@ import {
   ILiveWatcherDisplaySettings,
   DEFAULT_LIVE_WATCHER_DISPLAY_SETTINGS,
   DEFAULT_TELEGRAM_FOREX_PRESETS,
+  IPreTradeChecklistSettings,
+  DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS,
 } from '@tradevault/shared';
 import { useAuth } from '../context/AuthContext.js';
 import { useTheme } from '../context/ThemeContext.js';
@@ -1047,6 +1049,9 @@ export function SettingsPage() {
   const [maxOpenTrades, setMaxOpenTrades] = useState(user?.riskSettings?.maxOpenTrades ?? 3);
   const [maxRiskPerTradePercent, setMaxRiskPerTradePercent] = useState(user?.riskSettings?.maxRiskPerTradePercent ?? 2.0);
   const [revengeTradingMinutes, setRevengeTradingMinutes] = useState(user?.riskSettings?.revengeTradingMinutes ?? 30);
+  const [preTradeChecklistSettings, setPreTradeChecklistSettings] = useState<IPreTradeChecklistSettings>(
+    user?.preTradeChecklistSettings || DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS
+  );
   const [riskSuccess, setRiskSuccess] = useState(false);
   const [riskError, setRiskError] = useState<string | null>(null);
 
@@ -1058,10 +1063,17 @@ export function SettingsPage() {
       if (user.riskSettings.maxRiskPerTradePercent !== undefined) setMaxRiskPerTradePercent(user.riskSettings.maxRiskPerTradePercent);
       if (user.riskSettings.revengeTradingMinutes !== undefined) setRevengeTradingMinutes(user.riskSettings.revengeTradingMinutes);
     }
-  }, [user?.riskSettings]);
+    if (user?.preTradeChecklistSettings) {
+      setPreTradeChecklistSettings(user.preTradeChecklistSettings);
+    }
+  }, [user?.riskSettings, user?.preTradeChecklistSettings]);
 
   const riskMutation = useMutation({
-    mutationFn: (payload: any) => api.settings.updateProfile({ riskSettings: payload }),
+    mutationFn: (payload: any) =>
+      api.settings.updateProfile({
+        riskSettings: payload.riskSettings,
+        preTradeChecklistSettings: payload.preTradeChecklistSettings,
+      }),
     onSuccess: () => {
       refreshUser();
       // Also persist the hard lockout & remote guardrail policies alongside risk settings
@@ -1074,7 +1086,7 @@ export function SettingsPage() {
       } as any);
       setRiskError(null);
       setRiskSuccess(true);
-      toast.success('Discipline & risk guardrails saved successfully.');
+      toast.success('Discipline guardrails & pre-trade checklist saved successfully.');
       setTimeout(() => setRiskSuccess(false), 3000);
     },
     onError: (err: any) => {
@@ -1087,11 +1099,14 @@ export function SettingsPage() {
   const handleRiskSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     riskMutation.mutate({
-      maxDailyLoss: Number(maxDailyLoss),
-      maxDailyTrades: Number(maxDailyTrades),
-      maxOpenTrades: Number(maxOpenTrades),
-      maxRiskPerTradePercent: Number(maxRiskPerTradePercent),
-      revengeTradingMinutes: Number(revengeTradingMinutes),
+      riskSettings: {
+        maxDailyLoss: Number(maxDailyLoss),
+        maxDailyTrades: Number(maxDailyTrades),
+        maxOpenTrades: Number(maxOpenTrades),
+        maxRiskPerTradePercent: Number(maxRiskPerTradePercent),
+        revengeTradingMinutes: Number(revengeTradingMinutes),
+      },
+      preTradeChecklistSettings,
     });
   };
 
@@ -2049,6 +2064,8 @@ export function SettingsPage() {
           setEnforceTelegramOrderGuardrails={setEnforceTelegramOrderGuardrails}
           enforceAdaptiveDayRiskGuardrails={enforceAdaptiveDayRiskGuardrails}
           setEnforceAdaptiveDayRiskGuardrails={setEnforceAdaptiveDayRiskGuardrails}
+          preTradeChecklistSettings={preTradeChecklistSettings}
+          setPreTradeChecklistSettings={setPreTradeChecklistSettings}
           isSaving={riskMutation.isPending || liveWatcherMutation.isPending}
           saveSuccess={riskSuccess}
           saveError={riskError}

@@ -5,6 +5,8 @@ import {
   DEFAULT_EXCURSION_SETTINGS,
   ILiveWatcherSettings,
   DEFAULT_LIVE_WATCHER_SETTINGS,
+  IPreTradeChecklistSettings,
+  DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS,
 } from '@tradevault/shared';
 
 export interface IUserRiskSettings {
@@ -28,6 +30,7 @@ export interface IUserDoc extends Document {
   riskSettings?: IUserRiskSettings;
   patternDetectionSettings?: IPatternDetectionSettings;
   liveWatcherSettings?: ILiveWatcherSettings;
+  preTradeChecklistSettings?: IPreTradeChecklistSettings;
   aiSettings?: {
     geminiApiKey?: string;
     enabled?: boolean;
@@ -242,6 +245,51 @@ const UserSchema = new Schema<IUserDoc>(
       restrictTelegramTradeExecution: { type: Boolean, default: false },
       enforceTelegramOrderGuardrails: { type: Boolean, default: true },
       enforceAdaptiveDayRiskGuardrails: { type: Boolean, default: true },
+    },
+    preTradeChecklistSettings: {
+      enforcementMode: {
+        type: String,
+        enum: ['OFF', 'ADVISORY', 'STRICT'],
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.enforcementMode,
+      },
+      telegramGateEnabled: {
+        type: Boolean,
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.telegramGateEnabled,
+      },
+      requireOverrideReason: {
+        type: Boolean,
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.requireOverrideReason,
+      },
+      minRiskRewardDefault: {
+        type: Number,
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.minRiskRewardDefault,
+      },
+      autoGuards: {
+        checkDailyLoss: { type: Boolean, default: true },
+        checkMaxTrades: { type: Boolean, default: true },
+        checkMaxOpenTrades: { type: Boolean, default: true },
+        checkRevengeCooldown: { type: Boolean, default: true },
+        checkHighImpactNews: { type: Boolean, default: true },
+        checkMinRiskReward: { type: Boolean, default: true },
+        checkPropGuardrails: { type: Boolean, default: true },
+      },
+      globalRules: {
+        type: [
+          {
+            id: { type: String, required: true },
+            label: { type: String, required: true, trim: true },
+            required: { type: Boolean, default: true },
+            category: {
+              type: String,
+              enum: ['STRUCTURE', 'RISK', 'PSYCHOLOGY', 'EXECUTION'],
+              default: 'EXECUTION',
+            },
+            active: { type: Boolean, default: true },
+            _id: false,
+          },
+        ],
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.globalRules,
+      },
     },
     aiSettings: {
       geminiApiKey: { type: String },

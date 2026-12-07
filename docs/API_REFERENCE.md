@@ -1080,6 +1080,16 @@ Endpoints honoring `AccountScope`: `GET /trades`, `POST /trades/drilldown`, `GET
   }
   ```
 
+### `GET /api/v1/risk/pretrade-checklist/config` & `PUT /api/v1/risk/pretrade-checklist/config`
+- **Purpose:** Read or update the user's Pre-Trade Execution Checklist configuration (`enforcementMode`: `OFF` | `ADVISORY` | `STRICT`, `telegramGateEnabled`, `requireOverrideReason`, `minRiskRewardDefault`, 7 `autoGuards` toggles, and custom ordered `globalRules`).
+- **Auth:** **Required**.
+
+### `POST /api/v1/risk/pretrade-checklist/evaluate`
+- **Purpose:** Live 3-layer pre-trade checklist evaluation before execution — evaluates **Layer 1 Auto-Verified System Guards** (Daily Loss Limit Buffer, Max Daily Trades, Max Open Positions, Revenge Cooldown, High-Impact Macro News Blackout, Prop Firm Drawdown Guardrails, Stop Loss Geometry & Min R:R), **Layer 2 Personal Global Rules**, and **Layer 3 Dynamic Strategy & Variant Playbook Rules**.
+- **Auth:** **Required**.
+- **Request Body:** `{ accountId?, strategyId?, variantKey?, symbol?, direction?, entryPrice?, stopLossPrice?, targetPrice?, riskPercent? }`
+- **Response:** `{ settings, autoGuards, globalItems, strategyItems, strategyName?, variantName?, summary: { autoPassCount, autoWarnCount, autoFailCount, totalAutoCount, canProceedWithoutOverride, blockers } }`
+
 ---
 
 ## 9. Chart Screenshot Attachments (`/api/v1/attachments`)

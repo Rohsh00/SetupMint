@@ -109,9 +109,140 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       mistakeImpact[m.value] = { count: 0, totalLoss: 0 };
     }
 
+    // 4. Pre-Trade Checklist Compliance vs. P&L tracking
+    type ChecklistBucketKey = 'CLEARED_100' | 'CLEARED_PARTIAL' | 'OVERRIDDEN_OR_INCOMPLETE' | 'NO_CHECKLIST';
+    const checklistBuckets: Record<
+      ChecklistBucketKey,
+      {
+        key: ChecklistBucketKey;
+        label: string;
+        count: number;
+        wins: number;
+        netPnL: number;
+        grossWin: number;
+        grossLoss: number;
+        rSum: number;
+        rCount: number;
+        scoreSum: number;
+      }
+    > = {
+      CLEARED_100: {
+        key: 'CLEARED_100',
+        label: '100% Checklist Cleared',
+        count: 0,
+        wins: 0,
+        netPnL: 0,
+        grossWin: 0,
+        grossLoss: 0,
+        rSum: 0,
+        rCount: 0,
+        scoreSum: 0,
+      },
+      CLEARED_PARTIAL: {
+        key: 'CLEARED_PARTIAL',
+        label: 'Required Passed (Partial Optional)',
+        count: 0,
+        wins: 0,
+        netPnL: 0,
+        grossWin: 0,
+        grossLoss: 0,
+        rSum: 0,
+        rCount: 0,
+        scoreSum: 0,
+      },
+      OVERRIDDEN_OR_INCOMPLETE: {
+        key: 'OVERRIDDEN_OR_INCOMPLETE',
+        label: 'Gate Overridden / Required Skipped',
+        count: 0,
+        wins: 0,
+        netPnL: 0,
+        grossWin: 0,
+        grossLoss: 0,
+        rSum: 0,
+        rCount: 0,
+        scoreSum: 0,
+      },
+      NO_CHECKLIST: {
+        key: 'NO_CHECKLIST',
+        label: 'No Pre-Trade Checklist Logged',
+        count: 0,
+        wins: 0,
+        netPnL: 0,
+        grossWin: 0,
+        grossLoss: 0,
+        rSum: 0,
+        rCount: 0,
+        scoreSum: 0,
+      },
+    };
+    const skippedRulesMap = new Map<
+      string,
+      { label: string; source: string; skippedCount: number; lossesWhenSkipped: number; netPnLWhenSkipped: number }
+    >();
+    const overrideReasonMap = new Map<string, { reason: string; count: number; netPnL: number; wins: number }>();
+
     for (const t of trades) {
       const pnl = t.calculated?.netPnL || 0;
       const isWin = pnl > 0;
+      const rVal = typeof t.calculated?.realizedRMultiple === 'number' ? t.calculated.realizedRMultiple : null;
+
+      // Pre-Trade Checklist bucket aggregation
+      const ck = (t as any).preTradeChecklist;
+      let bucketKey: ChecklistBucketKey = 'NO_CHECKLIST';
+      if (ck && typeof ck.scorePercent === 'number') {
+        if (ck.overridden || !ck.passedAllRequired) {
+          bucketKey = 'OVERRIDDEN_OR_INCOMPLETE';
+        } else if (ck.scorePercent >= 100) {
+          bucketKey = 'CLEARED_100';
+        } else {
+          bucketKey = 'CLEARED_PARTIAL';
+        }
+
+        if (Array.isArray(ck.items)) {
+          for (const item of ck.items) {
+            if (!item || item.checked) continue;
+            const label = String(item.label || '').trim();
+            if (!label) continue;
+            const prev = skippedRulesMap.get(label) || {
+              label,
+              source: item.source || 'GLOBAL',
+              skippedCount: 0,
+              lossesWhenSkipped: 0,
+              netPnLWhenSkipped: 0,
+            };
+            prev.skippedCount++;
+            if (pnl < 0) prev.lossesWhenSkipped++;
+            prev.netPnLWhenSkipped += pnl;
+            skippedRulesMap.set(label, prev);
+          }
+        }
+
+        if (ck.overridden) {
+          const reason = String(ck.overrideReason || 'Manual discretion').trim();
+          const prev = overrideReasonMap.get(reason) || { reason, count: 0, netPnL: 0, wins: 0 };
+          prev.count++;
+          prev.netPnL += pnl;
+          if (isWin) prev.wins++;
+          overrideReasonMap.set(reason, prev);
+        }
+      }
+
+      const b = checklistBuckets[bucketKey];
+      b.count++;
+      b.netPnL += pnl;
+      if (isWin) {
+        b.wins++;
+        b.grossWin += pnl;
+      } else if (pnl < 0) {
+        b.grossLoss += Math.abs(pnl);
+      }
+      if (rVal !== null && Number.isFinite(rVal)) {
+        b.rSum += rVal;
+        b.rCount++;
+      }
+      if (ck && typeof ck.scorePercent === 'number') {
+        b.scoreSum += ck.scorePercent;
+      }
 
       // Discipline rating
       const rating = t.psychology?.disciplineScore || 3;
@@ -179,12 +310,62 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       }))
       .sort((a, b) => b.totalLoss - a.totalLoss || b.occurrences - a.occurrences);
 
+    const checklistComplianceBuckets = (
+      ['CLEARED_100', 'CLEARED_PARTIAL', 'OVERRIDDEN_OR_INCOMPLETE', 'NO_CHECKLIST'] as ChecklistBucketKey[]
+    ).map((k) => {
+      const b = checklistBuckets[k];
+      return {
+        key: b.key,
+        label: b.label,
+        tradesCount: b.count,
+        wins: b.wins,
+        winRate: b.count > 0 ? Number(((b.wins / b.count) * 100).toFixed(1)) : 0,
+        netPnL: Number(b.netPnL.toFixed(2)),
+        avgR: b.rCount > 0 ? Number((b.rSum / b.rCount).toFixed(2)) : 0,
+        profitFactor:
+          b.grossLoss > 0
+            ? Number((b.grossWin / b.grossLoss).toFixed(2))
+            : b.grossWin > 0
+            ? 999
+            : 0,
+        avgScorePercent: b.count > 0 && k !== 'NO_CHECKLIST' ? Math.round(b.scoreSum / b.count) : null,
+      };
+    });
+
+    const mostSkippedRules = Array.from(skippedRulesMap.values())
+      .map((r) => ({
+        ...r,
+        netPnLWhenSkipped: Number(r.netPnLWhenSkipped.toFixed(2)),
+      }))
+      .sort((a, b) => a.netPnLWhenSkipped - b.netPnLWhenSkipped || b.skippedCount - a.skippedCount)
+      .slice(0, 6);
+
+    const topOverrideReasons = Array.from(overrideReasonMap.values())
+      .map((r) => ({
+        reason: r.reason,
+        count: r.count,
+        winRate: r.count > 0 ? Number(((r.wins / r.count) * 100).toFixed(1)) : 0,
+        netPnL: Number(r.netPnL.toFixed(2)),
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    const trackedChecklistTrades =
+      checklistBuckets.CLEARED_100.count +
+      checklistBuckets.CLEARED_PARTIAL.count +
+      checklistBuckets.OVERRIDDEN_OR_INCOMPLETE.count;
+
     return reply.send({
       success: true,
       data: {
         performanceByDiscipline,
         performanceByEmotion,
         mistakeAnalysis,
+        checklistCompliance: {
+          trackedTradesCount: trackedChecklistTrades,
+          buckets: checklistComplianceBuckets,
+          mostSkippedRules,
+          topOverrideReasons,
+        },
         availableSymbols,
         selectedSymbol: symbol || 'ALL',
       },

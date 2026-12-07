@@ -60,6 +60,7 @@ import { AiVoiceJournalService } from './ai-voice-journal.service.js';
 import { AiPreTradeCheckService } from './ai-pretrade-check.service.js';
 import { AiEdgeMinerService } from './ai-edge-miner.service.js';
 import { ExecutionPipelineService } from './execution-pipeline.service.js';
+import { PreTradeChecklistService } from './pre-trade-checklist.service.js';
 
 export interface ITelegramInlineButton {
   text: string;
@@ -158,6 +159,24 @@ export class TelegramAlertService {
   }
   private static DEBOUNCE_MS = 10 * 1000; // 10s throttle for flat alerts
   private static spreadWarningTimestamps = new Map<string, number>();
+  private static pendingChecklistOrders = new Map<
+    string,
+    {
+      userId: string;
+      accountId: any;
+      accountName: string;
+      symbol: string;
+      side: 'BUY' | 'SELL';
+      volume: number;
+      orderType: 'MARKET' | 'LIMIT' | 'STOP';
+      price?: number;
+      ltp: number;
+      finalSl: number;
+      finalTp: number;
+      isGold: boolean;
+      expiresAt: number;
+    }
+  >();
   private static activeCockpitSubmenus = new Map<string, { menu: string; symbol: string; side?: 'BUY' | 'SELL'; expiresAt: number }>();
   private static rateLimitCooldownUntil = 0;
   private static lastPinnedPayloadByMessageId = new Map<number, { text: string; buttonsJson: string; lastSentAt: number }>();
@@ -1775,6 +1794,100 @@ export class TelegramAlertService {
       await this.answerCallbackQuery(botToken, cq.id, '✅ Acknowledged! Trade safe.', true);
       return;
     }
+    if (data === 'checklist_refresh' || data === 'checklist_gate_toggle') {
+      if (data === 'checklist_gate_toggle') {
+        const currentSettings = PreTradeChecklistService.normalizeSettings(user.preTradeChecklistSettings);
+        const nextEnabled = !currentSettings.telegramGateEnabled;
+        await User.findByIdAndUpdate(user._id, {
+          $set: {
+            'preTradeChecklistSettings.telegramGateEnabled': nextEnabled,
+          },
+        });
+        user.preTradeChecklistSettings = { ...currentSettings, telegramGateEnabled: nextEnabled };
+        await this.answerCallbackQuery(
+          botToken,
+          cq.id,
+          nextEnabled ? '🔒 Telegram Pre-Execution Checklist Gate ENABLED' : '⚡ Telegram Pre-Execution Checklist Gate OFF'
+        );
+      } else {
+        await this.answerCallbackQuery(botToken, cq.id, '🔄 Re-evaluating live system guards...');
+      }
+      await this.handleChecklistCommand(user, botToken, chatId, [], messageId);
+      return;
+    }
+    if (data.startsWith('ck_cancel:')) {
+      const token = data.replace('ck_cancel:', '');
+      TelegramAlertService.pendingChecklistOrders.delete(token);
+      await this.answerCallbackQuery(botToken, cq.id, '🛡️ Stand down confirmed — no order sent.');
+      if (messageId) {
+        await this.editMessageText(
+          botToken,
+          chatId,
+          messageId,
+          '🛡️ <b>Pre-Trade Gate — Stood Down</b>\n<i>Discipline preserved. No order was sent to MT5.</i>',
+          [[{ text: '📌 Live Cockpit', callback_data: 'cmd_cockpit' }]]
+        );
+      }
+      return;
+    }
+    if (data.startsWith('ck_exec:')) {
+      const token = data.replace('ck_exec:', '');
+      const pending = TelegramAlertService.pendingChecklistOrders.get(token);
+      if (!pending || pending.userId !== user._id.toString() || pending.expiresAt < Date.now()) {
+        TelegramAlertService.pendingChecklistOrders.delete(token);
+        await this.answerCallbackQuery(botToken, cq.id, '⏳ Checklist confirmation expired. Re-issue order.', true);
+        return;
+      }
+      TelegramAlertService.pendingChecklistOrders.delete(token);
+      await this.answerCallbackQuery(
+        botToken,
+        cq.id,
+        `✅ Checklist verified — queuing ${pending.side} ${pending.volume}L ${pending.symbol}...`
+      );
+      await Mt5CommandService.queueOpenOrder({
+        userId: user._id,
+        accountId: pending.accountId,
+        symbol: pending.symbol,
+        side: pending.side,
+        volume: pending.volume,
+        orderType: pending.orderType,
+        price: pending.price,
+        stopLoss: Number(pending.finalSl.toFixed(2)),
+        takeProfit: Number(pending.finalTp.toFixed(2)),
+        comment: `TG-${pending.symbol}-CK`,
+      });
+      TelegramAlertService.clearSubmenu(user._id);
+      const basePrice = pending.price || pending.ltp;
+      const estRisk = pending.isGold
+        ? Math.abs(basePrice - pending.finalSl) * 100 * pending.volume
+        : Math.abs(basePrice - pending.finalSl) * pending.volume;
+      const estReward = Math.abs(pending.finalTp - basePrice) * (pending.isGold ? 100 : 1) * pending.volume;
+      const confirmText =
+        `✅ <b>CHECKLIST VERIFIED · MT5 ORDER QUEUED</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `<pre>\n` +
+        `Symbol   : ${pending.symbol}\n` +
+        `Side     : ${pending.side} (${pending.orderType})\n` +
+        `Volume   : ${pending.volume.toFixed(2)} Lots\n` +
+        `Est. Fill: $${basePrice.toFixed(2)}\n` +
+        `Stop Loss: $${pending.finalSl.toFixed(2)} (-$${estRisk.toFixed(2)})\n` +
+        `Target   : $${pending.finalTp.toFixed(2)} (+$${estReward.toFixed(2)})\n` +
+        `Account  : ${pending.accountName}\n` +
+        `Checklist: VERIFIED ON TELEGRAM\n` +
+        `</pre>`;
+      const buttons: ITelegramInlineButton[][] = [
+        [
+          { text: '📊 Open Trades', callback_data: 'cmd_trades' },
+          { text: '📌 Live Cockpit', callback_data: 'cmd_cockpit' },
+        ],
+      ];
+      if (messageId) {
+        await this.editMessageText(botToken, chatId, messageId, confirmText, buttons);
+      } else {
+        await this.sendMessage(botToken, chatId, confirmText, buttons);
+      }
+      return;
+    }
     if (data.startsWith('order:')) {
       const parts = data.split(':');
       const [, symbol, side, volumeStr, slPointsStr, tpPointsStr, mode] = parts;
@@ -1782,7 +1895,54 @@ export class TelegramAlertService {
       const slPoints = parseFloat(slPointsStr) || 35;
       const tpPoints = parseFloat(tpPointsStr) || 70;
 
-      if (mode === 'exec') {
+      if (mode === 'exec' || mode === 'exec_ok') {
+        const checklistSettings = PreTradeChecklistService.normalizeSettings(user.preTradeChecklistSettings);
+        if (mode === 'exec' && checklistSettings.telegramGateEnabled) {
+          const cleanSym = (symbol || 'XAUUSD').toUpperCase();
+          const account = await this.resolveMt5Account(user._id);
+          const quote = Mt5CommandService.getLiveQuote(cleanSym);
+          const ltp = quote?.ltp || 0;
+          const isGold = cleanSym.includes('XAU') || cleanSym === 'GOLD';
+          const slDist = isGold ? slPoints * 0.1 : slPoints;
+          const tpDist = isGold ? tpPoints * 0.1 : tpPoints;
+          const finalSl = ltp > 0 ? (side === 'BUY' ? ltp - slDist : ltp + slDist) : undefined;
+          const finalTp = ltp > 0 ? (side === 'BUY' ? ltp + tpDist : ltp - tpDist) : undefined;
+
+          const evalRes = await PreTradeChecklistService.evaluate(user._id, {
+            accountId: account?._id?.toString(),
+            symbol: cleanSym,
+            direction: side as any,
+            entryPrice: ltp || undefined,
+            stopLossPrice: finalSl,
+            targetPrice: finalTp,
+          });
+          const cardHtml =
+            PreTradeChecklistService.formatTelegramChecklistHtml(evalRes, {
+              symbol: cleanSym,
+              side,
+              volume,
+              ltp,
+            }) + `\n\n<i>Confirm all rules above before sending to MT5:</i>`;
+          const hasBlocker = evalRes.summary.autoFailCount > 0;
+          const execLabel = hasBlocker
+            ? `⚠️ Override Gate & ${side} ${cleanSym} (${volume.toFixed(2)}L)`
+            : `✅ All Rules Verified — ${side} ${cleanSym} (${volume.toFixed(2)}L)`;
+          const gateButtons: ITelegramInlineButton[][] = [
+            [
+              {
+                text: execLabel,
+                callback_data: `order:${cleanSym}:${side}:${volume.toFixed(2)}:${slPoints}:${tpPoints}:exec_ok`,
+              },
+            ],
+            [
+              { text: '❌ Stand Down / Cancel', callback_data: 'deck:back' },
+            ],
+          ];
+          await this.answerCallbackQuery(botToken, cq.id, '✅ Verify Pre-Trade Checklist before executing');
+          await this.sendMessage(botToken, chatId, cardHtml, gateButtons);
+          return;
+        }
+
         const userIdStr = user._id ? user._id.toString() : '';
         TelegramAlertService.activeCockpitSubmenus.delete(userIdStr);
         await this.answerCallbackQuery(botToken, cq.id, `⚡ Sending ${side} ${volume} ${symbol} to MT5...`);
@@ -3293,6 +3453,7 @@ export class TelegramAlertService {
           `👋 <b>SetupMint Terminal Commands</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
           `• <b>/check &lt;sym&gt; [buy|sell] &lt;entry&gt; &lt;sl&gt; [tp]</b> — AI pre-flight trade validator (edge, R:R, tilt risk)\n` +
+          `• <b>/checklist [on|off]</b> — Live 3-layer Pre-Trade Checklist & toggle 1-tap order gate\n` +
           `• <b>/edge</b> or <b>/leaks</b> — Unsupervised AI edge & leak mining across trade history\n` +
           `• <b>/lockbe</b> — 1-tap lock all open positions to breakeven\n` +
           `• <b>/ask &lt;query&gt;</b> — AI conversational copilot (or ask directly in plain English)\n` +
@@ -3324,6 +3485,12 @@ export class TelegramAlertService {
           `• <b>/panic</b> — Emergency killswitch to market-exit all positions across MT5 & FYERS\n\n` +
           `<i>Connected account: ${user.name || user.email}</i>`
         );
+        break;
+
+      case '/checklist':
+      case '/checkrules':
+      case 'checklist':
+        await this.handleChecklistCommand(user, botToken, chatId, args);
         break;
 
       case '/gold':
@@ -8364,6 +8531,62 @@ export class TelegramAlertService {
   }
 
   /**
+   * Handles /checklist [on|off|gate on|gate off] — displays live 3-layer Pre-Trade Checklist
+   * and lets the trader toggle the 1-tap Telegram Pre-Execution Checklist Gate.
+   */
+  static async handleChecklistCommand(
+    user: any,
+    botToken: string | null | undefined,
+    chatId: string | number,
+    args: string[] = [],
+    editMessageId?: number
+  ): Promise<void> {
+    if (!botToken) return;
+
+    const normalizedArgs = args.map((a) => a.toLowerCase().trim()).filter(Boolean);
+    const toggleWord = normalizedArgs[0] === 'gate' ? normalizedArgs[1] : normalizedArgs[0];
+    if (toggleWord === 'on' || toggleWord === 'enable' || toggleWord === 'off' || toggleWord === 'disable') {
+      const nextEnabled = toggleWord === 'on' || toggleWord === 'enable';
+      const currentSettings = PreTradeChecklistService.normalizeSettings(user.preTradeChecklistSettings);
+      await User.findByIdAndUpdate(user._id, {
+        $set: {
+          'preTradeChecklistSettings.telegramGateEnabled': nextEnabled,
+        },
+      });
+      user.preTradeChecklistSettings = { ...currentSettings, telegramGateEnabled: nextEnabled };
+    }
+
+    const account = await this.resolveMt5Account(user._id).catch(() => null);
+    const evalRes = await PreTradeChecklistService.evaluate(user._id, {
+      accountId: account?._id?.toString(),
+    });
+
+    const html =
+      PreTradeChecklistService.formatTelegramChecklistHtml(evalRes) +
+      `\n\n<i>Tip: Use <code>/checklist on</code> or <code>/checklist off</code> to toggle the pre-order gate, or customize rules in Web Settings → Risk &amp; Guardrails.</i>`;
+
+    const gateOn = evalRes.settings.telegramGateEnabled;
+    const buttons: ITelegramInlineButton[][] = [
+      [
+        {
+          text: gateOn ? '🔓 Turn Pre-Order Gate OFF' : '🔒 Turn Pre-Order Gate ON',
+          callback_data: 'checklist_gate_toggle',
+        },
+      ],
+      [
+        { text: '🔄 Refresh Guards', callback_data: 'checklist_refresh' },
+        { text: '📌 Live Cockpit', callback_data: 'cmd_cockpit' },
+      ],
+    ];
+
+    if (editMessageId) {
+      await this.editMessageText(botToken, chatId, editMessageId, html, buttons);
+    } else {
+      await this.sendMessage(botToken, chatId, html, buttons);
+    }
+  }
+
+  /**
    * Handles /gold (and /xau) or /eth (and /ethereum) orders and menus.
    */
   static async handleForexOrderCommand(
@@ -8527,6 +8750,60 @@ export class TelegramAlertService {
           ],
         ];
         await this.sendMessage(botToken, chatId, guardrail.reason || '🛡️ Order blocked by risk guardrails.', buttons);
+        return;
+      }
+
+      // Optional Telegram Pre-Execution Checklist Gate (intercepts before queuing MT5 order)
+      const checklistSettings = PreTradeChecklistService.normalizeSettings(user.preTradeChecklistSettings);
+      if (checklistSettings.telegramGateEnabled) {
+        const evalRes = await PreTradeChecklistService.evaluate(user._id, {
+          accountId: account._id?.toString(),
+          symbol: cleanSym,
+          direction: side,
+          entryPrice: basePrice,
+          stopLossPrice: finalSl,
+          targetPrice: finalTp,
+        });
+        const token = crypto.randomBytes(4).toString('hex');
+        TelegramAlertService.pendingChecklistOrders.set(token, {
+          userId: user._id.toString(),
+          accountId: account._id,
+          accountName: account.name || 'MT5',
+          symbol: cleanSym,
+          side,
+          volume,
+          orderType,
+          price: isPending ? pendingPrice : undefined,
+          ltp,
+          finalSl,
+          finalTp,
+          isGold,
+          expiresAt: Date.now() + 2 * 60 * 1000,
+        });
+
+        const hasBlocker = evalRes.summary.autoFailCount > 0;
+        const gateHtml =
+          PreTradeChecklistService.formatTelegramChecklistHtml(evalRes, {
+            symbol: cleanSym,
+            side,
+            volume,
+            ltp: basePrice,
+          }) +
+          `\n\n<b>Proposed Order:</b> ${side} ${volume.toFixed(2)}L ${cleanSym} @ ~$${basePrice.toFixed(2)} | SL $${finalSl.toFixed(2)} | TP $${finalTp.toFixed(2)}\n` +
+          `<i>Tap below to confirm checklist & execute (expires in 2m):</i>`;
+
+        const gateButtons: ITelegramInlineButton[][] = [
+          [
+            {
+              text: hasBlocker
+                ? `⚠️ Override Gate & Execute ${side} ${cleanSym}`
+                : `✅ All Rules Verified — Execute ${side} ${cleanSym}`,
+              callback_data: `ck_exec:${token}`,
+            },
+          ],
+          [{ text: '❌ Stand Down / Skip Trade', callback_data: `ck_cancel:${token}` }],
+        ];
+        await this.sendMessage(botToken, chatId, gateHtml, gateButtons);
         return;
       }
 

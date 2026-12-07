@@ -1758,6 +1758,150 @@ export function AnalyticsPage() {
               ))}
             </Grid>
           </Card>
+
+          {/* Pre-Trade Checklist Discipline vs. P&L */}
+          <Card sx={{ p: 2.5 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+              <Box>
+                <Typography variant="h6" sx={{ fontWeight: 700, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <SecurityIcon fontSize="small" sx={{ color: '#10B981' }} />
+                  Pre-Trade Checklist Compliance vs. P&L
+                </Typography>
+                <Typography variant="caption" sx={{ color: muiTheme.palette.text.secondary }}>
+                  Measures your exact Win Rate, Avg R, Profit Factor, and Net P&L when you follow your pre-trade checklist vs. override or skip it.
+                </Typography>
+              </Box>
+              <Chip
+                size="small"
+                label={`${psychologyData?.checklistCompliance?.trackedTradesCount || 0} Checklist-Audited Trades`}
+                color={(psychologyData?.checklistCompliance?.trackedTradesCount || 0) > 0 ? 'success' : 'default'}
+                variant="outlined"
+                sx={{ fontWeight: 700, fontSize: '0.72rem' }}
+              />
+            </Box>
+
+            <Grid container spacing={2}>
+              {(psychologyData?.checklistCompliance?.buckets || []).map((b: any) => {
+                const accent =
+                  b.key === 'CLEARED_100'
+                    ? '#10B981'
+                    : b.key === 'CLEARED_PARTIAL'
+                    ? '#3B82F6'
+                    : b.key === 'OVERRIDDEN_OR_INCOMPLETE'
+                    ? '#EF4444'
+                    : muiTheme.palette.text.secondary;
+                return (
+                  <Grid key={b.key} size={{ xs: 12, sm: 6, md: 3 }}>
+                    <Box
+                      sx={{
+                        p: 2,
+                        borderRadius: 2,
+                        border: `1px solid ${muiTheme.palette.divider}`,
+                        borderTop: `3px solid ${accent}`,
+                        backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(248, 250, 252, 0.9)',
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: 1,
+                      }}
+                    >
+                      <Box>
+                        <Typography variant="body2" sx={{ fontWeight: 800, fontSize: '0.82rem' }}>
+                          {b.label}
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: muiTheme.palette.text.secondary }}>
+                          {b.tradesCount} trades
+                          {b.avgScorePercent !== null ? ` · Avg ${b.avgScorePercent}%` : ''}
+                        </Typography>
+                      </Box>
+
+                      <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', mt: 0.5 }}>
+                        <Typography
+                          variant="h6"
+                          sx={{
+                            fontWeight: 800,
+                            fontFamily: `'JetBrains Mono', monospace`,
+                            color: b.netPnL >= 0 ? muiTheme.palette.profit.main : muiTheme.palette.loss.main,
+                          }}
+                        >
+                          {formatCurrency(b.netPnL)}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          label={`${b.winRate}% Win`}
+                          sx={{ fontWeight: 700, fontSize: '0.68rem', height: 22 }}
+                        />
+                      </Box>
+
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', pt: 0.75, borderTop: `1px solid ${muiTheme.palette.divider}` }}>
+                        <Typography variant="caption" color="text.secondary">
+                          Avg R: <strong>{b.avgR >= 0 ? `+${b.avgR}R` : `${b.avgR}R`}</strong>
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          PF: <strong>{b.profitFactor === 999 ? '∞' : b.profitFactor}</strong>
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </Grid>
+                );
+              })}
+            </Grid>
+
+            {/* Most Skipped Rules Leaderboard */}
+            {(psychologyData?.checklistCompliance?.mostSkippedRules?.length || 0) > 0 && (
+              <Box sx={{ mt: 2.5, pt: 2, borderTop: `1px solid ${muiTheme.palette.divider}` }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1.25, color: muiTheme.palette.loss.main }}>
+                  Most Costly Skipped Pre-Trade Rules
+                </Typography>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  {psychologyData.checklistCompliance.mostSkippedRules.map((rule: any) => (
+                    <Box
+                      key={rule.label}
+                      sx={{
+                        px: 1.5,
+                        py: 1,
+                        borderRadius: 1.5,
+                        border: `1px solid ${muiTheme.palette.divider}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 1,
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Chip
+                          size="small"
+                          label={rule.source}
+                          variant="outlined"
+                          sx={{ fontSize: '0.62rem', height: 20, fontWeight: 700 }}
+                        />
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {rule.label}
+                        </Typography>
+                      </Box>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                        <Typography variant="caption" color="text.secondary">
+                          Skipped {rule.skippedCount}× ({rule.lossesWhenSkipped} losses)
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 800,
+                            fontFamily: `'JetBrains Mono', monospace`,
+                            color: rule.netPnLWhenSkipped >= 0 ? muiTheme.palette.profit.main : muiTheme.palette.loss.main,
+                          }}
+                        >
+                          {formatCurrency(rule.netPnLWhenSkipped)}
+                        </Typography>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            )}
+          </Card>
         </Box>
       )}
 

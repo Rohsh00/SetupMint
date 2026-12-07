@@ -708,6 +708,14 @@ export const LIQUIDITY_RULE_CHECKLIST: string[] = [
   'Inside valid session / no high-impact news conflict',
 ];
 
+export const PRE_TRADE_OVERRIDE_REASONS: { value: string; label: string }[] = [
+  { value: 'FAST_MOMENTUM', label: 'Fast momentum / breakaway move' },
+  { value: 'A_PLUS_CONVICTION', label: 'A+ confluence conviction override' },
+  { value: 'NEWS_SCALP_EXCEPTION', label: 'Intentional news volatility play' },
+  { value: 'REDUCED_RISK_SIZE', label: 'Entered with reduced micro risk size' },
+  { value: 'MANUAL_EXCEPTION', label: 'Other manual discretion' },
+];
+
 export const TRADING_SESSIONS: { value: TradingSession; label: string; timing: string }[] = [
   { value: 'NSE_REGULAR', label: 'NSE Market Hours', timing: '09:15 - 15:30 IST' },
   { value: 'MCX_EVENING', label: 'MCX Evening Session', timing: '17:00 - 23:30 IST' },

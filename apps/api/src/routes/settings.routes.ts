@@ -42,6 +42,7 @@ import { encryptSecret, decryptSecret, safeDecryptSecret } from '../services/cry
 import { AiUsageTrackerService } from '../services/ai-usage-tracker.service.js';
 import { resolveUserGeminiApiKey } from '../services/ai-gateway.service.js';
 import { QuotaService } from '../services/quota.service.js';
+import { PreTradeChecklistService } from '../services/pre-trade-checklist.service.js';
 import { getStorage } from '../storage/index.js';
 import { config } from '../config.js';
 
@@ -89,6 +90,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         riskSettings: user.riskSettings,
         patternDetectionSettings: user.patternDetectionSettings || DEFAULT_PATTERN_DETECTION_SETTINGS,
         liveWatcherSettings: maskLiveWatcherSettings(user.liveWatcherSettings),
+        preTradeChecklistSettings: PreTradeChecklistService.normalizeSettings(user.preTradeChecklistSettings),
         aiSettings: user.aiSettings ? {
           enabled: user.aiSettings.enabled ?? true,
           model: user.aiSettings.model || 'gemini-3.5-flash-lite',
@@ -132,7 +134,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
 
   // Update profile / base currency / theme / defaultAccountScope / riskSettings / patternDetectionSettings / liveWatcherSettings / aiSettings
   app.put('/profile', async (req: any, reply) => {
-    const { name, baseCurrency, theme, defaultAccountScope, riskSettings, patternDetectionSettings, liveWatcherSettings, aiSettings } = req.body;
+    const { name, baseCurrency, theme, defaultAccountScope, riskSettings, patternDetectionSettings, liveWatcherSettings, preTradeChecklistSettings, aiSettings } = req.body;
 
     const update: any = {};
     const unset: any = {};
@@ -147,6 +149,10 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       if (riskSettings.maxOpenTrades !== undefined) update['riskSettings.maxOpenTrades'] = Number(riskSettings.maxOpenTrades);
       if (riskSettings.maxRiskPerTradePercent !== undefined) update['riskSettings.maxRiskPerTradePercent'] = Number(riskSettings.maxRiskPerTradePercent);
       if (riskSettings.revengeTradingMinutes !== undefined) update['riskSettings.revengeTradingMinutes'] = Number(riskSettings.revengeTradingMinutes);
+    }
+
+    if (preTradeChecklistSettings && typeof preTradeChecklistSettings === 'object') {
+      update.preTradeChecklistSettings = PreTradeChecklistService.normalizeSettings(preTradeChecklistSettings);
     }
 
     if (patternDetectionSettings && typeof patternDetectionSettings === 'object') {
@@ -430,6 +436,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         riskSettings: user!.riskSettings,
         patternDetectionSettings: user!.patternDetectionSettings || DEFAULT_PATTERN_DETECTION_SETTINGS,
         liveWatcherSettings: maskLiveWatcherSettings(user!.liveWatcherSettings),
+        preTradeChecklistSettings: PreTradeChecklistService.normalizeSettings(user!.preTradeChecklistSettings),
         aiSettings: user!.aiSettings ? {
           enabled: user!.aiSettings.enabled ?? true,
           model: user!.aiSettings.model || 'gemini-3.5-flash-lite',

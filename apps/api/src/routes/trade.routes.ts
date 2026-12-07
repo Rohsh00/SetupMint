@@ -542,6 +542,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       risk: t.risk,
       thesis: t.thesis,
       psychology: t.psychology,
+      preTradeChecklist: t.preTradeChecklist,
       calculated: formattedCalculated,
       setup: t.setup,
       screenshotIds: (t.screenshotIds || []).map((id: any) => id.toString()),
@@ -824,8 +825,53 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       });
     }
 
+    // Pre-Trade Execution Checklist validation & sync
+    let normalizedPreTradeChecklist: any = undefined;
+    if (body.preTradeChecklist) {
+      const ck = body.preTradeChecklist;
+      const isLiveEntry = body.status === 'OPEN' || body.status === 'PLANNED';
+      const userMode = (user as any)?.preTradeChecklistSettings?.enforcementMode || ck.enforcementMode || 'ADVISORY';
+      if (isLiveEntry && userMode === 'STRICT' && !ck.passedAllRequired && !ck.overridden) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'PRETRADE_CHECKLIST_INCOMPLETE',
+            message: 'Strict Pre-Trade Checklist Gate active: complete all required rules or provide an audited override reason before entering.',
+          },
+        });
+      }
+      normalizedPreTradeChecklist = {
+        ...ck,
+        completedAt: ck.completedAt ? new Date(ck.completedAt) : new Date(),
+      };
+      if (ck.overridden) {
+        initialAuditLog.push({
+          action: 'CHECKLIST_OVERRIDDEN',
+          timestamp: new Date(),
+          changedBy: req.user!.email || 'user',
+          details: {
+            scorePercent: ck.scorePercent,
+            overrideReason: ck.overrideReason || 'Manual override',
+            requiredPassedCount: ck.requiredPassedCount,
+            requiredCount: ck.requiredCount,
+          },
+        });
+      }
+    }
+
     const tradeData: any = {
       ...body,
+      ...(normalizedPreTradeChecklist
+        ? {
+            preTradeChecklist: normalizedPreTradeChecklist,
+            psychology: {
+              ...(body.psychology || {}),
+              checklistCompleted: Boolean(
+                normalizedPreTradeChecklist.passedAllRequired && !normalizedPreTradeChecklist.overridden
+              ),
+            },
+          }
+        : {}),
       userId: req.user!.id,
       tradeDate: new Date(body.tradeDate),
       entryTime: new Date(body.entryTime),
@@ -906,6 +952,8 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         strategyName: trade.strategyName,
         templateId: trade.templateId,
         setup: trade.setup,
+        psychology: trade.psychology,
+        preTradeChecklist: trade.preTradeChecklist,
         auditLog: trade.auditLog,
         netPnL: trade.calculated.netPnL,
         outcome: trade.calculated.outcome,
@@ -1614,6 +1662,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         risk: trade.risk,
         thesis: trade.thesis,
         psychology: trade.psychology,
+        preTradeChecklist: trade.preTradeChecklist,
         calculated: trade.calculated,
         setup: trade.setup,
         screenshotIds: trade.screenshotIds.map((id) => id.toString()),
@@ -1753,7 +1802,28 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           : {}),
       },
       thesis: { ...existingTrade.thesis, ...parseResult.data.thesis },
-      psychology: { ...existingTrade.psychology, ...parseResult.data.psychology },
+      psychology: {
+        ...existingTrade.psychology,
+        ...parseResult.data.psychology,
+        ...(parseResult.data.preTradeChecklist
+          ? {
+              checklistCompleted: Boolean(
+                parseResult.data.preTradeChecklist.passedAllRequired &&
+                  !parseResult.data.preTradeChecklist.overridden
+              ),
+            }
+          : {}),
+      },
+      ...(parseResult.data.preTradeChecklist
+        ? {
+            preTradeChecklist: {
+              ...parseResult.data.preTradeChecklist,
+              completedAt: parseResult.data.preTradeChecklist.completedAt
+                ? new Date(parseResult.data.preTradeChecklist.completedAt)
+                : new Date(),
+            },
+          }
+        : {}),
       simpleExecution: mergedSimpleExecution,
       fills: sanitizeTradeFills(parseResult.data.fills || existingTrade.fills || []).fills as any,
     };
@@ -1891,6 +1961,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       risk: mergedData.risk,
       thesis: mergedData.thesis,
       psychology: mergedData.psychology,
+      ...(mergedData.preTradeChecklist ? { preTradeChecklist: mergedData.preTradeChecklist } : {}),
       simpleExecution: mergedData.simpleExecution,
       fills: mergedData.fills,
       calculated: newCalculated,

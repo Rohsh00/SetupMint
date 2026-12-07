@@ -259,6 +259,7 @@ export interface IUser {
   riskSettings?: IRiskSettings;
   patternDetectionSettings?: IPatternDetectionSettings;
   liveWatcherSettings?: ILiveWatcherSettings;
+  preTradeChecklistSettings?: IPreTradeChecklistSettings;
   aiSettings?: IUserAiSettings;
   createdAt: string;
   updatedAt: string;
@@ -1274,6 +1275,7 @@ export interface ITrade {
   risk: IRiskDetails;
   thesis: ITradeThesis;
   psychology: IPsychologyDetails;
+  preTradeChecklist?: IPreTradeChecklistSnapshot;
   calculated: ICalculatedDetails;
 
   screenshotIds: string[];
@@ -3881,4 +3883,154 @@ export interface IEconomicCalendarOverview {
     impactFilter: 'ALL_GOLD_MOVERS' | 'HIGH_IMPACT_ONLY';
   };
 }
+
+// ==========================================
+// Pre-Trade Execution Checklist System
+// ==========================================
+
+export type PreTradeChecklistEnforcementMode = 'OFF' | 'ADVISORY' | 'STRICT';
+export type PreTradeChecklistItemSource = 'AUTO_GUARD' | 'GLOBAL' | 'STRATEGY';
+export type PreTradeChecklistAutoStatus = 'PASS' | 'WARN' | 'FAIL';
+export type PreTradeChecklistRuleCategory = 'STRUCTURE' | 'RISK' | 'PSYCHOLOGY' | 'EXECUTION';
+
+export interface IPreTradeChecklistRule {
+  id: string;
+  label: string;
+  required: boolean;
+  category?: PreTradeChecklistRuleCategory;
+  active?: boolean;
+}
+
+export interface IPreTradeChecklistAutoGuardConfig {
+  checkDailyLoss: boolean;
+  checkMaxTrades: boolean;
+  checkMaxOpenTrades: boolean;
+  checkRevengeCooldown: boolean;
+  checkHighImpactNews: boolean;
+  checkMinRiskReward: boolean;
+  checkPropGuardrails: boolean;
+}
+
+export interface IPreTradeChecklistSettings {
+  enforcementMode: PreTradeChecklistEnforcementMode;
+  telegramGateEnabled: boolean;
+  requireOverrideReason: boolean;
+  minRiskRewardDefault: number;
+  autoGuards: IPreTradeChecklistAutoGuardConfig;
+  globalRules: IPreTradeChecklistRule[];
+}
+
+export const DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS: IPreTradeChecklistSettings = {
+  enforcementMode: 'ADVISORY',
+  telegramGateEnabled: false,
+  requireOverrideReason: true,
+  minRiskRewardDefault: 1.5,
+  autoGuards: {
+    checkDailyLoss: true,
+    checkMaxTrades: true,
+    checkMaxOpenTrades: true,
+    checkRevengeCooldown: true,
+    checkHighImpactNews: true,
+    checkMinRiskReward: true,
+    checkPropGuardrails: true,
+  },
+  globalRules: [
+    {
+      id: 'htf-bias-liquidity',
+      label: 'Higher-timeframe bias & key liquidity level confirmed',
+      required: true,
+      category: 'STRUCTURE',
+      active: true,
+    },
+    {
+      id: 'sl-beyond-invalidation',
+      label: 'Stop Loss placed beyond structural invalidation (not arbitrary)',
+      required: true,
+      category: 'RISK',
+      active: true,
+    },
+    {
+      id: 'position-size-within-plan',
+      label: 'Position size calculated within max risk budget per trade',
+      required: true,
+      category: 'RISK',
+      active: true,
+    },
+    {
+      id: 'calm-mental-state',
+      label: 'Calm & objective mindset (zero FOMO, boredom, or revenge urge)',
+      required: true,
+      category: 'PSYCHOLOGY',
+      active: true,
+    },
+    {
+      id: 'session-and-target-clear',
+      label: 'Inside valid trading session with clear Target / management plan',
+      required: false,
+      category: 'EXECUTION',
+      active: true,
+    },
+  ],
+};
+
+export interface IPreTradeChecklistSnapshotItem {
+  id?: string;
+  label: string;
+  source: PreTradeChecklistItemSource;
+  required: boolean;
+  checked: boolean;
+  category?: PreTradeChecklistRuleCategory;
+  autoStatus?: PreTradeChecklistAutoStatus;
+  detail?: string;
+}
+
+export interface IPreTradeChecklistSnapshot {
+  completedAt: string;
+  enforcementMode: PreTradeChecklistEnforcementMode;
+  scorePercent: number;
+  totalCount: number;
+  checkedCount: number;
+  requiredCount: number;
+  requiredPassedCount: number;
+  passedAllRequired: boolean;
+  overridden: boolean;
+  overrideReason?: string;
+  strategyId?: string;
+  strategyName?: string;
+  variantKey?: string;
+  items: IPreTradeChecklistSnapshotItem[];
+}
+
+export interface IPreTradeChecklistEvaluateInput {
+  accountId?: string;
+  strategyId?: string;
+  variantKey?: string;
+  symbol?: string;
+  direction?: 'LONG' | 'SHORT' | 'BUY' | 'SELL';
+  entryPrice?: number;
+  stopLossPrice?: number;
+  targetPrice?: number;
+  riskPercent?: number;
+  plannedRiskAmount?: number;
+}
+
+export interface IPreTradeChecklistEvaluateResult {
+  settings: IPreTradeChecklistSettings;
+  autoGuards: IPreTradeChecklistSnapshotItem[];
+  globalItems: IPreTradeChecklistSnapshotItem[];
+  strategyItems: IPreTradeChecklistSnapshotItem[];
+  strategyName?: string;
+  variantName?: string;
+  accountName?: string;
+  currencySymbol?: string;
+  summary: {
+    autoPassCount: number;
+    autoWarnCount: number;
+    autoFailCount: number;
+    totalAutoCount: number;
+    canProceedWithoutOverride: boolean;
+    blockers: string[];
+  };
+}
+
 

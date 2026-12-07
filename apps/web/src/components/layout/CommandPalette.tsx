@@ -36,6 +36,7 @@ import KeyboardReturnRoundedIcon from '@mui/icons-material/KeyboardReturnRounded
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import LayersRoundedIcon from '@mui/icons-material/LayersRounded';
 import RateReviewRoundedIcon from '@mui/icons-material/RateReviewRounded';
+import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 
 import { api } from '../../lib/api.js';
 import { toast } from '../../context/ToastContext.js';
@@ -48,6 +49,7 @@ export interface CommandPaletteProps {
   onClose: () => void;
   onOpenNewTrade: () => void;
   onOpenCopilot?: (initialQuestion?: string) => void;
+  onOpenPreTradeChecklist?: () => void;
 }
 
 interface PaletteItem {
@@ -61,7 +63,7 @@ interface PaletteItem {
   action: () => void | Promise<void>;
 }
 
-export function CommandPalette({ open, onClose, onOpenNewTrade, onOpenCopilot }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, onOpenNewTrade, onOpenCopilot, onOpenPreTradeChecklist }: CommandPaletteProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
   const navigate = useNavigate();
@@ -263,6 +265,19 @@ export function CommandPalette({ open, onClose, onOpenNewTrade, onOpenCopilot }:
         action: () => {
           onClose();
           navigate('/?aiBriefing=1');
+        },
+      },
+      {
+        id: 'action-pretrade-checklist',
+        category: 'ACTIONS',
+        title: 'Run Pre-Trade Execution Checklist',
+        subtitle: 'Verify auto-guards, personal rules, and strategy playbook before entering a trade',
+        icon: FactCheckRoundedIcon,
+        shortcut: 'P',
+        keywords: ['checklist', 'pretrade', 'pre-trade', 'rules', 'gate', 'go', 'no-go', 'verify', 'discipline'],
+        action: () => {
+          onClose();
+          onOpenPreTradeChecklist?.();
         },
       },
       {

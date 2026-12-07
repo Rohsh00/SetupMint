@@ -28,14 +28,17 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmberRounded';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHighRounded';
 import TuneIcon from '@mui/icons-material/TuneRounded';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 
 import { calculateRiskAndPositionSize, calculateFractionalKelly } from '@tradevault/financial-engine';
-import { getPresetSpec, IAiPreTradeCheckResult } from '@tradevault/shared';
+import { getPresetSpec, IAiPreTradeCheckResult, IPreTradeChecklistSnapshot } from '@tradevault/shared';
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
+import { useAuth } from '../context/AuthContext.js';
 import { useAccountScope, useAccountCapabilities } from '../context/AccountScopeContext.js';
 import { formatCurrency, formatPercent, currentLocalIsoDateTime, getCurrencySymbol } from '../lib/utils.js';
 import { TradeFormModal } from '../components/trades/TradeFormModal.js';
+import { PreTradeChecklistModal } from '../components/trades/PreTradeChecklistModal.js';
 import { HelpHint } from '../components/help/index.js';
 import { AiPreTradeCheckCard } from '../components/risk/AiPreTradeCheckCard.js';
 
@@ -114,6 +117,11 @@ export function RiskCalculatorPage() {
 
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
   const [prefilledTradeData, setPrefilledTradeData] = useState<any>(null);
+  const { user } = useAuth();
+  const [isChecklistOpen, setIsChecklistOpen] = useState(false);
+  const [checklistSnapshot, setChecklistSnapshot] = useState<IPreTradeChecklistSnapshot | null>(null);
+  const [openTradeAfterChecklist, setOpenTradeAfterChecklist] = useState(false);
+  const checklistMode = user?.preTradeChecklistSettings?.enforcementMode || 'ADVISORY';
 
   // Real-time market telemetry and live price auto-refresh (3s interval)
   const symbolsToTrack = useMemo(() => {
@@ -527,32 +535,41 @@ export function RiskCalculatorPage() {
     toast.success('Switched to Single Share (Lot Size: 1) cash equity sizing.');
   };
 
-  // Transfer prefilled parameters to Trade Form Modal
+  const buildTransferPayload = (snapshot?: IPreTradeChecklistSnapshot | null) => ({
+    accountId: selectedAccountId,
+    strategyId: selectedStrategyId || undefined,
+    symbol: selectedSymbol,
+    direction,
+    status: 'OPEN',
+    executionMode: 'SIMPLE',
+    tradeDate: new Date().toISOString().split('T')[0],
+    entryTime: currentLocalIsoDateTime(),
+    simpleExecution: {
+      entryPrice,
+      quantity: effectiveQuantity,
+      contractMultiplier,
+      brokerage: estimatedCosts,
+    },
+    risk: {
+      plannedEntryPrice: entryPrice,
+      initialStopLoss: stopLossPrice,
+      plannedTarget: targetPrice,
+      riskBudgetAmount: plannedBudget,
+      suggestedQuantity: effectiveQuantity,
+      estimatedRiskAmount: effectiveRiskMonetary,
+      plannedRewardRiskRatio: structuralRR,
+    },
+    ...(snapshot ? { preTradeChecklist: snapshot } : {}),
+  });
+
+  // Transfer prefilled parameters to Trade Form Modal (gates via Pre-Trade Checklist when enabled)
   const handleTransferToTrade = () => {
-    setPrefilledTradeData({
-      accountId: selectedAccountId,
-      symbol: selectedSymbol,
-      direction,
-      status: 'OPEN',
-      executionMode: 'SIMPLE',
-      tradeDate: new Date().toISOString().split('T')[0],
-      entryTime: currentLocalIsoDateTime(),
-      simpleExecution: {
-        entryPrice,
-        quantity: effectiveQuantity,
-        contractMultiplier,
-        brokerage: estimatedCosts,
-      },
-      risk: {
-        plannedEntryPrice: entryPrice,
-        initialStopLoss: stopLossPrice,
-        plannedTarget: targetPrice,
-        riskBudgetAmount: plannedBudget,
-        suggestedQuantity: effectiveQuantity,
-        estimatedRiskAmount: effectiveRiskMonetary,
-        plannedRewardRiskRatio: structuralRR,
-      },
-    });
+    if (checklistMode !== 'OFF' && !checklistSnapshot) {
+      setOpenTradeAfterChecklist(true);
+      setIsChecklistOpen(true);
+      return;
+    }
+    setPrefilledTradeData(buildTransferPayload(checklistSnapshot));
     toast.info('Parameters copied to trade form.');
     setIsTradeModalOpen(true);
   };
@@ -1390,21 +1407,83 @@ export function RiskCalculatorPage() {
               )}
             </Box>
 
-            {/* Transfer to Trade CTA */}
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              disabled={!isGeometryValid || effectiveQuantity <= 0}
-              onClick={handleTransferToTrade}
-              endIcon={<ArrowForwardIcon />}
-              sx={{ py: 1.25, fontWeight: 800, fontSize: '0.875rem', mt: 3 }}
-            >
-              Transfer to Log Trade Entry
-            </Button>
+            {/* Pre-Trade Checklist + Transfer to Trade CTAs */}
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, mt: 3 }}>
+              <Button
+                fullWidth
+                variant="outlined"
+                color={
+                  checklistSnapshot
+                    ? checklistSnapshot.passedAllRequired && !checklistSnapshot.overridden
+                      ? 'success'
+                      : 'warning'
+                    : 'primary'
+                }
+                startIcon={<FactCheckRoundedIcon />}
+                onClick={() => {
+                  setOpenTradeAfterChecklist(false);
+                  setIsChecklistOpen(true);
+                }}
+                sx={{ py: 1, fontWeight: 700, fontSize: '0.82rem', textTransform: 'none' }}
+              >
+                {checklistSnapshot
+                  ? checklistSnapshot.overridden
+                    ? `Checklist Overridden (${checklistSnapshot.scorePercent}%) — Review`
+                    : `Pre-Trade Checklist Verified (${checklistSnapshot.scorePercent}%) — Review`
+                  : 'Run Pre-Trade Execution Checklist'}
+              </Button>
+
+              <Button
+                fullWidth
+                variant="contained"
+                color="primary"
+                disabled={!isGeometryValid || effectiveQuantity <= 0}
+                onClick={handleTransferToTrade}
+                endIcon={<ArrowForwardIcon />}
+                sx={{ py: 1.25, fontWeight: 800, fontSize: '0.875rem' }}
+              >
+                {checklistMode !== 'OFF' && !checklistSnapshot
+                  ? 'Run Checklist & Log Trade Entry'
+                  : 'Transfer to Log Trade Entry'}
+              </Button>
+            </Box>
           </Card>
         </Grid>
       </Grid>
+
+      {/* Pre-Trade Execution Checklist Modal */}
+      <PreTradeChecklistModal
+        open={isChecklistOpen}
+        onClose={() => {
+          setIsChecklistOpen(false);
+          setOpenTradeAfterChecklist(false);
+        }}
+        initialContext={{
+          accountId: selectedAccountId || undefined,
+          strategyId: selectedStrategyId || undefined,
+          symbol: selectedSymbol || undefined,
+          direction,
+          entryPrice,
+          stopLossPrice,
+          targetPrice,
+          riskPercent: accountEquity > 0 ? Number(((effectiveRiskMonetary / accountEquity) * 100).toFixed(2)) : undefined,
+          plannedRiskAmount: effectiveRiskMonetary,
+        }}
+        initialSnapshot={checklistSnapshot}
+        confirmLabel={openTradeAfterChecklist ? 'Cleared — Open Trade Entry Form' : 'Confirm Readiness Snapshot'}
+        onComplete={(snapshot) => {
+          setChecklistSnapshot(snapshot);
+          setIsChecklistOpen(false);
+          if (openTradeAfterChecklist) {
+            setOpenTradeAfterChecklist(false);
+            setPrefilledTradeData(buildTransferPayload(snapshot));
+            toast.success(`Pre-trade checklist attached (${snapshot.scorePercent}%).`);
+            setIsTradeModalOpen(true);
+          } else {
+            toast.success(`Pre-trade checklist verified (${snapshot.scorePercent}%).`);
+          }
+        }}
+      />
 
       {/* Prefilled Trade Modal */}
       <TradeFormModal

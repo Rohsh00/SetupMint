@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Typography,
@@ -10,6 +10,17 @@ import {
   Divider,
   Switch,
   Alert,
+  Chip,
+  IconButton,
+  Select,
+  MenuItem,
+  FormControl,
+  InputLabel,
+  ToggleButtonGroup,
+  ToggleButton,
+  Checkbox,
+  FormControlLabel,
+  Tooltip,
   useTheme as useMuiTheme,
   alpha,
 } from '@mui/material';
@@ -18,6 +29,19 @@ import LockClockRounded from '@mui/icons-material/LockClockRounded';
 import FlashOnRounded from '@mui/icons-material/FlashOnRounded';
 import TrendingUpRounded from '@mui/icons-material/TrendingUpRounded';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
+import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
+import AddRounded from '@mui/icons-material/AddRounded';
+import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
+import ArrowUpwardRounded from '@mui/icons-material/ArrowUpwardRounded';
+import ArrowDownwardRounded from '@mui/icons-material/ArrowDownwardRounded';
+import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
+import {
+  DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS,
+  IPreTradeChecklistRule,
+  IPreTradeChecklistSettings,
+  PreTradeChecklistEnforcementMode,
+  PreTradeChecklistRuleCategory,
+} from '@tradevault/shared';
 import { HelpHint } from '../../components/help/index.js';
 
 export interface RiskGuardrailsTabProps {
@@ -40,6 +64,8 @@ export interface RiskGuardrailsTabProps {
   setEnforceTelegramOrderGuardrails: (val: boolean) => void;
   enforceAdaptiveDayRiskGuardrails: boolean;
   setEnforceAdaptiveDayRiskGuardrails: (val: boolean) => void;
+  preTradeChecklistSettings: IPreTradeChecklistSettings;
+  setPreTradeChecklistSettings: React.Dispatch<React.SetStateAction<IPreTradeChecklistSettings>>;
   isSaving: boolean;
   saveSuccess: boolean;
   saveError: string | null;
@@ -66,6 +92,8 @@ export function RiskGuardrailsTab({
   setEnforceTelegramOrderGuardrails,
   enforceAdaptiveDayRiskGuardrails,
   setEnforceAdaptiveDayRiskGuardrails,
+  preTradeChecklistSettings,
+  setPreTradeChecklistSettings,
   isSaving,
   saveSuccess,
   saveError,
@@ -73,6 +101,63 @@ export function RiskGuardrailsTab({
 }: RiskGuardrailsTabProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
+
+  const [newRuleLabel, setNewRuleLabel] = useState('');
+  const [newRuleCategory, setNewRuleCategory] = useState<PreTradeChecklistRuleCategory>('STRUCTURE');
+  const [newRuleRequired, setNewRuleRequired] = useState(true);
+
+  const handleAddChecklistRule = () => {
+    const trimmed = newRuleLabel.trim();
+    if (!trimmed) return;
+    const rule: IPreTradeChecklistRule = {
+      id: `custom-${Date.now()}`,
+      label: trimmed,
+      required: newRuleRequired,
+      category: newRuleCategory,
+      active: true,
+    };
+    setPreTradeChecklistSettings((prev) => ({
+      ...prev,
+      globalRules: [...(prev.globalRules || []), rule],
+    }));
+    setNewRuleLabel('');
+  };
+
+  const handleDeleteChecklistRule = (id: string) => {
+    setPreTradeChecklistSettings((prev) => ({
+      ...prev,
+      globalRules: (prev.globalRules || []).filter((r) => r.id !== id),
+    }));
+  };
+
+  const handleToggleRuleRequired = (id: string) => {
+    setPreTradeChecklistSettings((prev) => ({
+      ...prev,
+      globalRules: (prev.globalRules || []).map((r) =>
+        r.id === id ? { ...r, required: !r.required } : r
+      ),
+    }));
+  };
+
+  const handleMoveRule = (index: number, delta: -1 | 1) => {
+    setPreTradeChecklistSettings((prev) => {
+      const next = [...(prev.globalRules || [])];
+      const target = index + delta;
+      if (target < 0 || target >= next.length) return prev;
+      const tmp = next[index];
+      next[index] = next[target];
+      next[target] = tmp;
+      return { ...prev, globalRules: next };
+    });
+  };
+
+  const handleResetChecklistDefaults = () => {
+    setPreTradeChecklistSettings({
+      ...DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS,
+      autoGuards: { ...DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.autoGuards },
+      globalRules: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.globalRules.map((r) => ({ ...r })),
+    });
+  };
 
   return (
     <form onSubmit={onSave} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -337,6 +422,300 @@ export function RiskGuardrailsTab({
               </Box>
             </Grid>
           </Grid>
+        </CardContent>
+      </Card>
+
+      {/* Card 4: Pre-Trade Execution Checklist Builder */}
+      <Card variant="outlined" sx={{ p: 1 }}>
+        <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <FactCheckRounded sx={{ color: '#10B981' }} />
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  Pre-Trade Execution Checklist & Go/No-Go Gate
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Enforce a 3-layer readiness check (Auto-Guards + Global Rules + Strategy Playbook Rules) before taking trades on Web or Telegram.
+                </Typography>
+              </Box>
+            </Box>
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              startIcon={<RestartAltRounded />}
+              onClick={handleResetChecklistDefaults}
+              sx={{ textTransform: 'none', fontWeight: 600 }}
+            >
+              Reset Defaults
+            </Button>
+          </Box>
+
+          {/* Enforcement Mode & Telegram Gate */}
+          <Grid container spacing={2.5}>
+            <Grid size={{ xs: 12, md: 6 }}>
+              <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 1, color: 'text.secondary', textTransform: 'uppercase' }}>
+                Web Entry Enforcement Mode
+              </Typography>
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                fullWidth
+                value={preTradeChecklistSettings.enforcementMode}
+                onChange={(_, val: PreTradeChecklistEnforcementMode | null) => {
+                  if (!val) return;
+                  setPreTradeChecklistSettings((prev) => ({ ...prev, enforcementMode: val }));
+                }}
+              >
+                <ToggleButton value="OFF" sx={{ fontWeight: 700, textTransform: 'none' }}>
+                  Off (Manual)
+                </ToggleButton>
+                <ToggleButton value="ADVISORY" color="warning" sx={{ fontWeight: 700, textTransform: 'none' }}>
+                  Advisory Warn
+                </ToggleButton>
+                <ToggleButton value="STRICT" color="error" sx={{ fontWeight: 700, textTransform: 'none' }}>
+                  Strict Gate
+                </ToggleButton>
+              </ToggleButtonGroup>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+                {preTradeChecklistSettings.enforcementMode === 'STRICT'
+                  ? '🔒 Blocks OPEN/PLANNED trade submission until all Required rules pass (or an audited Override Reason is logged).'
+                  : preTradeChecklistSettings.enforcementMode === 'ADVISORY'
+                  ? '⚠️ Displays readiness checklist before entry and logs exact compliance score without hard-blocking.'
+                  : '⚪ Hidden from trade entry flow; still accessible manually via Cmd+K or /checklist.'}
+              </Typography>
+            </Grid>
+
+            <Grid size={{ xs: 12, md: 6 }}>
+              <Box
+                sx={{
+                  p: 1.75,
+                  borderRadius: 2,
+                  border: '1px solid',
+                  borderColor: preTradeChecklistSettings.telegramGateEnabled ? 'success.main' : 'divider',
+                  bgcolor: preTradeChecklistSettings.telegramGateEnabled
+                    ? alpha('#10B981', isDark ? 0.08 : 0.04)
+                    : 'transparent',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                }}
+              >
+                <Box>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                    Telegram 1-Tap Pre-Execution Checklist Gate
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {preTradeChecklistSettings.telegramGateEnabled
+                      ? '✅ ACTIVE: Intercepts /gold, /eth & cockpit orders with a 1-tap checklist confirmation card before MT5 execution.'
+                      : '⚡ OFF: Telegram orders execute immediately without the extra checklist card (use /checklist anytime).'}
+                  </Typography>
+                </Box>
+                <Switch
+                  checked={Boolean(preTradeChecklistSettings.telegramGateEnabled)}
+                  onChange={(e) =>
+                    setPreTradeChecklistSettings((prev) => ({
+                      ...prev,
+                      telegramGateEnabled: e.target.checked,
+                    }))
+                  }
+                  color="success"
+                />
+              </Box>
+            </Grid>
+          </Grid>
+
+          <Divider />
+
+          {/* Auto-Verified System Guards Toggles */}
+          <Box>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                Auto-Verified System Guards (Evaluated Automatically)
+              </Typography>
+              <TextField
+                size="small"
+                type="number"
+                label="Default Min R:R"
+                value={preTradeChecklistSettings.minRiskRewardDefault}
+                onChange={(e) =>
+                  setPreTradeChecklistSettings((prev) => ({
+                    ...prev,
+                    minRiskRewardDefault: Math.max(0.5, Number(e.target.value) || 1.5),
+                  }))
+                }
+                slotProps={{ htmlInput: { step: '0.1', min: '0.5', max: '10' } }}
+                sx={{ width: 150 }}
+              />
+            </Box>
+
+            <Grid container spacing={1}>
+              {(
+                [
+                  ['checkDailyLoss', 'Daily Loss Limit Buffer'],
+                  ['checkMaxTrades', 'Max Daily Trades Cap'],
+                  ['checkMaxOpenTrades', 'Max Open Positions'],
+                  ['checkRevengeCooldown', 'Revenge Cooldown Window'],
+                  ['checkHighImpactNews', 'Red-Folder Macro News Blackout'],
+                  ['checkMinRiskReward', 'Stop Loss & Minimum R:R'],
+                  ['checkPropGuardrails', 'Prop Firm Drawdown Guardrails'],
+                ] as const
+              ).map(([key, label]) => (
+                <Grid key={key} size={{ xs: 12, sm: 6, md: 4 }}>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={Boolean(preTradeChecklistSettings.autoGuards[key])}
+                        onChange={(e) =>
+                          setPreTradeChecklistSettings((prev) => ({
+                            ...prev,
+                            autoGuards: {
+                              ...prev.autoGuards,
+                              [key]: e.target.checked,
+                            },
+                          }))
+                        }
+                      />
+                    }
+                    label={<Typography variant="body2">{label}</Typography>}
+                  />
+                </Grid>
+              ))}
+            </Grid>
+          </Box>
+
+          <Divider />
+
+          {/* Personal Global Rules List */}
+          <Box>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+              Personal Global Pre-Trade Rules ({preTradeChecklistSettings.globalRules.length})
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+              These rules appear on every pre-trade check and automatically merge with your selected Strategy / Variant checklist items.
+            </Typography>
+
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 2 }}>
+              {preTradeChecklistSettings.globalRules.map((rule, idx) => (
+                <Box
+                  key={rule.id}
+                  sx={{
+                    px: 1.5,
+                    py: 1,
+                    borderRadius: 2,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    bgcolor: isDark ? 'rgba(255,255,255,0.02)' : 'grey.50',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 1,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 220 }}>
+                    <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', minWidth: 20 }}>
+                      {idx + 1}.
+                    </Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {rule.label}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                    <Chip
+                      size="small"
+                      label={rule.category || 'EXECUTION'}
+                      variant="outlined"
+                      sx={{ fontSize: '0.65rem', height: 22, fontWeight: 700 }}
+                    />
+                    <Tooltip title="Click to toggle Required vs Optional">
+                      <Chip
+                        size="small"
+                        label={rule.required ? 'Required' : 'Optional'}
+                        color={rule.required ? 'warning' : 'default'}
+                        onClick={() => handleToggleRuleRequired(rule.id)}
+                        sx={{ fontSize: '0.68rem', height: 22, fontWeight: 700, cursor: 'pointer' }}
+                      />
+                    </Tooltip>
+                    <IconButton size="small" disabled={idx === 0} onClick={() => handleMoveRule(idx, -1)}>
+                      <ArrowUpwardRounded fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                      size="small"
+                      disabled={idx === preTradeChecklistSettings.globalRules.length - 1}
+                      onClick={() => handleMoveRule(idx, 1)}
+                    >
+                      <ArrowDownwardRounded fontSize="small" />
+                    </IconButton>
+                    <IconButton size="small" color="error" onClick={() => handleDeleteChecklistRule(rule.id)}>
+                      <DeleteOutlineRounded fontSize="small" />
+                    </IconButton>
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+
+            {/* Add New Rule Row */}
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                flexWrap: 'wrap',
+              }}
+            >
+              <TextField
+                size="small"
+                placeholder="Add custom rule (e.g., Liquidity swept & 5m MSS confirmed)"
+                value={newRuleLabel}
+                onChange={(e) => setNewRuleLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddChecklistRule();
+                  }
+                }}
+                sx={{ flex: 1, minWidth: 240 }}
+              />
+              <FormControl size="small" sx={{ minWidth: 130 }}>
+                <InputLabel>Category</InputLabel>
+                <Select
+                  label="Category"
+                  value={newRuleCategory}
+                  onChange={(e) => setNewRuleCategory(e.target.value as PreTradeChecklistRuleCategory)}
+                >
+                  <MenuItem value="STRUCTURE">Structure</MenuItem>
+                  <MenuItem value="RISK">Risk</MenuItem>
+                  <MenuItem value="PSYCHOLOGY">Psychology</MenuItem>
+                  <MenuItem value="EXECUTION">Execution</MenuItem>
+                </Select>
+              </FormControl>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={newRuleRequired}
+                    onChange={(e) => setNewRuleRequired(e.target.checked)}
+                  />
+                }
+                label={<Typography variant="caption" sx={{ fontWeight: 700 }}>Required</Typography>}
+                sx={{ mr: 0 }}
+              />
+              <Button
+                variant="outlined"
+                color="success"
+                startIcon={<AddRounded />}
+                onClick={handleAddChecklistRule}
+                disabled={!newRuleLabel.trim()}
+                sx={{ fontWeight: 700, textTransform: 'none' }}
+              >
+                Add Rule
+              </Button>
+            </Box>
+          </Box>
         </CardContent>
       </Card>
 

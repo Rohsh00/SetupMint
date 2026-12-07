@@ -34,12 +34,14 @@ import ReceiptLongRounded from '@mui/icons-material/ReceiptLongRounded';
 import SwapHorizRounded from '@mui/icons-material/SwapHorizRounded';
 import CollectionsRounded from '@mui/icons-material/CollectionsRounded';
 import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
+import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import {
   IAttachment,
   ITradeTemplate,
   TemplatePatch,
   ProvenanceSource,
   BUILT_IN_TEMPLATES,
+  IPreTradeChecklistSnapshot,
 } from '@tradevault/shared';
 import {
   calculateLinearPnL,
@@ -56,9 +58,11 @@ import {
   deriveSessionFromTime,
 } from '@tradevault/financial-engine';
 import { api } from '../../lib/api.js';
+import { useAuth } from '../../context/AuthContext.js';
 import { useAccountScope } from '../../context/AccountScopeContext.js';
 import { toast } from '../../context/ToastContext.js';
 import { toLocalIsoDateTime, currentLocalIsoDateTime, fromLocalIsoDateTime } from '../../lib/utils.js';
+import { PreTradeChecklistModal } from './PreTradeChecklistModal.js';
 import { TradeCalculationBanner } from './form/TradeCalculationBanner.js';
 import { TradeTemplateSelector } from './form/TradeTemplateSelector.js';
 import { TradeQuickSection } from './form/TradeQuickSection.js';
@@ -384,7 +388,7 @@ function buildInitialFormValues(
         emotionAfter: 'DISCIPLINED',
         disciplineScore: 5,
         rulesFollowed: true,
-        checklistCompleted: true,
+        checklistCompleted: false,
         revengeTrading: false,
         overtrading: false,
         prematureExit: false,
@@ -410,6 +414,13 @@ function TradeFormModalContent({
   const queryClient = useQueryClient();
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
+  const { user } = useAuth();
+  const checklistEnforcementMode = user?.preTradeChecklistSettings?.enforcementMode || 'ADVISORY';
+  const [preTradeChecklist, setPreTradeChecklist] = useState<IPreTradeChecklistSnapshot | null>(
+    initialValues?.preTradeChecklist || null
+  );
+  const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
+  const pendingSubmitDataRef = useRef<any>(null);
   const { scopedAccounts, queryParams, selectedAccountId: scopeAccountId } = useAccountScope();
   const effectiveDefaultAccountId = defaultAccountId || scopeAccountId;
 
@@ -541,6 +552,16 @@ function TradeFormModalContent({
       }
       if (initialValues.attachments && Array.isArray(initialValues.attachments)) {
         setExistingAttachments(initialValues.attachments);
+      }
+      if (initialValues.preTradeChecklist) {
+        setPreTradeChecklist(initialValues.preTradeChecklist);
+        setValue(
+          'psychology.checklistCompleted',
+          Boolean(initialValues.preTradeChecklist.passedAllRequired && !initialValues.preTradeChecklist.overridden),
+          { shouldDirty: false }
+        );
+      } else {
+        setPreTradeChecklist(null);
       }
     } else if (!editTradeId && accounts.length > 0) {
       // If fresh trade mounted before accounts were cached or scope changed, harmonize default accountId
@@ -1367,7 +1388,7 @@ function TradeFormModalContent({
         emotionAfter: 'DISCIPLINED',
         disciplineScore: 5,
         rulesFollowed: true,
-        checklistCompleted: true,
+        checklistCompleted: false,
         revengeTrading: false,
         overtrading: false,
         prematureExit: false,
@@ -1412,8 +1433,19 @@ function TradeFormModalContent({
     onClose();
   };
 
-  // Submission handler
-  const onSubmit = async (data: any) => {
+  // Submission handler (accepts optional freshly verified checklist snapshot for strict gate resume)
+  const executeTradeSubmit = async (data: any, overrideChecklist?: IPreTradeChecklistSnapshot | null) => {
+    const activeChecklist = overrideChecklist !== undefined ? overrideChecklist : preTradeChecklist;
+    const isLiveEntry = data.status === 'OPEN' || data.status === 'PLANNED';
+
+    // Strict Gate: Intercept new OPEN / PLANNED entries if checklist hasn't been completed yet
+    if (!editTradeId && isLiveEntry && checklistEnforcementMode === 'STRICT' && !activeChecklist) {
+      pendingSubmitDataRef.current = data;
+      setIsChecklistModalOpen(true);
+      toast.info('Strict Pre-Trade Gate: complete your checklist before saving this entry.');
+      return;
+    }
+
     const tags = data.tagsInput
       ? data.tagsInput
           .split(',')
@@ -1541,6 +1573,15 @@ function TradeFormModalContent({
       simpleExecution: simpleExecPayload,
       tags,
       executionMode,
+      ...(activeChecklist
+        ? {
+            preTradeChecklist: activeChecklist,
+            psychology: {
+              ...(data.psychology || {}),
+              checklistCompleted: Boolean(activeChecklist.passedAllRequired && !activeChecklist.overridden),
+            },
+          }
+        : {}),
     };
     if (!finalExitTime) {
       delete payload.exitTime;
@@ -1861,7 +1902,7 @@ function TradeFormModalContent({
         </Box>
 
         {/* Modal Body / Scrollable Form */}
-        <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate>
+        <form onSubmit={handleSubmit((d) => executeTradeSubmit(d), onInvalid)} noValidate>
           <DialogContent
             sx={{
               p: 3,
@@ -1876,6 +1917,96 @@ function TradeFormModalContent({
                 {submitError}
               </Alert>
             )}
+
+            {/* Pre-Trade Execution Checklist Readiness Bar (for OPEN/PLANNED entries or existing snapshot) */}
+            {checklistEnforcementMode !== 'OFF' &&
+              (watchedStatus === 'OPEN' || watchedStatus === 'PLANNED' || preTradeChecklist) && (
+                <Box
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    borderRadius: 2,
+                    border: '1px solid',
+                    borderColor: preTradeChecklist
+                      ? preTradeChecklist.overridden
+                        ? 'error.main'
+                        : preTradeChecklist.passedAllRequired
+                        ? 'success.main'
+                        : 'warning.main'
+                      : checklistEnforcementMode === 'STRICT'
+                      ? 'error.main'
+                      : 'warning.main',
+                    bgcolor: preTradeChecklist
+                      ? preTradeChecklist.overridden
+                        ? (isDark ? 'rgba(239, 68, 68, 0.08)' : 'rgba(239, 68, 68, 0.05)')
+                        : preTradeChecklist.passedAllRequired
+                        ? (isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.05)')
+                        : (isDark ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.05)')
+                      : isDark
+                      ? 'rgba(245, 158, 11, 0.08)'
+                      : 'rgba(245, 158, 11, 0.05)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 1.25,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                    <FactCheckRounded
+                      sx={{
+                        color: preTradeChecklist
+                          ? preTradeChecklist.overridden
+                            ? 'error.main'
+                            : preTradeChecklist.passedAllRequired
+                            ? 'success.main'
+                            : 'warning.main'
+                          : checklistEnforcementMode === 'STRICT'
+                          ? 'error.main'
+                          : 'warning.main',
+                      }}
+                    />
+                    <Box>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '0.84rem' }}>
+                        {preTradeChecklist
+                          ? preTradeChecklist.overridden
+                            ? `Pre-Trade Gate Overridden (${preTradeChecklist.scorePercent}%)`
+                            : preTradeChecklist.passedAllRequired
+                            ? `Pre-Trade Checklist Cleared (${preTradeChecklist.scorePercent}%)`
+                            : `Pre-Trade Checklist Partial (${preTradeChecklist.scorePercent}%)`
+                          : checklistEnforcementMode === 'STRICT'
+                          ? 'Strict Pre-Trade Checklist Required Before Entry'
+                          : 'Pre-Trade Checklist Not Verified Yet'}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {preTradeChecklist
+                          ? preTradeChecklist.overridden
+                            ? `Override reason: ${preTradeChecklist.overrideReason || 'Manual discretion'}`
+                            : `${preTradeChecklist.checkedCount}/${preTradeChecklist.totalCount} checks passed (${preTradeChecklist.requiredPassedCount}/${preTradeChecklist.requiredCount} required)`
+                          : 'Verify live risk guardrails, personal rules & strategy playbook conditions before taking this trade.'}
+                      </Typography>
+                    </Box>
+                  </Box>
+                  <Button
+                    size="small"
+                    variant={preTradeChecklist ? 'outlined' : 'contained'}
+                    color={
+                      preTradeChecklist
+                        ? preTradeChecklist.passedAllRequired && !preTradeChecklist.overridden
+                          ? 'success'
+                          : 'warning'
+                        : checklistEnforcementMode === 'STRICT'
+                        ? 'error'
+                        : 'warning'
+                    }
+                    startIcon={<FactCheckRounded />}
+                    onClick={() => setIsChecklistModalOpen(true)}
+                    sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+                  >
+                    {preTradeChecklist ? 'Review Checklist' : 'Run Checklist'}
+                  </Button>
+                </Box>
+              )}
 
             {/* Advisory Prop Firm Rules Warnings */}
             {propAdvisories.length > 0 && (
@@ -2314,6 +2445,43 @@ function TradeFormModalContent({
           </DialogActions>
         </form>
       </Dialog>
+
+      {/* Pre-Trade Execution Checklist Gate Modal */}
+      <PreTradeChecklistModal
+        open={isChecklistModalOpen}
+        onClose={() => {
+          setIsChecklistModalOpen(false);
+          pendingSubmitDataRef.current = null;
+        }}
+        initialContext={{
+          accountId: watchedAccountId || undefined,
+          strategyId: watch('strategyId') || undefined,
+          variantKey: watch('setup.variantKey') || undefined,
+          symbol: watchedSymbol || undefined,
+          direction: watchedDirection,
+          entryPrice: Number(watchedSimple?.entryPrice || watchedRisk?.plannedEntryPrice) || undefined,
+          stopLossPrice: Number(watchedRisk?.initialStopLoss) || undefined,
+          targetPrice: Number(watchedRisk?.plannedTarget) || undefined,
+        }}
+        initialSnapshot={preTradeChecklist}
+        confirmLabel={pendingSubmitDataRef.current ? 'Cleared — Save Trade Entry' : 'Attach Verified Checklist'}
+        onComplete={(snapshot) => {
+          setPreTradeChecklist(snapshot);
+          setValue(
+            'psychology.checklistCompleted',
+            Boolean(snapshot.passedAllRequired && !snapshot.overridden),
+            { shouldDirty: true }
+          );
+          setIsChecklistModalOpen(false);
+          if (pendingSubmitDataRef.current) {
+            const pending = pendingSubmitDataRef.current;
+            pendingSubmitDataRef.current = null;
+            void executeTradeSubmit(pending, snapshot);
+          } else {
+            toast.success(`Pre-trade checklist attached (${snapshot.scorePercent}%).`);
+          }
+        }}
+      />
 
       {/* Unsaved Changes Confirmation Modal */}
       <Dialog

@@ -51,12 +51,14 @@ import RateReviewIcon from '@mui/icons-material/RateReviewRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import MicRoundedIcon from '@mui/icons-material/MicRounded';
+import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 
 import { useAuth } from '../../context/AuthContext.js';
 import { useTheme } from '../../context/ThemeContext.js';
 import { useAccountScope, useAccountCapabilities } from '../../context/AccountScopeContext.js';
 import { api } from '../../lib/api.js';
 import { TradeFormModal } from '../trades/TradeFormModal.js';
+import { PreTradeChecklistModal } from '../trades/PreTradeChecklistModal.js';
 import { SyncMt5Modal } from '../trades/SyncMt5Modal.js';
 import { TradeDrillDrawer } from '../drilldown/TradeDrillDrawer.js';
 import { SetupMintLogo } from '../brand/SetupMintLogo.js';
@@ -80,6 +82,8 @@ export function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
+  const [tradeModalInitialValues, setTradeModalInitialValues] = useState<any>(undefined);
+  const [isPreTradeChecklistOpen, setIsPreTradeChecklistOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotInitialQuestion, setCopilotInitialQuestion] = useState<string | undefined>(undefined);
@@ -941,6 +945,36 @@ export function AppLayout() {
                 </Button>
               </Tooltip>
 
+              {/* Pre-Trade Checklist Trigger */}
+              <Tooltip title="Run Pre-Trade Execution Checklist before taking a trade" arrow>
+                <Button
+                  id="pretrade-checklist-trigger-btn"
+                  variant="outlined"
+                  size="small"
+                  onClick={() => setIsPreTradeChecklistOpen(true)}
+                  startIcon={<FactCheckRoundedIcon sx={{ fontSize: 17, color: '#10b981' }} />}
+                  sx={{
+                    height: 36,
+                    borderRadius: 2,
+                    borderColor: isDark ? 'rgba(16, 185, 129, 0.35)' : 'rgba(16, 185, 129, 0.45)',
+                    color: isDark ? '#6ee7b7' : '#047857',
+                    textTransform: 'none',
+                    px: 1.5,
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.05)',
+                    display: { xs: 'none', md: 'inline-flex' },
+                    alignItems: 'center',
+                    '&:hover': {
+                      borderColor: '#10b981',
+                      backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.1)',
+                    },
+                  }}
+                >
+                  Checklist
+                </Button>
+              </Tooltip>
+
               {/* SetupMint AI Copilot Trigger */}
               <Tooltip title="Ask SetupMint Copilot (Cmd+J)" arrow>
                 <Button
@@ -1337,8 +1371,36 @@ export function AppLayout() {
       {/* Manual Trade Entry Modal */}
       <TradeFormModal
         isOpen={isTradeModalOpen}
-        onClose={() => setIsTradeModalOpen(false)}
+        onClose={() => {
+          setIsTradeModalOpen(false);
+          setTradeModalInitialValues(undefined);
+        }}
         defaultAccountId={selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
+        initialValues={tradeModalInitialValues}
+      />
+
+      {/* Global Pre-Trade Execution Checklist Modal */}
+      <PreTradeChecklistModal
+        open={isPreTradeChecklistOpen}
+        onClose={() => setIsPreTradeChecklistOpen(false)}
+        allowContextSelection
+        initialContext={{
+          accountId: selectedAccountId !== 'ALL' ? selectedAccountId : undefined,
+        }}
+        confirmLabel="Cleared — Log New Trade"
+        onComplete={(snapshot, ctx) => {
+          setIsPreTradeChecklistOpen(false);
+          setTradeModalInitialValues({
+            accountId: ctx.accountId,
+            strategyId: ctx.strategyId,
+            symbol: ctx.symbol,
+            direction: ctx.direction || 'LONG',
+            status: 'OPEN',
+            setup: ctx.variantKey ? { variantKey: ctx.variantKey, variantStatus: 'CLASSIFIED' } : undefined,
+            preTradeChecklist: snapshot,
+          });
+          setIsTradeModalOpen(true);
+        }}
       />
 
       {/* Cmd+K Global Command Palette */}
@@ -1346,6 +1408,7 @@ export function AppLayout() {
         open={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         onOpenNewTrade={() => setIsTradeModalOpen(true)}
+        onOpenPreTradeChecklist={() => setIsPreTradeChecklistOpen(true)}
         onOpenCopilot={(q) => {
           setCopilotInitialQuestion(q);
           setIsCopilotOpen(true);

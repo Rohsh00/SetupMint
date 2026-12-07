@@ -395,18 +395,53 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
     return null;
   }
 
+  /**
+   * Resolves an authenticated MT5 TradingAccount by evaluating ALL candidate tokens
+   * supplied across headers, query params, and JSON body — prioritizing cryptographic
+   * `sm_mt5_` secrets first. This prevents a stale default `InpToken` header from
+   * shadowing a valid `?token=sm_mt5_...` webhook URL configured in the MT5 EA.
+   */
+  async function resolveAuthenticatedMt5AccountFromRequest(req: any): Promise<any | null> {
+    const rawCandidates = [
+      req.headers?.['x-mt5-secret'],
+      req.headers?.['x-api-key'],
+      req.headers?.['x-webhook-token'],
+      req.query?.token,
+      req.query?.key,
+      req.body?.token,
+    ];
+
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const c of rawCandidates) {
+      if (typeof c === 'string') {
+        const trimmed = c.trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          unique.push(trimmed);
+        }
+      }
+    }
+
+    // Always try cryptographic `sm_mt5_` tokens first so stale legacy headers never shadow them
+    unique.sort((a, b) => {
+      const aCrypto = a.startsWith('sm_mt5_') ? 0 : 1;
+      const bCrypto = b.startsWith('sm_mt5_') ? 0 : 1;
+      return aCrypto - bCrypto;
+    });
+
+    for (const candidate of unique) {
+      const account = await resolveAuthenticatedMt5Account(candidate);
+      if (account) return account;
+    }
+
+    return null;
+  }
+
   // Public MetaTrader 5 (MT5) & Elefin Webhook Endpoint
   // Supports automated real-time trade open, modify, and close syncing from MT5 Expert Advisors
   app.post('/mt5/webhook', async (req: any, reply: any) => {
-    const rawToken =
-      req.headers['x-mt5-secret'] ||
-      req.headers['x-api-key'] ||
-      req.headers['x-webhook-token'] ||
-      req.query?.token ||
-      req.query?.key ||
-      req.body?.token;
-
-    const account = await resolveAuthenticatedMt5Account(rawToken);
+    const account = await resolveAuthenticatedMt5AccountFromRequest(req);
     if (!account) {
       req.log.warn('[MT5Webhook] Rejected unauthorized MT5 webhook request');
       return reply.status(401).send({
@@ -1507,15 +1542,7 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
   // Public MT5 Chart Screenshot Upload Endpoint
   // Receives automated or on-demand chart screenshots directly from SetupMint MT5 EA Bridge
   app.post('/mt5/screenshot', async (req: any, reply: any) => {
-    const rawToken =
-      req.headers['x-mt5-secret'] ||
-      req.headers['x-api-key'] ||
-      req.headers['x-webhook-token'] ||
-      req.query?.token ||
-      req.query?.key ||
-      req.body?.token;
-
-    const account = await resolveAuthenticatedMt5Account(rawToken);
+    const account = await resolveAuthenticatedMt5AccountFromRequest(req);
     if (!account) {
       req.log.warn('[MT5Screenshot] Rejected unauthorized MT5 screenshot upload');
       return reply.status(401).send({

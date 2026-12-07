@@ -206,6 +206,16 @@ describe('Public SaaS Launch Readiness: RBAC, MT5 Secrets, CORS, Quotas, BYOK AI
       payload: { action: 'HEARTBEAT' },
     });
     expect(validSecretRes.statusCode).toBe(200);
+
+    // 7. Valid ?token=sm_mt5_... query secret succeeds even if MT5 EA also sends stale legacy InpToken header/body
+    const shadowedHeaderRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/integrations/mt5/webhook?token=${secret}`,
+      headers: { 'x-webhook-token': starterAccountId },
+      payload: { token: starterAccountId, action: 'PING' },
+    });
+    expect(shadowedHeaderRes.statusCode).toBe(200);
+    expect(shadowedHeaderRes.json().status).toBe('CONNECTED');
   });
 
   it('rejects spoofed substring CORS origins (e.g. evil-localhost.com and evil.onrender.com)', async () => {

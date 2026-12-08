@@ -3713,6 +3713,28 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       // If still no candles found:
       if (rawCandles.length === 0) {
+        if (candlesResult?.reason === 'RATE_LIMITED') {
+          return reply.status(429).send({
+            success: false,
+            error: {
+              code: 'BROKER_RATE_LIMITED',
+              message:
+                candlesResult.message ||
+                'Broker market data API is temporarily rate-limited. Please retry in a few seconds.',
+            },
+          });
+        }
+        if (candlesResult?.reason === 'TOKEN_EXPIRED') {
+          return reply.status(503).send({
+            success: false,
+            error: {
+              code: 'BROKER_TOKEN_EXPIRED',
+              message:
+                candlesResult.message ||
+                'Broker daily session has expired. Please reconnect FYERS in Settings.',
+            },
+          });
+        }
         return reply.status(404).send({
           success: false,
           error: {

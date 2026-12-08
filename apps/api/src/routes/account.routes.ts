@@ -1260,7 +1260,10 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         ) {
           matchesProfile = true;
           integration.clientId = profile.fy_id;
-          await integration.save();
+          await BrokerIntegration.updateOne(
+            { _id: integration._id },
+            { $set: { clientId: profile.fy_id } }
+          );
         }
       } catch {
         // Ignored
@@ -1299,9 +1302,15 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     };
     await account.save();
 
-    integration.clientId = integration.clientId || clientId;
-    integration.linkedAccountId = account._id;
-    await integration.save();
+    await BrokerIntegration.updateOne(
+      { _id: integration._id },
+      {
+        $set: {
+          clientId: integration.clientId || clientId,
+          linkedAccountId: account._id,
+        },
+      }
+    );
 
     return reply.send({
       success: true,

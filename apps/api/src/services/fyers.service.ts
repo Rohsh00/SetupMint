@@ -287,7 +287,7 @@ export function parseFyersSymbol(rawSymbol: string): ParsedFyersSymbol {
         const yy = 2000 + parseInt(monthlyOptMatch[1], 10);
         const mmm = monthlyOptMatch[2].toUpperCase();
         strikePrice = parseFloat(monthlyOptMatch[3]);
-        const m = moment(`${yy}-${mmm}-01`, 'YYYY-MMM-DD');
+        const m = moment.utc(`${yy}-${mmm}-01`, 'YYYY-MMM-DD');
         if (m.isValid()) {
           expiryDate = m.endOf('month').toDate();
         }
@@ -307,7 +307,7 @@ export function parseFyersSymbol(rawSymbol: string): ParsedFyersSymbol {
     if (futMatch) {
       const yy = 2000 + parseInt(futMatch[1], 10);
       const mmm = futMatch[2].toUpperCase();
-      const m = moment(`${yy}-${mmm}-01`, 'YYYY-MMM-DD');
+      const m = moment.utc(`${yy}-${mmm}-01`, 'YYYY-MMM-DD');
       if (m.isValid()) {
         expiryDate = m.endOf('month').toDate();
       }
@@ -334,7 +334,33 @@ export function parseFyersSymbol(rawSymbol: string): ParsedFyersSymbol {
   };
 }
 
+export function isTransientFyersError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  const status = Number((err as any)?.status || (err as any)?.code || 0);
+  if (status === 429 || status === -429 || (status >= 500 && status < 600)) return true;
+  return (
+    msg.includes('too many requests') ||
+    msg.includes('rate limit') ||
+    msg.includes('rate-limit') ||
+    msg.includes('429') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('etimedout') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('enotfound') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network') ||
+    msg.includes('temporarily unavailable') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504')
+  );
+}
+
 export class FyersService {
+  private static inFlightTradeSyncs = new Map<string, Promise<IFyersSyncResult>>();
+
   private static get FYERS_API_BASE(): string {
     return config.fyersApiBase.replace(/\/$/, '');
   }
@@ -523,7 +549,10 @@ export class FyersService {
         const profile = await this.fetchProfile(integration.appId, accessToken);
         if (profile?.fy_id) {
           integration.clientId = profile.fy_id;
-          await integration.save();
+          await BrokerIntegration.updateOne(
+            { _id: integration._id },
+            { $set: { clientId: profile.fy_id } }
+          );
         }
       } catch {
         // Continue even if profile endpoint is temporarily unreachable
@@ -544,7 +573,10 @@ export class FyersService {
 
     if (!integration.linkedAccountId) {
       integration.linkedAccountId = account._id;
-      await integration.save();
+      await BrokerIntegration.updateOne(
+        { _id: integration._id },
+        { $set: { linkedAccountId: account._id } }
+      );
     }
 
     const funds = await this.fetchFunds(integration.appId, accessToken);
@@ -652,9 +684,13 @@ export class FyersService {
       skipReason = 'PENDING_REVIEW_EXISTS';
     }
 
-    integration.lastFundsSyncAt = new Date();
-    integration.set('fundsSyncError', undefined);
-    await integration.save();
+    await BrokerIntegration.updateOne(
+      { _id: integration._id },
+      {
+        $set: { lastFundsSyncAt: new Date() },
+        $unset: { fundsSyncError: 1 },
+      }
+    );
 
     return {
       account,
@@ -714,8 +750,10 @@ export class FyersService {
           linkedAt: new Date(),
         },
       });
-      integration.linkedAccountId = account._id;
-      await integration.save();
+      await BrokerIntegration.updateOne(
+        { _id: integration._id },
+        { $set: { linkedAccountId: account._id } }
+      );
     }
 
     return this.syncFundsForAccount(account._id, uId);
@@ -942,11 +980,29 @@ export class FyersService {
   }
 
   /**
-   * Synchronizes trades from FYERS into SetupMint journal with automatic FIFO pairing, statutory fee calculation, and deduplication
+   * Synchronizes trades from FYERS into SetupMint journal with automatic FIFO pairing, statutory fee calculation, and deduplication.
+   * Coalesces concurrent calls for the same user into a single in-flight sync to prevent duplicate broker API traffic and write races.
    */
   static async syncTradesForUser(userId: string | mongoose.Types.ObjectId): Promise<IFyersSyncResult> {
     const uId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
+    const key = uId.toString();
 
+    const inFlight = this.inFlightTradeSyncs.get(key);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const promise = this._executeSyncTradesForUser(uId).finally(() => {
+      if (this.inFlightTradeSyncs.get(key) === promise) {
+        this.inFlightTradeSyncs.delete(key);
+      }
+    });
+
+    this.inFlightTradeSyncs.set(key, promise);
+    return promise;
+  }
+
+  private static async _executeSyncTradesForUser(uId: mongoose.Types.ObjectId): Promise<IFyersSyncResult> {
     const integration = await BrokerIntegration.findOne({ userId: uId, broker: 'FYERS' });
     if (!integration || !integration.appId || !integration.accessToken) {
       throw new Error('FYERS broker is not connected or session has expired. Please authenticate first.');
@@ -960,24 +1016,44 @@ export class FyersService {
       throw new Error('FYERS session could not be decrypted. Please reconnect FYERS.');
     }
 
-    integration.status = 'SYNCING';
-    await integration.save();
+    // Use atomic updates on BrokerIntegration to prevent Mongoose VersionError when
+    // background auto-sync, manual sync, or funds sync touch the same document.
+    await BrokerIntegration.updateOne(
+      { _id: integration._id },
+      { $set: { status: 'SYNCING' } }
+    );
 
-    let executions: IFyersExecutionRaw[] = [];
+    let historyRecorded = false;
     try {
-      executions = await this.fetchTradebook(appId, accessToken);
-    } catch (err: any) {
-      integration.status = 'ERROR';
-      integration.syncHistory.unshift({
-        timestamp: new Date(),
-        status: 'FAILED',
-        syncedCount: 0,
-        reconciledCount: 0,
-        error: err.message || 'Tradebook fetch error',
-      });
-      await integration.save();
-      throw err;
-    }
+      let executions: IFyersExecutionRaw[] = [];
+      try {
+        executions = await this.fetchTradebook(appId, accessToken);
+      } catch (err: any) {
+        const isTransient = isTransientFyersError(err);
+        historyRecorded = true;
+        await BrokerIntegration.updateOne(
+          { _id: integration._id },
+          {
+            $set: { status: isTransient ? 'CONNECTED' : 'ERROR' },
+            $push: {
+              syncHistory: {
+                $each: [
+                  {
+                    timestamp: new Date(),
+                    status: 'FAILED',
+                    syncedCount: 0,
+                    reconciledCount: 0,
+                    error: err.message || 'Tradebook fetch error',
+                  },
+                ],
+                $position: 0,
+                $slice: 20,
+              },
+            },
+          }
+        );
+        throw err;
+      }
 
     // Fetch FYERS current-day orderbook once per sync (fail-safe: orderbook errors never abort sync)
     let rawOrderbook: any[] = [];
@@ -1051,15 +1127,31 @@ export class FyersService {
     }
 
     if (executions.length === 0) {
-      integration.status = 'CONNECTED';
-      integration.lastSyncAt = new Date();
-      integration.syncHistory.unshift({
-        timestamp: new Date(),
-        status: 'SUCCESS',
-        syncedCount: 0,
-        reconciledCount: 0,
-      });
-      await integration.save();
+      const lastSyncAt = new Date();
+      historyRecorded = true;
+      await BrokerIntegration.updateOne(
+        { _id: integration._id },
+        {
+          $set: {
+            status: 'CONNECTED',
+            lastSyncAt,
+          },
+          $push: {
+            syncHistory: {
+              $each: [
+                {
+                  timestamp: lastSyncAt,
+                  status: 'SUCCESS',
+                  syncedCount: 0,
+                  reconciledCount: 0,
+                },
+              ],
+              $position: 0,
+              $slice: 20,
+            },
+          },
+        }
+      );
 
       return {
         syncedTradesCount: 0,
@@ -1067,7 +1159,7 @@ export class FyersService {
         totalExecutions: 0,
         accountId: account._id.toString(),
         accountName: account.name,
-        lastSyncAt: integration.lastSyncAt,
+        lastSyncAt,
       };
     }
 
@@ -1855,18 +1947,31 @@ export class FyersService {
       }
     }
 
-    integration.status = 'CONNECTED';
-    integration.lastSyncAt = new Date();
-    integration.syncHistory.unshift({
-      timestamp: new Date(),
-      status: 'SUCCESS',
-      syncedCount: syncedTradesCount,
-      reconciledCount: duplicateTradesCount,
-    });
-    if (integration.syncHistory.length > 20) {
-      integration.syncHistory = integration.syncHistory.slice(0, 20);
-    }
-    await integration.save();
+    const lastSyncAt = new Date();
+    historyRecorded = true;
+    await BrokerIntegration.updateOne(
+      { _id: integration._id },
+      {
+        $set: {
+          status: 'CONNECTED',
+          lastSyncAt,
+        },
+        $push: {
+          syncHistory: {
+            $each: [
+              {
+                timestamp: lastSyncAt,
+                status: 'SUCCESS',
+                syncedCount: syncedTradesCount,
+                reconciledCount: duplicateTradesCount,
+              },
+            ],
+            $position: 0,
+            $slice: 20,
+          },
+        },
+      }
+    );
 
     return {
       syncedTradesCount,
@@ -1874,9 +1979,35 @@ export class FyersService {
       totalExecutions: executions.length,
       accountId: account._id.toString(),
       accountName: account.name,
-      lastSyncAt: integration.lastSyncAt,
+      lastSyncAt,
       backfilledClosedTradesCount,
     };
+    } catch (syncErr: any) {
+      if (!historyRecorded) {
+        await BrokerIntegration.updateOne(
+          { _id: integration._id },
+          {
+            $set: { status: 'CONNECTED' },
+            $push: {
+              syncHistory: {
+                $each: [
+                  {
+                    timestamp: new Date(),
+                    status: 'FAILED',
+                    syncedCount: 0,
+                    reconciledCount: 0,
+                    error: syncErr?.message || 'Unexpected FYERS sync error',
+                  },
+                ],
+                $position: 0,
+                $slice: 20,
+              },
+            },
+          }
+        ).catch(() => {});
+      }
+      throw syncErr;
+    }
   }
 
   /**
@@ -1952,6 +2083,8 @@ export class FyersService {
       // Rate limit backoff retry loop (max 3 attempts)
       let attempts = 0;
       let success = false;
+      let chunkRateLimited = false;
+      let lastRateLimitMessage = '';
 
       while (attempts < 3 && !success) {
         attempts++;
@@ -1965,13 +2098,16 @@ export class FyersService {
           });
 
           if (res.status === 429) {
+            chunkRateLimited = true;
+            lastRateLimitMessage = 'Too many requests. Please try again later.';
             // Rate limited: backoff and retry
-            await new Promise((r) => setTimeout(r, 600 * attempts));
+            await new Promise((r) => setTimeout(r, 800 * attempts));
             continue;
           }
 
           const data = (await res.json()) as any;
           if (data && data.s === 'ok' && Array.isArray(data.candles)) {
+            chunkRateLimited = false;
             for (const item of data.candles) {
               if (Array.isArray(item) && item.length >= 5) {
                 allCandles.push({
@@ -1985,13 +2121,30 @@ export class FyersService {
               }
             }
             success = true;
+          } else if (
+            data &&
+            (Number(data.code) === -429 ||
+              Number(data.code) === 429 ||
+              /too many requests|rate.?limit/i.test(String(data.message || '')))
+          ) {
+            chunkRateLimited = true;
+            lastRateLimitMessage = data.message || 'Too many requests. Please try again later.';
+            await new Promise((r) => setTimeout(r, 800 * attempts));
+            continue;
           } else {
+            chunkRateLimited = false;
             success = true; // Non-ok response (e.g. no candles for derivative)
           }
         } catch {
           if (attempts >= 3) break;
           await new Promise((r) => setTimeout(r, 400 * attempts));
         }
+      }
+
+      if (chunkRateLimited && allCandles.length === 0) {
+        throw new Error(
+          `FYERS historical data rate-limited (429): ${lastRateLimitMessage || 'Too many requests. Please try again later.'}`
+        );
       }
 
       // Small throttle between chunk calls to respect 5 req/sec cap

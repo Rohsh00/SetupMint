@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { BrokerIntegration, Trade } from '../db/models/index.js';
-import { FyersService } from './fyers.service.js';
+import { FyersService, isTransientFyersError } from './fyers.service.js';
 
 /**
  * Checks whether Indian financial markets (NSE, BSE, MCX) are currently within trading hours.
@@ -69,10 +69,12 @@ export class BrokerAutoSyncWorker {
   static async runCycle(): Promise<void> {
     const isMarketOpen = isIndianMarketOpenNow();
 
-    // Find all users with connected FYERS broker integration where auto-sync is enabled
+    // Find all users with connected FYERS broker integration where auto-sync is enabled.
+    // Also inspect ERROR entries so integrations tripped by a transient rate-limit/network blip
+    // self-heal on the next cycle while their daily token is still valid.
     const integrations = await BrokerIntegration.find({
       broker: 'FYERS',
-      status: { $in: ['CONNECTED', 'SYNCING'] },
+      status: { $in: ['CONNECTED', 'SYNCING', 'ERROR'] },
       autoSyncEnabled: { $ne: false },
     }).lean();
 
@@ -84,6 +86,14 @@ export class BrokerAutoSyncWorker {
       // Check session validity: skip expired sessions
       if (integration.tokenExpiresAt && new Date(integration.tokenExpiresAt).getTime() <= Date.now()) {
         continue;
+      }
+
+      // Only self-heal ERROR state if the latest failure was a transient rate-limit/network error
+      if (integration.status === 'ERROR') {
+        const lastError = integration.syncHistory?.[0]?.error;
+        if (!lastError || !isTransientFyersError(lastError)) {
+          continue;
+        }
       }
 
       // If market is closed, only sync if the user has open trades in MongoDB waiting for reconciliation

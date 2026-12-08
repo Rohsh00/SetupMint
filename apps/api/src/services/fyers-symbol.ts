@@ -84,7 +84,7 @@ export function formatFyersSymbol(input: IFyersSymbolInput): string {
     return `NSE:${underlying}-EQ`;
   }
 
-  const expiry = input.expiryDate ? moment(input.expiryDate) : null;
+  const expiry = input.expiryDate ? moment.utc(input.expiryDate) : null;
 
   // 3. Futures
   if (assetClass === 'FUTURES' || (assetClass === 'COMMODITY' && (!input.optionType || input.optionType === 'NONE'))) {

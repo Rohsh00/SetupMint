@@ -808,5 +808,94 @@ describe('FYERS funds sync and reconciliation', () => {
 
     backfillSpy.mockRestore();
   }, 20000);
+
+  it('coalesces concurrent syncTradesForUser calls without Mongoose VersionError and caps syncHistory at 20 entries', async () => {
+    // Seed 25 legacy syncHistory entries to verify atomic $slice trims back to 20
+    const bloatedHistory = Array.from({ length: 25 }, (_, i) => ({
+      timestamp: new Date(Date.now() - i * 1000),
+      status: 'SUCCESS' as const,
+      syncedCount: 0,
+      reconciledCount: 0,
+    }));
+    await BrokerIntegration.updateOne(
+      { userId: new mongoose.Types.ObjectId(userId), broker: 'FYERS' },
+      { $set: { syncHistory: bloatedHistory, status: 'CONNECTED' } }
+    );
+
+    tradebookExecutions = [];
+    const fetchTradebookSpy = vi.spyOn(FyersService, 'fetchTradebook').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+      return [];
+    });
+
+    // Fire 3 concurrent syncs (simulating auto-sync + manual Sync FYERS + double-click)
+    const results = await Promise.all([
+      FyersService.syncTradesForUser(userId),
+      FyersService.syncTradesForUser(userId),
+      FyersService.syncTradesForUser(userId),
+    ]);
+
+    expect(fetchTradebookSpy).toHaveBeenCalledTimes(1);
+    expect(results).toHaveLength(3);
+    expect(results[0].accountId).toBe(results[1].accountId);
+    expect(results[1].accountId).toBe(results[2].accountId);
+
+    const updated = await BrokerIntegration.findOne({
+      userId: new mongoose.Types.ObjectId(userId),
+      broker: 'FYERS',
+    }).lean();
+    expect(updated?.status).toBe('CONNECTED');
+    expect(updated?.syncHistory.length).toBeLessThanOrEqual(20);
+
+    fetchTradebookSpy.mockRestore();
+  }, 15000);
+
+  it('keeps BrokerIntegration CONNECTED on transient FYERS 429 rate-limit errors and surfaces rate-limit from getHistoricalCandles', async () => {
+    const rateLimitSpy = vi
+      .spyOn(FyersService, 'fetchTradebook')
+      .mockRejectedValueOnce(new Error('Too many requests. Please try again later.'));
+
+    await expect(FyersService.syncTradesForUser(userId)).rejects.toThrow(/Too many requests/i);
+
+    const afterRateLimit = await BrokerIntegration.findOne({
+      userId: new mongoose.Types.ObjectId(userId),
+      broker: 'FYERS',
+    }).lean();
+    expect(afterRateLimit?.status).toBe('CONNECTED');
+    expect(afterRateLimit?.syncHistory.length).toBeLessThanOrEqual(20);
+    expect(afterRateLimit?.syncHistory[0]?.status).toBe('FAILED');
+    expect(afterRateLimit?.syncHistory[0]?.error).toContain('Too many requests');
+
+    rateLimitSpy.mockRestore();
+
+    // Verify getHistoricalCandles throws a clear 429 error instead of silently returning []
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: any, init?: any) => {
+        if (String(input).includes('/history')) {
+          return new Response(
+            JSON.stringify({ s: 'error', code: -429, message: 'Too many requests. Please try again later.' }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        return origFetch(input, init);
+      })
+    );
+
+    try {
+      await expect(
+        FyersService.getHistoricalCandles(
+          userId,
+          'MCX:CRUDEOILM26DECFUT',
+          '15',
+          new Date('2026-12-08T12:00:00Z'),
+          new Date('2026-12-08T17:30:00Z')
+        )
+      ).rejects.toThrow(/rate-limited \(429\)/i);
+    } finally {
+      vi.stubGlobal('fetch', origFetch);
+    }
+  }, 20000);
 });
 

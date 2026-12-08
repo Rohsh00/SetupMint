@@ -1392,7 +1392,22 @@ export function TradeInteractiveChart({
 
         {errorMsg && (
           <Box sx={{ p: 2 }}>
-            <Alert severity="error">{errorMsg}</Alert>
+            <Alert
+              severity="warning"
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  startIcon={<RefreshRounded />}
+                  onClick={() => fetchCandleStream(resolution, true)}
+                  sx={{ textTransform: 'none', fontWeight: 700 }}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {errorMsg}
+            </Alert>
           </Box>
         )}
 
@@ -1415,6 +1430,11 @@ export function TradeInteractiveChart({
             }}
           />
         ) : isNoCandleData && !loading ? (
+          (() => {
+            const entryMs = trade?.entryTime ? new Date(trade.entryTime).getTime() : 0;
+            const isRecentTrade = entryMs > 0 && Date.now() - entryMs < 30 * 24 * 60 * 60 * 1000;
+            const showRecentUnavailableCopy = isRecentTrade && !latestSavedSnapshot;
+            return (
           <Box
             sx={{
               p: 3,
@@ -1432,11 +1452,14 @@ export function TradeInteractiveChart({
               sx={{ maxWidth: 700, width: '100%', borderRadius: 2 }}
             >
               <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
-                Broker Historical Lookback Expired
+                {showRecentUnavailableCopy
+                  ? 'Market Data Temporarily Unavailable'
+                  : 'Broker Historical Lookback Expired'}
               </Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                Interactive candlestick data is no longer available from FYERS or Angel One for this historical period.
-                SetupMint preserved your server-generated permanent SVG snapshot below so your visual trade history is never lost.
+                {showRecentUnavailableCopy
+                  ? 'Interactive candlestick data could not be loaded from FYERS or Angel One right now (for example, due to a temporary broker rate limit or expired daily session). Click Retry Market Data below or switch to TradingView.'
+                  : 'Interactive candlestick data is no longer available from FYERS or Angel One for this historical period. SetupMint preserved your server-generated permanent SVG snapshot below so your visual trade history is never lost.'}
               </Typography>
             </Alert>
 
@@ -1478,17 +1501,30 @@ export function TradeInteractiveChart({
                     ? 'The stored image file could not be retrieved from storage. You can switch to the live TradingView view above or regenerate the chart.'
                     : 'A chart snapshot will be automatically captured when market data is synced.'}
                 </Typography>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setChartViewMode('TRADINGVIEW')}
-                  sx={{ textTransform: 'none', fontSize: '0.8rem' }}
-                >
-                  Switch to TradingView Chart
-                </Button>
+                <Box sx={{ display: 'flex', gap: 1.25, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<RefreshRounded />}
+                    onClick={() => fetchCandleStream(resolution, true)}
+                    sx={{ textTransform: 'none', fontSize: '0.8rem', fontWeight: 700 }}
+                  >
+                    Retry Market Data
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setChartViewMode('TRADINGVIEW')}
+                    sx={{ textTransform: 'none', fontSize: '0.8rem' }}
+                  >
+                    Switch to TradingView Chart
+                  </Button>
+                </Box>
               </Box>
             )}
           </Box>
+            );
+          })()
         ) : (
           /* Interactive Lightweight Charts Container */
           <div

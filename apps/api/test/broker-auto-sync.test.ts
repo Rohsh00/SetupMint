@@ -86,19 +86,29 @@ describe('BrokerAutoSyncWorker Tests', () => {
   });
 
   it('skips auto-sync when autoSyncEnabled is false', async () => {
-    let syncCalled = false;
-    vi.spyOn(FyersService, 'syncTradesForUser').mockImplementation(async () => {
-      syncCalled = true;
-      return {} as any;
+    let syncCalledForTestUser = false;
+    vi.spyOn(FyersService, 'syncTradesForUser').mockImplementation(async (uId: any) => {
+      if (uId.toString() === testUserId.toString()) {
+        syncCalledForTestUser = true;
+      }
+      return {
+        syncedTradesCount: 0,
+        duplicateTradesCount: 0,
+        totalExecutions: 0,
+        accountId: 'acc_123',
+        accountName: 'FYERS Account',
+        lastSyncAt: new Date(),
+      };
     });
 
     await BrokerIntegration.updateOne({ _id: testIntegration._id }, { autoSyncEnabled: false });
-
-    await BrokerAutoSyncWorker.runCycle();
-    expect(syncCalled).toBe(false);
-
-    // Re-enable for subsequent tests
-    await BrokerIntegration.updateOne({ _id: testIntegration._id }, { autoSyncEnabled: true });
+    try {
+      await BrokerAutoSyncWorker.runCycle();
+      expect(syncCalledForTestUser).toBe(false);
+    } finally {
+      // Always re-enable for subsequent tests
+      await BrokerIntegration.updateOne({ _id: testIntegration._id }, { autoSyncEnabled: true });
+    }
   });
 
   it('triggers immediate sync on demand and throttles rapid duplicates', async () => {
@@ -122,6 +132,73 @@ describe('BrokerAutoSyncWorker Tests', () => {
     // 2nd trigger within 4s window should be throttled
     await BrokerAutoSyncWorker.triggerImmediateSync(testUserId.toString());
     expect(callCount).toBe(1);
+  });
+
+  it('self-heals ERROR status when caused by a transient rate-limit while skipping auth errors', async () => {
+    const syncedUsers: string[] = [];
+    vi.spyOn(FyersService, 'syncTradesForUser').mockImplementation(async (uId: any) => {
+      syncedUsers.push(uId.toString());
+      return {
+        syncedTradesCount: 0,
+        duplicateTradesCount: 0,
+        totalExecutions: 0,
+        accountId: 'acc_123',
+        accountName: 'FYERS Account',
+        lastSyncAt: new Date(),
+      };
+    });
+
+    try {
+      // 1. Transient rate-limit error should be retried automatically
+      await BrokerIntegration.updateOne(
+        { _id: testIntegration._id },
+        {
+          $set: {
+            status: 'ERROR',
+            autoSyncEnabled: true,
+            syncHistory: [
+              {
+                timestamp: new Date(),
+                status: 'FAILED',
+                syncedCount: 0,
+                reconciledCount: 0,
+                error: 'Too many requests. Please try again later.',
+              },
+            ],
+          },
+        }
+      );
+
+      await BrokerAutoSyncWorker.runCycle();
+      expect(syncedUsers).toContain(testUserId.toString());
+
+      // 2. Auth/token error should stay skipped until manual reconnect
+      syncedUsers.length = 0;
+      await BrokerIntegration.updateOne(
+        { _id: testIntegration._id },
+        {
+          $set: {
+            status: 'ERROR',
+            autoSyncEnabled: true,
+            syncHistory: [
+              {
+                timestamp: new Date(),
+                status: 'FAILED',
+                syncedCount: 0,
+                reconciledCount: 0,
+                error: 'Invalid access token',
+              },
+            ],
+          },
+        }
+      );
+
+      await BrokerAutoSyncWorker.runCycle();
+      expect(syncedUsers).not.toContain(testUserId.toString());
+    } finally {
+      // Restore CONNECTED state
+      await BrokerIntegration.updateOne({ _id: testIntegration._id }, { $set: { status: 'CONNECTED' } });
+    }
   });
 });
 

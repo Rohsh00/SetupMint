@@ -96,6 +96,9 @@ export class FyersCandleProvider implements ICandleProvider {
       };
     } catch (err: any) {
       const msg = err.message || 'FYERS candle fetch failed';
+      if (/429|rate.?limit|too many requests/i.test(msg)) {
+        return { ok: false, reason: 'RATE_LIMITED', message: msg };
+      }
       if (msg.includes('expired') || msg.includes('missing')) {
         return { ok: false, reason: 'TOKEN_EXPIRED', message: msg };
       }

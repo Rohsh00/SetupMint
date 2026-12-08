@@ -73,6 +73,18 @@ describe('formatFyersSymbol', () => {
         expiryDate: '2024-11-19',
       })
     ).toBe('MCX:CRUDEOIL24NOVFUT');
+
+    // Regression: UTC end-of-month expiryDate (e.g. 2026-12-31T23:59:59.999Z) must not roll over to 27JAN in IST (+05:30)
+    expect(
+      formatFyersSymbol({
+        symbol: 'CRUDEOILMINI',
+        underlying: 'CRUDEOILMINI',
+        assetClass: 'COMMODITY',
+        exchange: 'MCX',
+        marketSegment: 'MCX',
+        expiryDate: '2026-12-31T23:59:59.999Z',
+      })
+    ).toBe('MCX:CRUDEOILM26DECFUT');
   });
 
   it('formats monthly options contracts', () => {

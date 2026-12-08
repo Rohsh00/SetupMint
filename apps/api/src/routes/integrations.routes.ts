@@ -100,16 +100,26 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
         code
       );
 
-      integration.accessToken = encryptSecret(tokens.accessToken) || undefined;
-      integration.refreshToken = encryptSecret(tokens.refreshToken) || undefined;
-      integration.clientId = tokens.clientId || integration.clientId || integration.appId.split('-')[0];
-      integration.tokenExpiresAt = new Date(tokens.accessTokenExpiresAt);
-      integration.authCodeExpiresAt = new Date(tokens.accessTokenExpiresAt);
-      integration.set('oauthStateHash', undefined);
-      integration.set('oauthStateExpiresAt', undefined);
-      integration.status = 'CONNECTED';
-      integration.set('fundsSyncError', undefined);
-      await integration.save();
+      const tokenExpiresAt = new Date(tokens.accessTokenExpiresAt);
+      const clientId = tokens.clientId || integration.clientId || integration.appId.split('-')[0];
+      await BrokerIntegration.updateOne(
+        { _id: integration._id },
+        {
+          $set: {
+            accessToken: encryptSecret(tokens.accessToken) || undefined,
+            refreshToken: encryptSecret(tokens.refreshToken) || undefined,
+            clientId,
+            tokenExpiresAt,
+            authCodeExpiresAt: tokenExpiresAt,
+            status: 'CONNECTED',
+          },
+          $unset: {
+            oauthStateHash: 1,
+            oauthStateExpiresAt: 1,
+            fundsSyncError: 1,
+          },
+        }
+      );
 
       try {
         await FyersService.syncTradesForUser(integration.userId.toString());
@@ -1827,9 +1837,16 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
       }
 
       const state = crypto.randomBytes(32).toString('hex');
-      integration.oauthStateHash = hashOAuthState(state);
-      integration.oauthStateExpiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS);
-      await integration.save();
+      const oauthStateExpiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS);
+      await BrokerIntegration.updateOne(
+        { _id: integration._id },
+        {
+          $set: {
+            oauthStateHash: hashOAuthState(state),
+            oauthStateExpiresAt,
+          },
+        }
+      );
 
       const redirectUri = getEffectiveFyersRedirectUri(req);
       const url = FyersService.generateLoginUrl(
@@ -1842,7 +1859,7 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
         success: true,
         data: {
           url,
-          expiresAt: integration.oauthStateExpiresAt.toISOString(),
+          expiresAt: oauthStateExpiresAt.toISOString(),
         },
       });
     };

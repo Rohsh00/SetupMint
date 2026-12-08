@@ -79,7 +79,12 @@ export function sanitizeTradeFills<T extends {
     idDeduplicated.push(fill);
   }
 
-  // Step 2: Separate entries and exits, remove identical duplicate EXIT fills
+  // Step 2: Separate entries and exits.
+  // Only deduplicate distinct-fillId EXIT fills with matching (price, qty, timestamp <= 5s)
+  // when total exit quantity exceeds total entry quantity (e.g., duplicate MT5 webhook closes
+  // with synthetic/random fillIds). On real exchanges (MCX/NSE/BSE), a single order routinely
+  // splits into multiple legitimate partial trades in the same second at the same price and
+  // quantity with distinct exchange trade IDs where totalExits <= totalEntries.
   const entries: T[] = [];
   const exits: T[] = [];
 
@@ -94,31 +99,41 @@ export function sanitizeTradeFills<T extends {
     }
   }
 
+  const EPS = 1e-8;
+  let currentTotalExits = exits.reduce((sum, f) => sum + (Number(f.quantity) || 0), 0);
   const uniqueExits: T[] = [];
   for (const exit of exits) {
     const exitPrice = Number(exit.price) || 0;
     const exitQty = Number(exit.quantity) || 0;
     const exitTime = exit.timestamp ? new Date(exit.timestamp).getTime() : 0;
 
-    const isIdentical = uniqueExits.some((existing) => {
-      const existingPrice = Number(existing.price) || 0;
-      const existingQty = Number(existing.quantity) || 0;
-      const existingTime = existing.timestamp ? new Date(existing.timestamp).getTime() : 0;
+    const canDropExcessDuplicate =
+      totalEntries > 0 &&
+      currentTotalExits > totalEntries + EPS &&
+      currentTotalExits - exitQty >= totalEntries - EPS;
 
-      const priceMatch = Math.abs(existingPrice - exitPrice) < 0.0001;
-      const qtyMatch = Math.abs(existingQty - exitQty) < 0.0001;
-      // Timestamp within 5 seconds of each other
-      const timeMatch =
-        exitTime > 0 && existingTime > 0
-          ? Math.abs(existingTime - exitTime) <= 5000
-          : true;
+    const isIdentical =
+      canDropExcessDuplicate &&
+      uniqueExits.some((existing) => {
+        const existingPrice = Number(existing.price) || 0;
+        const existingQty = Number(existing.quantity) || 0;
+        const existingTime = existing.timestamp ? new Date(existing.timestamp).getTime() : 0;
 
-      return priceMatch && qtyMatch && timeMatch;
-    });
+        const priceMatch = Math.abs(existingPrice - exitPrice) < 0.0001;
+        const qtyMatch = Math.abs(existingQty - exitQty) < 0.0001;
+        // Timestamp within 5 seconds of each other
+        const timeMatch =
+          exitTime > 0 && existingTime > 0
+            ? Math.abs(existingTime - exitTime) <= 5000
+            : true;
+
+        return priceMatch && qtyMatch && timeMatch;
+      });
 
     if (isIdentical) {
       hasChanges = true;
       duplicateCount++;
+      currentTotalExits -= exitQty;
       continue;
     }
     uniqueExits.push(exit);

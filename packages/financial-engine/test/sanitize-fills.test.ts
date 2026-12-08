@@ -85,5 +85,50 @@ describe('sanitizeTradeFills', () => {
     expect(result.fills.length).toBe(4);
     expect(result.sanitizedTotalExits).toBe(0.03);
   });
+
+  it('preserves legitimate MCX/NSE exchange split exit fills with same price, qty, and timestamp but distinct fillIds', () => {
+    // Reproduces real FYERS MCX CRUDEOILMINI SHORT (14 lots) where one market exit order
+    // matched into 6 exchange partial trades in the same second, including two 2-lot fills at 7579
+    const rawFills = [
+      { fillId: '26120800614428-300056985', type: 'ENTRY', price: 7666, quantity: 14, timestamp: '2026-12-08T13:02:58.000Z' },
+      { fillId: '26120800633454-300096178', type: 'EXIT', price: 7580, quantity: 1, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: '26120800633454-300096173', type: 'EXIT', price: 7579, quantity: 2, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: '26120800633454-300096174', type: 'EXIT', price: 7579, quantity: 1, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: '26120800633454-300096172', type: 'EXIT', price: 7579, quantity: 2, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: '26120800633454-300096177', type: 'EXIT', price: 7580, quantity: 4, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: '26120800633454-300096175', type: 'EXIT', price: 7579, quantity: 4, timestamp: '2026-12-08T17:33:19.000Z' },
+    ];
+
+    const result = sanitizeTradeFills(rawFills);
+    expect(result.hasChanges).toBe(false);
+    expect(result.duplicateCount).toBe(0);
+    expect(result.fills.length).toBe(7);
+    expect(result.totalEntries).toBe(14);
+    expect(result.sanitizedTotalExits).toBe(14);
+
+    const fifo = calculateFIFOExecution('SHORT', result.fills, 10);
+    expect(fifo.isFullyClosed).toBe(true);
+    expect(fifo.openQuantity.toNumber()).toBe(0);
+    expect(fifo.closedQuantity.toNumber()).toBe(14);
+    expect(fifo.realizedGrossPnL.toNumber()).toBe(12130);
+  });
+
+  it('drops only excess duplicate exit fills without under-closing legitimate same-price splits', () => {
+    const rawFills = [
+      { fillId: 'e1', type: 'ENTRY', price: 7666, quantity: 14, timestamp: '2026-12-08T13:02:58.000Z' },
+      { fillId: 'x1', type: 'EXIT', price: 7579, quantity: 2, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: 'x2', type: 'EXIT', price: 7579, quantity: 2, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: 'x3', type: 'EXIT', price: 7579, quantity: 5, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: 'x4', type: 'EXIT', price: 7580, quantity: 4, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: 'x5', type: 'EXIT', price: 7580, quantity: 1, timestamp: '2026-12-08T17:33:19.000Z' },
+      { fillId: 'x6_dup', type: 'EXIT', price: 7580, quantity: 1, timestamp: '2026-12-08T17:33:20.000Z' },
+    ];
+
+    const result = sanitizeTradeFills(rawFills);
+    expect(result.hasChanges).toBe(true);
+    expect(result.duplicateCount).toBe(1);
+    expect(result.sanitizedTotalExits).toBe(14);
+    expect(result.fills.length).toBe(6);
+  });
 });
 

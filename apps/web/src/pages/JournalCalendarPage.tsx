@@ -697,7 +697,7 @@ export function JournalCalendarPage() {
                   {monthWinRate > 0 ? `${monthWinRate}%` : '—'}
                 </Typography>
                 <Typography variant="caption" sx={{ color: muiTheme.palette.text.secondary, display: 'block', mt: 0.25 }}>
-                  {totalMonthlyTrades > 0 ? `${formatCurrency(totalMonthlyNet / totalMonthlyTrades)} avg` : '0 trades'}
+                  {totalMonthlyTrades > 0 ? `${formatCurrency(totalMonthlyNet / totalMonthlyTrades, activeCurrency)} avg` : '0 trades'}
                 </Typography>
               </Grid>
             </Grid>

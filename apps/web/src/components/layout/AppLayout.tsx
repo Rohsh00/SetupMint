@@ -107,7 +107,6 @@ export function AppLayout() {
     queryParams,
     isMultiCurrency,
     currencies,
-    currency,
   } = useAccountScope();
   const caps = useAccountCapabilities();
 
@@ -209,11 +208,12 @@ export function AppLayout() {
     accounts[0];
 
   const isMt5Account =
-    caps.broker.adapter === 'ELEFIN_MT5' ||
-    currentAccount?.profile?.executionAdapterKey === 'ELEFIN_MT5' ||
-    /ELEFIN|MT5/i.test(currentAccount?.broker || '') ||
-    /ELEFIN|MT5/i.test(currentAccount?.name || '') ||
-    accounts.some((a: any) => /ELEFIN|MT5/i.test(a.broker || a.name || ''));
+    !caps.broker.isFyers &&
+    (caps.broker.adapter === 'ELEFIN_MT5' ||
+      (selectedAccountId !== 'ALL' &&
+        (currentAccount?.profile?.executionAdapterKey === 'ELEFIN_MT5' ||
+          /ELEFIN|MT5/i.test(currentAccount?.broker || '') ||
+          /ELEFIN|MT5/i.test(currentAccount?.name || ''))));
 
   const handleQuickFyersConnect = async () => {
     if (!isFyersConfigured) {
@@ -599,19 +599,28 @@ export function AppLayout() {
           position="static"
           elevation={0}
           sx={{
-            height: 64,
+            height: 60,
             justifyContent: 'center',
             backgroundColor: isDark
-              ? 'rgba(11, 15, 25, 0.85)'
-              : 'rgba(248, 250, 252, 0.85)',
-            backdropFilter: 'blur(10px)',
+              ? 'rgba(11, 15, 25, 0.88)'
+              : 'rgba(248, 250, 252, 0.9)',
+            backdropFilter: 'blur(12px)',
             borderBottom: `1px solid ${muiTheme.palette.divider}`,
             color: muiTheme.palette.text.primary,
-            px: { xs: 2, md: 3 },
+            px: { xs: 1.5, md: 2.5 },
           }}
         >
-          <Toolbar disableGutters sx={{ minHeight: '64px !important', justifyContent: 'space-between' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Toolbar
+            disableGutters
+            sx={{
+              minHeight: '60px !important',
+              width: '100%',
+              justifyContent: 'space-between',
+              gap: 1.5,
+            }}
+          >
+            {/* Left Zone: Account Scope & Context-Aware Single Broker Sync */}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: '1 1 auto' }}>
               {isMobile && (
                 <IconButton
                   color="inherit"
@@ -619,37 +628,35 @@ export function AppLayout() {
                   edge="start"
                   onClick={() => setMobileOpen(true)}
                   size="small"
-                  sx={{ mr: 0.5 }}
+                  sx={{ mr: 0.25, flexShrink: 0 }}
                 >
                   <MenuIcon />
                 </IconButton>
               )}
 
               {/* Global Account Selector */}
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: muiTheme.palette.text.secondary,
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.04em',
-                    display: { xs: 'none', sm: 'inline' },
-                  }}
-                >
-                  Account:
-                </Typography>
-                <FormControl size="small">
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                <FormControl size="small" sx={{ minWidth: 0 }}>
                   <Select
                     value={selectedScopeValue}
                     onChange={(e) => setScopeValue(e.target.value)}
                     sx={{
-                      height: 36,
-                      fontSize: '0.8125rem',
+                      height: 34,
+                      fontSize: '0.8rem',
                       fontWeight: 600,
-                      backgroundColor: isDark ? 'rgba(17, 24, 39, 0.6)' : 'rgba(255, 255, 255, 0.9)',
+                      backgroundColor: isDark ? 'rgba(17, 24, 39, 0.65)' : 'rgba(255, 255, 255, 0.95)',
                       borderRadius: 2,
-                      minWidth: { xs: 140, sm: 220 },
+                      minWidth: { xs: 140, sm: 195, lg: 220 },
+                      maxWidth: { xs: 190, sm: 250, lg: 280 },
+                      '& .MuiSelect-select': {
+                        display: 'flex',
+                        alignItems: 'center',
+                        py: 0.5,
+                        pr: '28px !important',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      },
                     }}
                   >
                     <MenuItem value="ALL">
@@ -727,216 +734,209 @@ export function AppLayout() {
                     ]}
                   </Select>
                 </FormControl>
-                {isMultiCurrency ? (
+
+                {isMultiCurrency && (
                   <Tooltip
                     title={`Scope spans multiple currencies (${currencies.join(', ')}). Totals are displayed per currency to maintain financial accuracy.`}
                     arrow
                   >
                     <Chip
                       size="small"
-                      icon={<WarningAmberRoundedIcon sx={{ fontSize: '14px !important' }} />}
-                      label={`Multi-Currency (${currencies.join(', ')})`}
+                      icon={<WarningAmberRoundedIcon sx={{ fontSize: '13px !important' }} />}
+                      label={currencies.join(' · ')}
                       color="warning"
                       variant="outlined"
                       sx={{
                         fontWeight: 700,
-                        fontSize: '0.6875rem',
-                        height: 26,
+                        fontSize: '0.675rem',
+                        height: 24,
+                        flexShrink: 0,
+                        display: { xs: 'none', md: 'inline-flex' },
                       }}
                     />
                   </Tooltip>
-                ) : currency && currency !== 'MULTI' ? (
-                  <Chip
-                    size="small"
-                    label={currency}
-                    sx={{
-                      fontWeight: 700,
-                      fontSize: '0.6875rem',
-                      height: 26,
-                      bgcolor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)',
-                    }}
-                  />
-                ) : null}
+                )}
+
                 {isPropMode && (
                   <Chip
                     size="small"
-                    label="PROP MODE"
+                    label="PROP"
                     color="secondary"
                     variant="filled"
                     sx={{
                       fontWeight: 800,
-                      fontSize: '0.6875rem',
+                      fontSize: '0.65rem',
                       letterSpacing: '0.05em',
-                      height: 24,
+                      height: 22,
+                      flexShrink: 0,
+                      display: { xs: 'none', sm: 'inline-flex' },
                     }}
                   />
+                )}
+
+                {/* Context-Aware Broker Sync Pill (Strictly single active broker) */}
+                {caps.broker.isFyers && (
+                  isFyersConnected ? (
+                    <Tooltip title="FYERS Broker Connected. Click to sync today’s tradebook executions." arrow>
+                      <Button
+                        id="quick-fyers-sync-btn"
+                        variant="outlined"
+                        size="small"
+                        onClick={handleQuickFyersSync}
+                        disabled={isSyncingFyers}
+                        startIcon={
+                          <SyncIcon
+                            sx={{
+                              fontSize: 15,
+                              color: 'success.main',
+                              animation: isSyncingFyers ? 'spin 1s linear infinite' : 'none',
+                              '@keyframes spin': {
+                                '0%': { transform: 'rotate(0deg)' },
+                                '100%': { transform: 'rotate(360deg)' },
+                              },
+                            }}
+                          />
+                        }
+                        sx={{
+                          height: 34,
+                          borderRadius: 2,
+                          borderColor: 'rgba(16, 185, 129, 0.35)',
+                          color: isDark ? '#34d399' : '#059669',
+                          backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.05)',
+                          fontWeight: 700,
+                          fontSize: '0.75rem',
+                          textTransform: 'none',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                          px: 1.25,
+                          display: { xs: 'none', sm: 'inline-flex' },
+                          '&:hover': {
+                            borderColor: 'rgba(16, 185, 129, 0.7)',
+                            backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : 'rgba(16, 185, 129, 0.12)',
+                          },
+                        }}
+                      >
+                        {isSyncingFyers ? 'Syncing…' : 'Sync FYERS'}
+                      </Button>
+                    </Tooltip>
+                  ) : (
+                    <Tooltip
+                      title={
+                        isFyersConfigured
+                          ? 'FYERS daily session expired. Click for 1-Click Daily Auth.'
+                          : 'Connect your FYERS broker to auto-sync trades with exact executions.'
+                      }
+                      arrow
+                    >
+                      <Button
+                        id="quick-fyers-connect-btn"
+                        variant="outlined"
+                        size="small"
+                        onClick={handleQuickFyersConnect}
+                        disabled={isConnectingFyers}
+                        startIcon={
+                          isConnectingFyers ? (
+                            <CircularProgress size={13} color="inherit" />
+                          ) : (
+                            <LinkRoundedIcon sx={{ fontSize: 15 }} />
+                          )
+                        }
+                        sx={{
+                          height: 34,
+                          borderRadius: 2,
+                          borderColor: isDark ? 'rgba(245, 158, 11, 0.5)' : 'rgba(245, 158, 11, 0.4)',
+                          color: isDark ? '#fbbf24' : '#d97706',
+                          backgroundColor: isDark ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.06)',
+                          fontWeight: 700,
+                          fontSize: '0.75rem',
+                          textTransform: 'none',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                          px: 1.25,
+                          display: { xs: 'none', sm: 'inline-flex' },
+                          '&:hover': {
+                            borderColor: isDark ? '#fbbf24' : '#d97706',
+                            backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.12)',
+                          },
+                        }}
+                      >
+                        {isConnectingFyers ? 'Connecting…' : 'Connect FYERS'}
+                      </Button>
+                    </Tooltip>
+                  )
+                )}
+
+                {isMt5Account && (
+                  <Tooltip title="MetaTrader 5 Bridge. Click to sync today’s trades or import MT5 report." arrow>
+                    <Button
+                      id="quick-mt5-sync-btn"
+                      variant="outlined"
+                      size="small"
+                      onClick={() => setIsSyncMt5Open(true)}
+                      startIcon={<SyncIcon sx={{ fontSize: 15, color: '#22c55e' }} />}
+                      sx={{
+                        height: 34,
+                        borderRadius: 2,
+                        borderColor: 'rgba(34, 197, 94, 0.35)',
+                        color: isDark ? '#4ade80' : '#16a34a',
+                        backgroundColor: isDark ? 'rgba(34, 197, 94, 0.08)' : 'rgba(34, 197, 94, 0.05)',
+                        fontWeight: 700,
+                        fontSize: '0.75rem',
+                        textTransform: 'none',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                        px: 1.25,
+                        display: { xs: 'none', sm: 'inline-flex' },
+                        '&:hover': {
+                          borderColor: 'rgba(34, 197, 94, 0.7)',
+                          backgroundColor: isDark ? 'rgba(34, 197, 94, 0.15)' : 'rgba(34, 197, 94, 0.12)',
+                        },
+                      }}
+                    >
+                      Sync MT5
+                    </Button>
+                  </Tooltip>
                 )}
               </Box>
             </Box>
 
-            {/* Top Bar Actions */}
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              {/* Dynamic FYERS Broker Sync / Connect Button (Strictly Account-Driven) */}
-              {caps.broker.isFyers && (
-                isFyersConnected ? (
-                  /* Connected: Show live Sync button */
-                  <Tooltip title="FYERS Broker Connected. Click to sync today’s tradebook executions." arrow>
-                    <Button
-                      id="quick-fyers-sync-btn"
-                      variant="outlined"
-                      size="small"
-                      onClick={handleQuickFyersSync}
-                      disabled={isSyncingFyers}
-                      startIcon={
-                        <SyncIcon
-                          sx={{
-                            fontSize: 16,
-                            color: 'success.main',
-                            animation: isSyncingFyers ? 'spin 1s linear infinite' : 'none',
-                            '@keyframes spin': {
-                              '0%': { transform: 'rotate(0deg)' },
-                              '100%': { transform: 'rotate(360deg)' },
-                            },
-                          }}
-                        />
-                      }
-                      sx={{
-                        height: 36,
-                        borderRadius: 2,
-                        borderColor: 'rgba(16, 185, 129, 0.4)',
-                        color: isDark ? '#34d399' : '#059669',
-                        backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.06)',
-                        fontWeight: 700,
-                        fontSize: '0.75rem',
-                        textTransform: 'none',
-                        px: 1.5,
-                        display: { xs: 'none', sm: 'inline-flex' },
-                        '&:hover': {
-                          borderColor: 'rgba(16, 185, 129, 0.7)',
-                          backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : 'rgba(16, 185, 129, 0.12)',
-                        },
-                      }}
-                    >
-                      {isSyncingFyers ? 'Syncing...' : 'Sync FYERS'}
-                    </Button>
-                  </Tooltip>
-                ) : (
-                  /* Not Connected: Show dynamic Connect FYERS button */
-                  <Tooltip
-                    title={
-                      isFyersConfigured
-                        ? 'FYERS daily session expired. Click for 1-Click Daily Auth.'
-                        : 'Connect your FYERS broker to auto-sync trades with exact executions.'
-                    }
-                    arrow
-                  >
-                    <Button
-                      id="quick-fyers-connect-btn"
-                      variant="outlined"
-                      size="small"
-                      onClick={handleQuickFyersConnect}
-                      disabled={isConnectingFyers}
-                      startIcon={
-                        isConnectingFyers ? (
-                          <CircularProgress size={14} color="inherit" />
-                        ) : (
-                          <LinkRoundedIcon sx={{ fontSize: 16 }} />
-                        )
-                      }
-                      sx={{
-                        height: 36,
-                        borderRadius: 2,
-                        borderColor: isDark ? 'rgba(245, 158, 11, 0.5)' : 'rgba(245, 158, 11, 0.4)',
-                        color: isDark ? '#fbbf24' : '#d97706',
-                        backgroundColor: isDark ? 'rgba(245, 158, 11, 0.08)' : 'rgba(245, 158, 11, 0.06)',
-                        fontWeight: 700,
-                        fontSize: '0.75rem',
-                        textTransform: 'none',
-                        px: 1.5,
-                        display: { xs: 'none', sm: 'inline-flex' },
-                        '&:hover': {
-                          borderColor: isDark ? '#fbbf24' : '#d97706',
-                          backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.12)',
-                        },
-                      }}
-                    >
-                      {isConnectingFyers ? 'Connecting...' : 'Connect FYERS'}
-                    </Button>
-                  </Tooltip>
-                )
-              )}
-
-              {/* Dynamic MT5 Broker Sync / Import Button */}
-              {isMt5Account && (
-                <Tooltip title="MetaTrader 5 Connected. Click to sync today’s trades or paste trade report." arrow>
-                  <Button
-                    id="quick-mt5-sync-btn"
-                    variant="outlined"
-                    size="small"
-                    onClick={() => setIsSyncMt5Open(true)}
-                    startIcon={
-                      <SyncIcon
-                        sx={{
-                          fontSize: 16,
-                          color: '#22c55e',
-                        }}
-                      />
-                    }
-                    sx={{
-                      height: 36,
-                      borderRadius: 2,
-                      borderColor: 'rgba(34, 197, 94, 0.4)',
-                      color: isDark ? '#4ade80' : '#16a34a',
-                      backgroundColor: isDark ? 'rgba(34, 197, 94, 0.08)' : 'rgba(34, 197, 94, 0.06)',
-                      fontWeight: 700,
-                      fontSize: '0.75rem',
-                      textTransform: 'none',
-                      px: 1.5,
-                      display: { xs: 'none', sm: 'inline-flex' },
-                      '&:hover': {
-                        borderColor: 'rgba(34, 197, 94, 0.7)',
-                        backgroundColor: isDark ? 'rgba(34, 197, 94, 0.15)' : 'rgba(34, 197, 94, 0.12)',
-                      },
-                    }}
-                  >
-                    Sync MT5
-                  </Button>
-                </Tooltip>
-              )}
-
+            {/* Right Zone: Workflow Tools + Utility Icons */}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
               {/* Command Palette Trigger */}
-              <Tooltip title="Quick Commands & Search (Cmd+K)" arrow>
+              <Tooltip title="Quick Commands & Search (⌘K)" arrow>
                 <Button
                   id="command-palette-trigger-btn"
                   variant="outlined"
                   size="small"
                   onClick={() => setIsCommandPaletteOpen(true)}
-                  startIcon={<SearchIcon sx={{ fontSize: 18, color: muiTheme.palette.text.secondary }} />}
+                  startIcon={<SearchIcon sx={{ fontSize: 16, color: muiTheme.palette.text.secondary }} />}
                   sx={{
-                    height: 36,
+                    height: 34,
                     borderRadius: 2,
                     borderColor: muiTheme.palette.divider,
                     color: muiTheme.palette.text.secondary,
                     textTransform: 'none',
-                    px: 1.5,
-                    fontSize: '0.8125rem',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                    px: 1.25,
+                    fontSize: '0.78rem',
                     fontWeight: 500,
-                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.4)' : 'rgba(255, 255, 255, 0.6)',
-                    display: { xs: 'none', sm: 'inline-flex' },
+                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.45)' : 'rgba(255, 255, 255, 0.7)',
+                    display: { xs: 'none', lg: 'inline-flex' },
                     alignItems: 'center',
-                    gap: 1.5,
+                    gap: 1,
                     '&:hover': {
                       borderColor: muiTheme.palette.primary.main,
-                      backgroundColor: isDark ? 'rgba(17, 24, 39, 0.6)' : 'rgba(255, 255, 255, 0.9)',
+                      backgroundColor: isDark ? 'rgba(17, 24, 39, 0.7)' : 'rgba(255, 255, 255, 0.95)',
                     },
                   }}
                 >
-                  <span>Search or command...</span>
+                  <span>Search</span>
                   <Chip
                     label="⌘K"
                     size="small"
                     sx={{
-                      height: 20,
+                      height: 18,
                       fontSize: '0.625rem',
                       fontWeight: 700,
                       fontFamily: `'JetBrains Mono', monospace`,
@@ -948,6 +948,27 @@ export function AppLayout() {
                 </Button>
               </Tooltip>
 
+              {/* Compact Search Icon (xs-md) */}
+              <Tooltip title="Search & Commands (⌘K)" arrow>
+                <IconButton
+                  size="small"
+                  onClick={() => setIsCommandPaletteOpen(true)}
+                  aria-label="Quick Commands and Search"
+                  sx={{
+                    display: { xs: 'inline-flex', lg: 'none' },
+                    width: 34,
+                    height: 34,
+                    borderRadius: 2,
+                    border: `1px solid ${muiTheme.palette.divider}`,
+                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.45)' : 'rgba(255, 255, 255, 0.8)',
+                    color: muiTheme.palette.text.secondary,
+                    '&:hover': { borderColor: muiTheme.palette.primary.main },
+                  }}
+                >
+                  <SearchIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+
               {/* Pre-Trade Checklist Trigger */}
               <Tooltip title="Run Pre-Trade Execution Checklist before taking a trade" arrow>
                 <Button
@@ -955,18 +976,20 @@ export function AppLayout() {
                   variant="outlined"
                   size="small"
                   onClick={() => setIsPreTradeChecklistOpen(true)}
-                  startIcon={<FactCheckRoundedIcon sx={{ fontSize: 17, color: '#10b981' }} />}
+                  startIcon={<FactCheckRoundedIcon sx={{ fontSize: 16, color: '#10b981' }} />}
                   sx={{
-                    height: 36,
+                    height: 34,
                     borderRadius: 2,
                     borderColor: isDark ? 'rgba(16, 185, 129, 0.35)' : 'rgba(16, 185, 129, 0.45)',
                     color: isDark ? '#6ee7b7' : '#047857',
                     textTransform: 'none',
-                    px: 1.5,
-                    fontSize: '0.8125rem',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                    px: 1.25,
+                    fontSize: '0.78rem',
                     fontWeight: 600,
                     backgroundColor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.05)',
-                    display: { xs: 'none', md: 'inline-flex' },
+                    display: { xs: 'none', lg: 'inline-flex' },
                     alignItems: 'center',
                     '&:hover': {
                       borderColor: '#10b981',
@@ -978,34 +1001,56 @@ export function AppLayout() {
                 </Button>
               </Tooltip>
 
+              {/* Compact Checklist Icon (md only) */}
+              <Tooltip title="Run Pre-Trade Execution Checklist" arrow>
+                <IconButton
+                  size="small"
+                  onClick={() => setIsPreTradeChecklistOpen(true)}
+                  aria-label="Pre-Trade Checklist"
+                  sx={{
+                    display: { xs: 'none', md: 'inline-flex', lg: 'none' },
+                    width: 34,
+                    height: 34,
+                    borderRadius: 2,
+                    border: `1px solid ${isDark ? 'rgba(16, 185, 129, 0.35)' : 'rgba(16, 185, 129, 0.45)'}`,
+                    color: '#10b981',
+                    bgcolor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.05)',
+                  }}
+                >
+                  <FactCheckRoundedIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+
               {/* SetupMint AI Copilot Trigger */}
-              <Tooltip title="Ask SetupMint Copilot (Cmd+J)" arrow>
+              <Tooltip title="Ask SetupMint Copilot (⌘J)" arrow>
                 <Button
                   id="ai-copilot-trigger-btn"
                   variant="outlined"
                   size="small"
                   onClick={() => setIsCopilotOpen(true)}
-                  startIcon={<AutoAwesomeRoundedIcon sx={{ fontSize: 17, color: '#8b5cf6' }} />}
+                  startIcon={<AutoAwesomeRoundedIcon sx={{ fontSize: 16, color: '#8b5cf6' }} />}
                   sx={{
-                    height: 36,
+                    height: 34,
                     borderRadius: 2,
                     borderColor: isDark ? 'rgba(139, 92, 246, 0.35)' : 'rgba(139, 92, 246, 0.45)',
                     color: isDark ? '#c4b5fd' : '#7c3aed',
                     textTransform: 'none',
-                    px: 1.5,
-                    fontSize: '0.8125rem',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                    px: 1.25,
+                    fontSize: '0.78rem',
                     fontWeight: 600,
                     backgroundColor: isDark ? 'rgba(139, 92, 246, 0.08)' : 'rgba(139, 92, 246, 0.05)',
-                    display: { xs: 'none', sm: 'inline-flex' },
+                    display: { xs: 'none', lg: 'inline-flex' },
                     alignItems: 'center',
-                    gap: 1,
+                    gap: 0.75,
                     '&:hover': {
                       borderColor: '#8b5cf6',
                       backgroundColor: isDark ? 'rgba(139, 92, 246, 0.16)' : 'rgba(139, 92, 246, 0.1)',
                     },
                   }}
                 >
-                  <span>Ask Copilot</span>
+                  <span>Copilot</span>
                   <Chip
                     label="⌘J"
                     size="small"
@@ -1022,40 +1067,25 @@ export function AppLayout() {
                 </Button>
               </Tooltip>
 
-              {/* Mobile Copilot Icon Button */}
-              {isMobile && (
+              {/* Compact Copilot Icon (xs-md) */}
+              <Tooltip title="Ask SetupMint Copilot (⌘J)" arrow>
                 <IconButton
                   size="small"
                   onClick={() => setIsCopilotOpen(true)}
+                  aria-label="Ask SetupMint Copilot"
                   sx={{
-                    width: 36,
-                    height: 36,
+                    display: { xs: 'inline-flex', lg: 'none' },
+                    width: 34,
+                    height: 34,
                     borderRadius: 2,
                     border: `1px solid ${isDark ? 'rgba(139, 92, 246, 0.3)' : 'rgba(139, 92, 246, 0.4)'}`,
                     color: '#8b5cf6',
                     bgcolor: isDark ? 'rgba(139, 92, 246, 0.08)' : 'rgba(139, 92, 246, 0.04)',
                   }}
                 >
-                  <AutoAwesomeRoundedIcon sx={{ fontSize: 18 }} />
+                  <AutoAwesomeRoundedIcon sx={{ fontSize: 17 }} />
                 </IconButton>
-              )}
-
-              {/* Mobile Search Icon Button */}
-              {isMobile && (
-                <IconButton
-                  size="small"
-                  onClick={() => setIsCommandPaletteOpen(true)}
-                  sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 2,
-                    border: `1px solid ${muiTheme.palette.divider}`,
-                    color: muiTheme.palette.text.secondary,
-                  }}
-                >
-                  <SearchIcon sx={{ fontSize: 20 }} />
-                </IconButton>
-              )}
+              </Tooltip>
 
               {/* Mobile Quick Trade Button (Hidden in Archived Mode) */}
               {isMobile && !caps.isArchived && (
@@ -1065,11 +1095,17 @@ export function AppLayout() {
                   size="small"
                   onClick={() => setIsTradeModalOpen(true)}
                   startIcon={<AddIcon />}
-                  sx={{ borderRadius: 2, fontWeight: 700, fontSize: '0.75rem', py: 0.75 }}
+                  sx={{ height: 34, borderRadius: 2, fontWeight: 700, fontSize: '0.75rem', whiteSpace: 'nowrap', px: 1.25 }}
                 >
                   Trade
                 </Button>
               )}
+
+              <Divider
+                orientation="vertical"
+                flexItem
+                sx={{ height: 20, my: 'auto', mx: 0.25, display: { xs: 'none', sm: 'block' } }}
+              />
 
               {/* Explore Features & Quick-Start Guide Trigger */}
               <Tooltip title="Explore SetupMint Features & Setup Guides" arrow>
@@ -1079,11 +1115,11 @@ export function AppLayout() {
                   size="small"
                   aria-label="Explore SetupMint Features"
                   sx={{
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     borderRadius: 2,
                     border: `1px solid ${muiTheme.palette.divider}`,
-                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.8)',
+                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.85)',
                     color: muiTheme.palette.primary.main,
                     '&:hover': {
                       backgroundColor: muiTheme.palette.action.hover,
@@ -1091,7 +1127,7 @@ export function AppLayout() {
                     },
                   }}
                 >
-                  <ExploreRoundedIcon sx={{ fontSize: 19 }} />
+                  <ExploreRoundedIcon sx={{ fontSize: 18 }} />
                 </IconButton>
               </Tooltip>
 
@@ -1106,11 +1142,11 @@ export function AppLayout() {
                   size="small"
                   aria-label={resolvedTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                   sx={{
-                    width: 36,
-                    height: 36,
+                    width: 34,
+                    height: 34,
                     borderRadius: 2,
                     border: `1px solid ${muiTheme.palette.divider}`,
-                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.8)',
+                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.85)',
                     color: resolvedTheme === 'dark' ? '#F59E0B' : '#475569',
                     '&:hover': {
                       backgroundColor: muiTheme.palette.action.hover,
@@ -1119,9 +1155,9 @@ export function AppLayout() {
                   }}
                 >
                   {resolvedTheme === 'dark' ? (
-                    <LightModeIcon sx={{ fontSize: 19 }} />
+                    <LightModeIcon sx={{ fontSize: 18 }} />
                   ) : (
-                    <DarkModeIcon sx={{ fontSize: 19 }} />
+                    <DarkModeIcon sx={{ fontSize: 18 }} />
                   )}
                 </IconButton>
               </Tooltip>
@@ -1134,10 +1170,12 @@ export function AppLayout() {
                   size="small"
                   aria-label="User account and session"
                   sx={{
-                    p: 0.5,
+                    width: 34,
+                    height: 34,
+                    p: 0,
                     borderRadius: 2,
                     border: `1px solid ${muiTheme.palette.divider}`,
-                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.8)',
+                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.85)',
                     '&:hover': {
                       borderColor: muiTheme.palette.primary.main,
                     },
@@ -1147,7 +1185,7 @@ export function AppLayout() {
                     sx={{
                       width: 26,
                       height: 26,
-                      fontSize: '0.75rem',
+                      fontSize: '0.72rem',
                       fontWeight: 700,
                       backgroundColor: isDark ? 'rgba(16, 185, 129, 0.2)' : 'rgba(5, 150, 105, 0.15)',
                       color: muiTheme.palette.primary.main,

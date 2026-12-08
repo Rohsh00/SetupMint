@@ -42,6 +42,7 @@ import {
   ProvenanceSource,
   BUILT_IN_TEMPLATES,
   IPreTradeChecklistSnapshot,
+  sanitizePreTradeChecklistSnapshot,
 } from '@tradevault/shared';
 import {
   calculateLinearPnL,
@@ -85,6 +86,35 @@ interface TradeFormModalProps {
   defaultAccountId?: string;
   editTradeId?: string;
   initialValues?: any;
+}
+
+function extractValidationDetails(details: any, prefix = ''): string[] {
+  if (!details || typeof details !== 'object') return [];
+  const results: string[] = [];
+  if (Array.isArray(details._errors) && details._errors.length > 0) {
+    for (const errMsg of details._errors) {
+      if (typeof errMsg === 'string' && errMsg.trim()) {
+        results.push(prefix ? `${prefix}: ${errMsg}` : errMsg);
+      }
+    }
+  }
+  for (const [key, val] of Object.entries(details)) {
+    if (key === '_errors') continue;
+    if (val && typeof val === 'object') {
+      const nextPath = prefix ? `${prefix}.${key}` : key;
+      results.push(...extractValidationDetails(val, nextPath));
+    }
+  }
+  return results;
+}
+
+function formatTradeSubmitError(err: any): string {
+  const baseMsg = err?.message || 'Failed to save trade record';
+  const fieldErrors = extractValidationDetails(err?.details);
+  if (fieldErrors.length === 0) return baseMsg;
+  const preview = fieldErrors.slice(0, 3).join('; ');
+  const suffix = fieldErrors.length > 3 ? ` (+${fieldErrors.length - 3} more)` : '';
+  return `${baseMsg} — ${preview}${suffix}`;
 }
 
 function buildInitialFormValues(
@@ -284,6 +314,7 @@ function buildInitialFormValues(
     return {
       values: {
         ...initialValues,
+        preTradeChecklist: sanitizePreTradeChecklistSnapshot(initialValues.preTradeChecklist),
         accountId: accId || defaultAccountId || accounts[0]?.id || '',
         exchange: initialExchange,
         marketSegment: initialMarketSegment,
@@ -336,7 +367,7 @@ function buildInitialFormValues(
       symbol: rememberedPrefs.preferredSymbol || (isForex ? 'EURUSD' : 'NIFTY'),
       assetClass: isForex ? 'FOREX' : 'FUTURES',
       exchange: isForex ? 'FOREX' : 'NSE',
-      marketSegment: isForex ? 'FOREX_SPOT' : 'NSE_FNO',
+      marketSegment: isForex ? 'FOREX' : 'NSE_FNO',
       direction: 'LONG',
       status: 'CLOSED',
       strategyId: rememberedPrefs.preferredStrategyId || '',
@@ -417,7 +448,7 @@ function TradeFormModalContent({
   const { user } = useAuth();
   const checklistEnforcementMode = user?.preTradeChecklistSettings?.enforcementMode || 'ADVISORY';
   const [preTradeChecklist, setPreTradeChecklist] = useState<IPreTradeChecklistSnapshot | null>(
-    initialValues?.preTradeChecklist || null
+    () => sanitizePreTradeChecklistSnapshot(initialValues?.preTradeChecklist) || null
   );
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
   const pendingSubmitDataRef = useRef<any>(null);
@@ -553,11 +584,12 @@ function TradeFormModalContent({
       if (initialValues.attachments && Array.isArray(initialValues.attachments)) {
         setExistingAttachments(initialValues.attachments);
       }
-      if (initialValues.preTradeChecklist) {
-        setPreTradeChecklist(initialValues.preTradeChecklist);
+      const validInitialChecklist = sanitizePreTradeChecklistSnapshot(initialValues.preTradeChecklist);
+      if (validInitialChecklist) {
+        setPreTradeChecklist(validInitialChecklist);
         setValue(
           'psychology.checklistCompleted',
-          Boolean(initialValues.preTradeChecklist.passedAllRequired && !initialValues.preTradeChecklist.overridden),
+          Boolean(validInitialChecklist.passedAllRequired && !validInitialChecklist.overridden),
           { shouldDirty: false }
         );
       } else {
@@ -1336,7 +1368,7 @@ function TradeFormModalContent({
       symbol: targetIsForex ? 'XAUUSD' : 'NIFTY',
       assetClass: targetIsForex ? 'FOREX' : 'FUTURES',
       exchange: targetIsForex ? 'FOREX' : 'NSE',
-      marketSegment: targetIsForex ? 'FOREX_SPOT' : 'NSE_FNO',
+      marketSegment: targetIsForex ? 'FOREX' : 'NSE_FNO',
       direction: 'LONG',
       status: 'CLOSED',
       strategyId: '',
@@ -1435,7 +1467,9 @@ function TradeFormModalContent({
 
   // Submission handler (accepts optional freshly verified checklist snapshot for strict gate resume)
   const executeTradeSubmit = async (data: any, overrideChecklist?: IPreTradeChecklistSnapshot | null) => {
-    const activeChecklist = overrideChecklist !== undefined ? overrideChecklist : preTradeChecklist;
+    const activeChecklist =
+      sanitizePreTradeChecklistSnapshot(overrideChecklist !== undefined ? overrideChecklist : preTradeChecklist) ||
+      null;
     const isLiveEntry = data.status === 'OPEN' || data.status === 'PLANNED';
 
     // Strict Gate: Intercept new OPEN / PLANNED entries if checklist hasn't been completed yet
@@ -1586,6 +1620,9 @@ function TradeFormModalContent({
     if (!finalExitTime) {
       delete payload.exitTime;
     }
+    if (!activeChecklist) {
+      delete payload.preTradeChecklist;
+    }
     delete payload.tagsInput;
 
     // If template has a strategy that wasn't explicitly created via the button, auto-create it now
@@ -1670,7 +1707,7 @@ function TradeFormModalContent({
       toast.success(editTradeId ? 'Trade updated successfully.' : 'Trade added successfully.');
     } catch (err: any) {
       console.error('Error saving trade:', err);
-      const msg = err.message || 'Failed to save trade record';
+      const msg = formatTradeSubmitError(err);
       setSubmitError(msg);
       toast.error(msg);
     } finally {

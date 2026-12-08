@@ -25,6 +25,7 @@ import {
   generateChartSchema,
   TradeOutcome,
   getPairQuoteCurrency,
+  sanitizePreTradeChecklistSnapshot,
 } from '@tradevault/shared';
 
 import {
@@ -542,7 +543,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       risk: t.risk,
       thesis: t.thesis,
       psychology: t.psychology,
-      preTradeChecklist: t.preTradeChecklist,
+      preTradeChecklist: sanitizePreTradeChecklistSnapshot(t.preTradeChecklist),
       calculated: formattedCalculated,
       setup: t.setup,
       screenshotIds: (t.screenshotIds || []).map((id: any) => id.toString()),
@@ -953,7 +954,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         templateId: trade.templateId,
         setup: trade.setup,
         psychology: trade.psychology,
-        preTradeChecklist: trade.preTradeChecklist,
+        preTradeChecklist: sanitizePreTradeChecklistSnapshot(trade.preTradeChecklist),
         auditLog: trade.auditLog,
         netPnL: trade.calculated.netPnL,
         outcome: trade.calculated.outcome,
@@ -1662,7 +1663,7 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         risk: trade.risk,
         thesis: trade.thesis,
         psychology: trade.psychology,
-        preTradeChecklist: trade.preTradeChecklist,
+        preTradeChecklist: sanitizePreTradeChecklistSnapshot(trade.preTradeChecklist),
         calculated: trade.calculated,
         setup: trade.setup,
         screenshotIds: trade.screenshotIds.map((id) => id.toString()),
@@ -1784,6 +1785,8 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       ? { ...existingExec, ...parseResult.data.simpleExecution }
       : existingTrade.simpleExecution;
 
+    const existingValidChecklist = sanitizePreTradeChecklistSnapshot(existingTrade.preTradeChecklist);
+
     const mergedData = {
       ...existingTrade.toObject(),
       ...parseResult.data,
@@ -1814,16 +1817,14 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             }
           : {}),
       },
-      ...(parseResult.data.preTradeChecklist
+      preTradeChecklist: parseResult.data.preTradeChecklist
         ? {
-            preTradeChecklist: {
-              ...parseResult.data.preTradeChecklist,
-              completedAt: parseResult.data.preTradeChecklist.completedAt
-                ? new Date(parseResult.data.preTradeChecklist.completedAt)
-                : new Date(),
-            },
+            ...parseResult.data.preTradeChecklist,
+            completedAt: parseResult.data.preTradeChecklist.completedAt
+              ? new Date(parseResult.data.preTradeChecklist.completedAt)
+              : new Date(),
           }
-        : {}),
+        : existingValidChecklist,
       simpleExecution: mergedSimpleExecution,
       fills: sanitizeTradeFills(parseResult.data.fills || existingTrade.fills || []).fills as any,
     };
@@ -1971,6 +1972,12 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         },
       },
     };
+    if (!mergedData.preTradeChecklist) {
+      delete updatePayload.preTradeChecklist;
+      if (existingTrade.preTradeChecklist && !existingValidChecklist) {
+        updatePayload.$unset = { ...updatePayload.$unset, preTradeChecklist: 1 };
+      }
+    }
 
     if (parseResult.data.tradeDate) updatePayload.tradeDate = new Date(parseResult.data.tradeDate);
     if (parseResult.data.entryTime) updatePayload.entryTime = new Date(parseResult.data.entryTime);

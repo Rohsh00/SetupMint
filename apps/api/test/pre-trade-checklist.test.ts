@@ -302,4 +302,102 @@ describe('Pre-Trade Execution Checklist (Config, 3-Layer Evaluation, Strict Gate
     expect(data.checklistCompliance.mostSkippedRules[0].lossesWhenSkipped).toBe(1);
     expect(data.checklistCompliance.topOverrideReasons[0].reason).toBe('Fast momentum / breakaway move');
   });
+
+  it('does not materialize empty ghost preTradeChecklist objects and heals legacy trades on edit', async () => {
+    // 1. Trade created without preTradeChecklist must NOT return a ghost { overridden: false, items: [] }
+    const noChecklistRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/trades',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        accountId,
+        symbol: 'XAUUSD',
+        assetClass: 'FOREX',
+        exchange: 'FOREX',
+        marketSegment: 'FOREX',
+        direction: 'LONG',
+        status: 'CLOSED',
+        tradeDate: new Date().toISOString().split('T')[0],
+        entryTime: new Date().toISOString(),
+        exitTime: new Date().toISOString(),
+        executionMode: 'SIMPLE',
+        simpleExecution: {
+          entryPrice: 2650,
+          exitPrice: 2660,
+          quantity: 0.1,
+          contractMultiplier: 100,
+        },
+      },
+    });
+    expect(noChecklistRes.statusCode).toBe(201);
+    const createdId = noChecklistRes.json().data.id;
+    expect(noChecklistRes.json().data.preTradeChecklist).toBeUndefined();
+
+    // Verify GET /:id returns undefined preTradeChecklist
+    const getRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trades/${createdId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(getRes.statusCode).toBe(200);
+    expect(getRes.json().data.preTradeChecklist).toBeUndefined();
+
+    // 2. Simulate a legacy MongoDB trade document that had the old Mongoose ghost object persisted
+    await Trade.collection.updateOne(
+      { _id: new (Trade as any).base.Types.ObjectId(createdId) },
+      { $set: { preTradeChecklist: { overridden: false, items: [] } } }
+    );
+
+    // GET /:id must sanitize the ghost object away so the Edit Trade modal never shows "undefined%"
+    const legacyGetRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trades/${createdId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(legacyGetRes.statusCode).toBe(200);
+    expect(legacyGetRes.json().data.preTradeChecklist).toBeUndefined();
+
+    // 3. PUT /:id with a stale client sending ghost { overridden: false, items: [] } must succeed (not 400 Invalid update details)
+    const updateRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/trades/${createdId}`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        tradeTitle: 'Edited XAUUSD breakout',
+        preTradeChecklist: { overridden: false, items: [] },
+        psychology: {
+          emotionBefore: '',
+          notes: 'Updated notes after edit',
+        },
+        thesis: {
+          preMarketBias: '',
+          entryRationale: 'Clean sweep & reclaim',
+        },
+      },
+    });
+    expect(updateRes.statusCode).toBe(200);
+
+    // Verify the legacy ghost preTradeChecklist was unset in MongoDB
+    const rawDoc = await Trade.collection.findOne({ _id: new (Trade as any).base.Types.ObjectId(createdId) });
+    expect(rawDoc?.preTradeChecklist).toBeUndefined();
+
+    // 4. Truly invalid preTradeChecklist payload must still fail validation with 400
+    const badChecklistRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/trades/${createdId}`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        preTradeChecklist: {
+          scorePercent: 250,
+          totalCount: 2,
+          checkedCount: 2,
+          requiredCount: 1,
+          requiredPassedCount: 1,
+          passedAllRequired: true,
+        },
+      },
+    });
+    expect(badChecklistRes.statusCode).toBe(400);
+    expect(badChecklistRes.json().error.code).toBe('VALIDATION_ERROR');
+  });
 });

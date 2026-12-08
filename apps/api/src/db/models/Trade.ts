@@ -276,6 +276,38 @@ const TradeFillSchema = new Schema(
   { _id: false }
 );
 
+const PreTradeChecklistSchema = new Schema(
+  {
+    completedAt: { type: Date },
+    enforcementMode: { type: String, enum: ['OFF', 'ADVISORY', 'STRICT'] },
+    scorePercent: { type: Number },
+    totalCount: { type: Number },
+    checkedCount: { type: Number },
+    requiredCount: { type: Number },
+    requiredPassedCount: { type: Number },
+    passedAllRequired: { type: Boolean, index: true },
+    overridden: { type: Boolean, default: false, index: true },
+    overrideReason: { type: String },
+    strategyId: { type: String },
+    strategyName: { type: String },
+    variantKey: { type: String },
+    items: [
+      {
+        id: { type: String },
+        label: { type: String, required: true },
+        source: { type: String, enum: ['AUTO_GUARD', 'GLOBAL', 'STRATEGY'], required: true },
+        required: { type: Boolean, default: false },
+        checked: { type: Boolean, default: false },
+        category: { type: String, enum: ['STRUCTURE', 'RISK', 'PSYCHOLOGY', 'EXECUTION'] },
+        autoStatus: { type: String, enum: ['PASS', 'WARN', 'FAIL'] },
+        detail: { type: String },
+        _id: false,
+      },
+    ],
+  },
+  { _id: false }
+);
+
 const TradeSchema = new Schema<ITradeDoc>(
   {
     userId: {
@@ -447,32 +479,8 @@ const TradeSchema = new Schema<ITradeDoc>(
     },
 
     preTradeChecklist: {
-      completedAt: { type: Date },
-      enforcementMode: { type: String, enum: ['OFF', 'ADVISORY', 'STRICT'] },
-      scorePercent: { type: Number },
-      totalCount: { type: Number },
-      checkedCount: { type: Number },
-      requiredCount: { type: Number },
-      requiredPassedCount: { type: Number },
-      passedAllRequired: { type: Boolean, index: true },
-      overridden: { type: Boolean, default: false, index: true },
-      overrideReason: { type: String },
-      strategyId: { type: String },
-      strategyName: { type: String },
-      variantKey: { type: String },
-      items: [
-        {
-          id: { type: String },
-          label: { type: String, required: true },
-          source: { type: String, enum: ['AUTO_GUARD', 'GLOBAL', 'STRATEGY'], required: true },
-          required: { type: Boolean, default: false },
-          checked: { type: Boolean, default: false },
-          category: { type: String, enum: ['STRUCTURE', 'RISK', 'PSYCHOLOGY', 'EXECUTION'] },
-          autoStatus: { type: String, enum: ['PASS', 'WARN', 'FAIL'] },
-          detail: { type: String },
-          _id: false,
-        },
-      ],
+      type: PreTradeChecklistSchema,
+      default: undefined,
     },
 
     calculated: {

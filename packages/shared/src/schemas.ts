@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isValidCalendarDate } from './date-range.js';
+import type { IPreTradeChecklistSnapshot } from './types.js';
 
 export const registerSchema = z.object({
   email: z.string().email('Invalid email address'),
@@ -378,6 +379,52 @@ export type CreateStrategyInput = z.infer<typeof createStrategySchema>;
 export type UpdateStrategyInput = z.infer<typeof updateStrategySchema>;
 
 
+const emptyStringToUndefined = (val: unknown) =>
+  val === null || (typeof val === 'string' && val.trim() === '') ? undefined : val;
+
+const optionalNumber = (val: unknown) => {
+  if (val === '' || val === null || val === undefined) return undefined;
+  if (typeof val === 'number' && Number.isNaN(val)) return undefined;
+  return typeof val === 'string' ? Number(val) : val;
+};
+
+export function isValidPreTradeChecklistSnapshot(val: unknown): val is IPreTradeChecklistSnapshot {
+  if (!val || typeof val !== 'object') return false;
+  const obj = val as Record<string, unknown>;
+  return (
+    typeof obj.scorePercent === 'number' &&
+    Number.isFinite(obj.scorePercent) &&
+    typeof obj.totalCount === 'number' &&
+    Number.isFinite(obj.totalCount)
+  );
+}
+
+export function sanitizePreTradeChecklistSnapshot<T = IPreTradeChecklistSnapshot>(val: unknown): T | undefined {
+  if (!val || typeof val !== 'object') return undefined;
+  const plain =
+    typeof (val as any).toObject === 'function' ? (val as any).toObject() : (val as Record<string, unknown>);
+  if (!isValidPreTradeChecklistSnapshot(plain)) return undefined;
+  return plain as T;
+}
+
+const emptyChecklistShellToUndefined = (val: unknown) => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === 'object' && !Array.isArray(val)) {
+    const obj = val as Record<string, unknown>;
+    const hasCoreFields =
+      obj.scorePercent !== undefined ||
+      obj.totalCount !== undefined ||
+      obj.checkedCount !== undefined ||
+      obj.requiredCount !== undefined ||
+      obj.requiredPassedCount !== undefined ||
+      obj.passedAllRequired !== undefined ||
+      obj.completedAt !== undefined ||
+      (Array.isArray(obj.items) && obj.items.length > 0);
+    if (!hasCoreFields) return undefined;
+  }
+  return val;
+};
+
 export const tradeFillSchema = z.object({
   fillId: z.string(),
   type: z.enum(['ENTRY', 'EXIT']),
@@ -393,7 +440,7 @@ export const tradeFillSchema = z.object({
 
 export const simpleExecutionSchema = z.object({
   entryPrice: z.number().positive('Entry price must be positive'),
-  exitPrice: z.number().positive('Exit price must be positive').optional(),
+  exitPrice: z.preprocess(optionalNumber, z.number().positive('Exit price must be positive').optional()),
   quantity: z.number().positive('Quantity must be positive'),
   contractMultiplier: z.number().positive().default(1),
   brokerage: z.number().nonnegative().default(0),
@@ -402,13 +449,10 @@ export const simpleExecutionSchema = z.object({
   taxes: z.number().nonnegative().default(0),
   otherFees: z.number().nonnegative().default(0),
   explicitAdjustments: z.number().default(0),
-  adjustmentsReason: z.string().optional(),
-  spreadPoints: z.preprocess((val) => (val === '' || Number.isNaN(val) || val === undefined ? undefined : Number(val)), z.number().nonnegative().optional()),
-  spreadCost: z.preprocess((val) => (val === '' || Number.isNaN(val) || val === undefined ? undefined : Number(val)), z.number().nonnegative().optional()),
+  adjustmentsReason: z.preprocess(emptyStringToUndefined, z.string().optional()),
+  spreadPoints: z.preprocess(optionalNumber, z.number().nonnegative().optional()),
+  spreadCost: z.preprocess(optionalNumber, z.number().nonnegative().optional()),
 });
-
-const emptyStringToUndefined = (val: unknown) =>
-  typeof val === 'string' && val.trim() === '' ? undefined : val;
 
 const sanitizeDateParam = (val: unknown) => {
   if (typeof val === 'string') {
@@ -506,9 +550,10 @@ export const createTradeSchema = z.object({
   timeZone: z.string().optional(),
   entryTime: z.string().min(1, 'Entry time is required'),
   exitTime: z.preprocess(emptyStringToUndefined, z.string().optional()),
-  session: z
-    .enum(['NSE_REGULAR', 'MCX_EVENING', 'ASIA', 'LONDON', 'NEW_YORK', 'OFF_HOURS'])
-    .optional(),
+  session: z.preprocess(
+    emptyStringToUndefined,
+    z.enum(['NSE_REGULAR', 'MCX_EVENING', 'ASIA', 'LONDON', 'NEW_YORK', 'OFF_HOURS']).optional()
+  ),
   tradeTitle: z.preprocess(emptyStringToUndefined, z.string().optional()),
   externalBrokerOrderRef: z.preprocess(emptyStringToUndefined, z.string().optional()),
   templateId: z.preprocess(emptyStringToUndefined, z.string().optional()),
@@ -519,35 +564,41 @@ export const createTradeSchema = z.object({
 
   risk: z
     .object({
-      plannedEntryPrice: z.number().optional(),
-      initialStopLoss: z.number().optional(),
-      initialStopSource: z.enum(['MANUAL', 'TEMPLATE', 'BROKER_ORDERBOOK']).optional(),
-      slReviewReason: z.string().optional(),
+      plannedEntryPrice: z.preprocess(optionalNumber, z.number().optional()),
+      initialStopLoss: z.preprocess(optionalNumber, z.number().optional()),
+      initialStopSource: z.preprocess(
+        emptyStringToUndefined,
+        z.enum(['MANUAL', 'TEMPLATE', 'BROKER_ORDERBOOK']).optional()
+      ),
+      slReviewReason: z.preprocess(emptyStringToUndefined, z.string().optional()),
       slReviewCandidates: z.array(z.any()).optional(),
-      plannedTarget: z.number().optional(),
-      riskBudgetAmount: z.number().optional(),
-      riskPercentage: z.number().optional(),
-      suggestedQuantity: z.number().optional(),
-      actualQuantity: z.number().optional(),
-      estimatedRiskAmount: z.number().optional(),
-      riskAsPercentOfEquity: z.number().optional(),
-      plannedRewardRiskRatio: z.number().optional(),
-      realizedRMultiple: z.number().optional(),
+      plannedTarget: z.preprocess(optionalNumber, z.number().optional()),
+      riskBudgetAmount: z.preprocess(optionalNumber, z.number().optional()),
+      riskPercentage: z.preprocess(optionalNumber, z.number().optional()),
+      suggestedQuantity: z.preprocess(optionalNumber, z.number().optional()),
+      actualQuantity: z.preprocess(optionalNumber, z.number().optional()),
+      estimatedRiskAmount: z.preprocess(optionalNumber, z.number().optional()),
+      riskAsPercentOfEquity: z.preprocess(optionalNumber, z.number().optional()),
+      plannedRewardRiskRatio: z.preprocess(optionalNumber, z.number().optional()),
+      realizedRMultiple: z.preprocess(optionalNumber, z.number().optional()),
       riskRuleViolations: z.array(z.string()).default([]),
     })
     .default({ riskRuleViolations: [] }),
 
   thesis: z
     .object({
-      preMarketBias: z.enum(['BULLISH', 'BEARISH', 'NEUTRAL']).optional(),
-      marketStructure: z.enum(['TRENDING_UP', 'TRENDING_DOWN', 'RANGING', 'VOLATILE']).optional(),
-      entryRationale: z.string().optional(),
-      entryConfirmation: z.string().optional(),
-      stopLossRationale: z.string().optional(),
-      targetRationale: z.string().optional(),
-      exitRationale: z.string().optional(),
-      invalidationConditions: z.string().optional(),
-      higherTimeframeContext: z.string().optional(),
+      preMarketBias: z.preprocess(emptyStringToUndefined, z.enum(['BULLISH', 'BEARISH', 'NEUTRAL']).optional()),
+      marketStructure: z.preprocess(
+        emptyStringToUndefined,
+        z.enum(['TRENDING_UP', 'TRENDING_DOWN', 'RANGING', 'VOLATILE']).optional()
+      ),
+      entryRationale: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      entryConfirmation: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      stopLossRationale: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      targetRationale: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      exitRationale: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      invalidationConditions: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      higherTimeframeContext: z.preprocess(emptyStringToUndefined, z.string().optional()),
       confluences: z.array(z.any()).default([]),
       customTechnicalLabels: z.array(z.string()).default([]),
     })
@@ -555,10 +606,10 @@ export const createTradeSchema = z.object({
 
   psychology: z
     .object({
-      emotionBefore: emotionEnum.optional(),
-      emotionDuring: emotionEnum.optional(),
-      emotionAfter: emotionEnum.optional(),
-      confidenceScore: z.number().int().min(1).max(5).optional(),
+      emotionBefore: z.preprocess(emptyStringToUndefined, emotionEnum.optional()),
+      emotionDuring: z.preprocess(emptyStringToUndefined, emotionEnum.optional()),
+      emotionAfter: z.preprocess(emptyStringToUndefined, emotionEnum.optional()),
+      confidenceScore: z.preprocess(optionalNumber, z.number().int().min(1).max(5).optional()),
       disciplineScore: z.number().int().min(1).max(5).default(4),
       checklistCompleted: z.boolean().default(true),
       rulesFollowed: z.boolean().default(true),
@@ -568,8 +619,8 @@ export const createTradeSchema = z.object({
       prematureExit: z.boolean().default(false),
       stopLossMoved: z.boolean().default(false),
       positionSizeViolation: z.boolean().default(false),
-      lessonsLearned: z.string().optional(),
-      notes: z.string().optional(),
+      lessonsLearned: z.preprocess(emptyStringToUndefined, z.string().optional()),
+      notes: z.preprocess(emptyStringToUndefined, z.string().optional()),
     })
     .default({
       disciplineScore: 4,
@@ -584,37 +635,46 @@ export const createTradeSchema = z.object({
     }),
 
   setup: tradeSetupSchema.optional(),
-  preTradeChecklist: z
-    .object({
-      completedAt: z.string().optional(),
-      enforcementMode: z.enum(['OFF', 'ADVISORY', 'STRICT']).default('ADVISORY'),
-      scorePercent: z.number().min(0).max(100),
-      totalCount: z.number().int().min(0),
-      checkedCount: z.number().int().min(0),
-      requiredCount: z.number().int().min(0),
-      requiredPassedCount: z.number().int().min(0),
-      passedAllRequired: z.boolean(),
-      overridden: z.boolean().default(false),
-      overrideReason: z.string().max(300).optional(),
-      strategyId: z.string().optional(),
-      strategyName: z.string().optional(),
-      variantKey: z.string().optional(),
-      items: z
-        .array(
-          z.object({
-            id: z.string().optional(),
-            label: z.string(),
-            source: z.enum(['AUTO_GUARD', 'GLOBAL', 'STRATEGY']),
-            required: z.boolean(),
-            checked: z.boolean(),
-            category: z.enum(['STRUCTURE', 'RISK', 'PSYCHOLOGY', 'EXECUTION']).optional(),
-            autoStatus: z.enum(['PASS', 'WARN', 'FAIL']).optional(),
-            detail: z.string().optional(),
-          })
-        )
-        .default([]),
-    })
-    .optional(),
+  preTradeChecklist: z.preprocess(
+    emptyChecklistShellToUndefined,
+    z
+      .object({
+        completedAt: z.preprocess(
+          (val) => (val instanceof Date ? val.toISOString() : emptyStringToUndefined(val)),
+          z.string().optional()
+        ),
+        enforcementMode: z.enum(['OFF', 'ADVISORY', 'STRICT']).default('ADVISORY'),
+        scorePercent: z.number().min(0).max(100),
+        totalCount: z.number().int().min(0),
+        checkedCount: z.number().int().min(0),
+        requiredCount: z.number().int().min(0),
+        requiredPassedCount: z.number().int().min(0),
+        passedAllRequired: z.boolean(),
+        overridden: z.boolean().default(false),
+        overrideReason: z.preprocess(emptyStringToUndefined, z.string().max(300).optional()),
+        strategyId: z.preprocess(emptyStringToUndefined, z.string().optional()),
+        strategyName: z.preprocess(emptyStringToUndefined, z.string().optional()),
+        variantKey: z.preprocess(emptyStringToUndefined, z.string().optional()),
+        items: z
+          .array(
+            z.object({
+              id: z.preprocess(emptyStringToUndefined, z.string().optional()),
+              label: z.string(),
+              source: z.enum(['AUTO_GUARD', 'GLOBAL', 'STRATEGY']),
+              required: z.boolean(),
+              checked: z.boolean(),
+              category: z.preprocess(
+                emptyStringToUndefined,
+                z.enum(['STRUCTURE', 'RISK', 'PSYCHOLOGY', 'EXECUTION']).optional()
+              ),
+              autoStatus: z.preprocess(emptyStringToUndefined, z.enum(['PASS', 'WARN', 'FAIL']).optional()),
+              detail: z.preprocess(emptyStringToUndefined, z.string().optional()),
+            })
+          )
+          .default([]),
+      })
+      .optional()
+  ),
   customLadderRules: z.record(z.string(), z.any()).optional(),
   screenshotIds: z.array(z.string()).default([]),
 });
@@ -794,9 +854,10 @@ export const createTradeTemplateSchema = z.object({
     })
     .optional(),
   expiryDayOnly: z.boolean().optional(),
-  session: z
-    .enum(['NSE_REGULAR', 'MCX_EVENING', 'ASIA', 'LONDON', 'NEW_YORK', 'OFF_HOURS'])
-    .optional(),
+  session: z.preprocess(
+    emptyStringToUndefined,
+    z.enum(['NSE_REGULAR', 'MCX_EVENING', 'ASIA', 'LONDON', 'NEW_YORK', 'OFF_HOURS']).optional()
+  ),
   isFavorite: z.boolean().optional(),
   clonedFromId: z.string().optional(),
 });

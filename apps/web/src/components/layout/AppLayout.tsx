@@ -66,6 +66,7 @@ import { CommandPalette } from './CommandPalette.js';
 import { AiCopilotDrawer } from '../copilot/AiCopilotDrawer.js';
 import { FeatureGuideModal } from '../onboarding/FeatureGuideModal.js';
 import { WelcomeOnboardingWizard } from '../onboarding/WelcomeOnboardingWizard.js';
+import { InteractiveProductTour } from '../onboarding/InteractiveProductTour.js';
 import ExploreRoundedIcon from '@mui/icons-material/ExploreRounded';
 import { toast } from '../../context/ToastContext.js';
 
@@ -89,6 +90,7 @@ export function AppLayout() {
   const [isPreTradeChecklistOpen, setIsPreTradeChecklistOpen] = useState(false);
   const [isFeatureGuideOpen, setIsFeatureGuideOpen] = useState(false);
   const [isWelcomeWizardOpen, setIsWelcomeWizardOpen] = useState(false);
+  const [isProductTourOpen, setIsProductTourOpen] = useState(false);
   const [wizardAutoOpened, setWizardAutoOpened] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
@@ -360,6 +362,7 @@ export function AppLayout() {
             fullWidth
             variant="contained"
             color="primary"
+            data-tour="log-trade"
             onMouseEnter={prefetchTradeFormData}
             onClick={() => {
               setIsTradeModalOpen(true);
@@ -386,7 +389,7 @@ export function AppLayout() {
       )}
 
       {/* Navigation Links */}
-      <List sx={{ px: 1, py: 0.5, flex: 1, overflowY: 'auto' }}>
+      <List data-tour="nav-loop" sx={{ px: 1, py: 0.5, flex: 1, overflowY: 'auto' }}>
         {navItems.map((item) => {
           const IconComponent = item.icon;
           const isActive =
@@ -653,7 +656,7 @@ export function AppLayout() {
               )}
 
               {/* Global Account Selector */}
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+              <Box data-tour="account-scope" sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
                 <FormControl size="small" sx={{ minWidth: 0 }}>
                   <Select
                     value={selectedScopeValue}
@@ -991,6 +994,7 @@ export function AppLayout() {
               <Tooltip title="Run Pre-Trade Execution Checklist before taking a trade" arrow>
                 <Button
                   id="pretrade-checklist-trigger-btn"
+                  data-tour="checklist-btn"
                   variant="outlined"
                   size="small"
                   onClick={() => setIsPreTradeChecklistOpen(true)}
@@ -1022,6 +1026,7 @@ export function AppLayout() {
               {/* Compact Checklist Icon (md only) */}
               <Tooltip title="Run Pre-Trade Execution Checklist" arrow>
                 <IconButton
+                  data-tour="checklist-btn"
                   size="small"
                   onClick={() => setIsPreTradeChecklistOpen(true)}
                   aria-label="Pre-Trade Checklist"
@@ -1043,6 +1048,7 @@ export function AppLayout() {
               <Tooltip title="Ask SetupMint Copilot (⌘J)" arrow>
                 <Button
                   id="ai-copilot-trigger-btn"
+                  data-tour="copilot-btn"
                   variant="outlined"
                   size="small"
                   onClick={() => setIsCopilotOpen(true)}
@@ -1088,6 +1094,7 @@ export function AppLayout() {
               {/* Compact Copilot Icon (xs-md) */}
               <Tooltip title="Ask SetupMint Copilot (⌘J)" arrow>
                 <IconButton
+                  data-tour="copilot-btn"
                   size="small"
                   onClick={() => setIsCopilotOpen(true)}
                   aria-label="Ask SetupMint Copilot"
@@ -1108,6 +1115,7 @@ export function AppLayout() {
               {/* Mobile Quick Trade Button (Hidden in Archived Mode) */}
               {isMobile && !caps.isArchived && (
                 <Button
+                  data-tour="log-trade"
                   variant="contained"
                   color="primary"
                   size="small"
@@ -1129,6 +1137,7 @@ export function AppLayout() {
               <Tooltip title="Explore SetupMint Features & Setup Guides" arrow>
                 <IconButton
                   id="feature-guide-trigger-btn"
+                  data-tour="feature-guide"
                   onClick={() => setIsFeatureGuideOpen(true)}
                   size="small"
                   aria-label="Explore SetupMint Features"
@@ -1306,6 +1315,7 @@ export function AppLayout() {
               openTradeModal: () => setIsTradeModalOpen(true),
               openFeatureGuide: () => setIsFeatureGuideOpen(true),
               openWelcomeWizard: () => setIsWelcomeWizardOpen(true),
+              openProductTour: () => setIsProductTourOpen(true),
             }}
           />
         </Box>
@@ -1539,6 +1549,7 @@ export function AppLayout() {
         onOpenChecklist={() => setIsPreTradeChecklistOpen(true)}
         onOpenCopilot={() => setIsCopilotOpen(true)}
         onOpenWelcomeWizard={() => setIsWelcomeWizardOpen(true)}
+        onOpenProductTour={() => setIsProductTourOpen(true)}
       />
 
       {/* 60-Second Guided First-Run Setup Wizard */}
@@ -1546,6 +1557,13 @@ export function AppLayout() {
         open={isWelcomeWizardOpen}
         onClose={() => setIsWelcomeWizardOpen(false)}
         onOpenTradeModal={() => setIsTradeModalOpen(true)}
+        onStartTour={() => setIsProductTourOpen(true)}
+      />
+
+      {/* 6-Step Interactive Spotlight Tour */}
+      <InteractiveProductTour
+        open={isProductTourOpen}
+        onClose={() => setIsProductTourOpen(false)}
       />
 
       {/* MT5 Sync & Trade Report Importer Modal */}

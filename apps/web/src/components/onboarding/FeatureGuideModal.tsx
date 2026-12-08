@@ -33,6 +33,7 @@ import ShieldRounded from '@mui/icons-material/ShieldRounded';
 import DirectionsCarRounded from '@mui/icons-material/DirectionsCarRounded';
 import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
 import AutoFixHighRounded from '@mui/icons-material/AutoFixHighRounded';
+import TourRounded from '@mui/icons-material/TourRounded';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useAccountScope, useAccountCapabilities } from '../../context/AccountScopeContext.js';
@@ -44,6 +45,7 @@ export interface FeatureGuideModalProps {
   onOpenChecklist?: () => void;
   onOpenCopilot?: () => void;
   onOpenWelcomeWizard?: () => void;
+  onOpenProductTour?: () => void;
 }
 
 interface FeatureGuideItem {
@@ -66,6 +68,7 @@ export function FeatureGuideModal({
   onOpenChecklist,
   onOpenCopilot,
   onOpenWelcomeWizard,
+  onOpenProductTour,
 }: FeatureGuideModalProps) {
   const navigate = useNavigate();
   const muiTheme = useMuiTheme();
@@ -494,6 +497,21 @@ export function FeatureGuideModal({
           >
             Show Dashboard Quick-Start Checklist
           </Button>
+          {onOpenProductTour && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="secondary"
+              startIcon={<TourRounded fontSize="small" />}
+              onClick={() => {
+                onClose();
+                onOpenProductTour();
+              }}
+              sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+            >
+              Take 1-Min Interactive Tour
+            </Button>
+          )}
           {onOpenWelcomeWizard && !caps.isDemo && (
             <Button
               size="small"

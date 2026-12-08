@@ -742,6 +742,49 @@ export function AnalyticsPage() {
         <DateRangeFilter />
       </Box>
 
+      {/* Guided Empty-State Banner when no trades exist in selected scope/range */}
+      {Number(stats?.totalTrades || 0) === 0 && (
+        <Card
+          variant="outlined"
+          sx={{
+            p: 2.5,
+            borderRadius: 2.5,
+            borderStyle: 'dashed',
+            borderColor: muiTheme.palette.primary.main,
+            bgcolor: isDark ? 'rgba(16, 185, 129, 0.05)' : 'rgba(16, 185, 129, 0.04)',
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+            <Box sx={{ maxWidth: 680 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                Unlock Your Quantitative Edge Analytics
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.55 }}>
+                Import your broker tradebook CSV or PDF statement (or log your first trades) to automatically populate Equity &amp; Drawdown Curves, Psychology Leak Cost, Session &amp; Kill-Zone Edge, MAE/MFE Execution Quality, and Monte Carlo Expectancy Cones.
+              </Typography>
+            </Box>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button
+                variant="contained"
+                size="small"
+                onClick={() => navigate('/reports')}
+                sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+              >
+                Import Broker CSV / OCR
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => navigate('/trades')}
+                sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+              >
+                Go to Trade Ledger
+              </Button>
+            </Box>
+          </Box>
+        </Card>
+      )}
+
       {/* Dedicated Tab Navigation Sub-Bar */}
       <Box
         sx={{

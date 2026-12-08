@@ -23,6 +23,7 @@ import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import ExploreRounded from '@mui/icons-material/ExploreRounded';
 import AutoFixHighRounded from '@mui/icons-material/AutoFixHighRounded';
 import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
+import TourRounded from '@mui/icons-material/TourRounded';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useAccountScope, useAccountCapabilities } from '../../context/AccountScopeContext.js';
@@ -34,6 +35,7 @@ export interface QuickStartOnboardingCardProps {
   onOpenTradeModal?: () => void;
   onOpenFeatureGuide?: () => void;
   onOpenWelcomeWizard?: () => void;
+  onOpenProductTour?: () => void;
 }
 
 interface QuickStartStep {
@@ -53,6 +55,7 @@ export function QuickStartOnboardingCard({
   onOpenTradeModal,
   onOpenFeatureGuide,
   onOpenWelcomeWizard,
+  onOpenProductTour,
 }: QuickStartOnboardingCardProps) {
   const navigate = useNavigate();
   const muiTheme = useMuiTheme();
@@ -278,6 +281,18 @@ export function QuickStartOnboardingCard({
                 sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5, fontSize: '0.75rem' }}
               >
                 60-Sec Setup Wizard
+              </Button>
+            )}
+            {onOpenProductTour && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="secondary"
+                startIcon={<TourRounded fontSize="small" />}
+                onClick={onOpenProductTour}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5, fontSize: '0.75rem' }}
+              >
+                1-Min Tour
               </Button>
             )}
             {onOpenFeatureGuide && (

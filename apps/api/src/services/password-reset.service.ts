@@ -21,7 +21,7 @@ export const PASSWORD_RESET_OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 
 const GENERIC_REQUEST_MESSAGE =
-  'If this account has Telegram or Email recovery configured, a 6-digit verification code has been sent (valid for 10 minutes). If neither channel is linked, ask the server admin to run: npm run auth:reset-password.';
+  'If this account has Email or Telegram recovery configured, a 6-digit verification code has been sent (valid for 10 minutes). Check your inbox (including spam) or your linked Telegram bot.';
 
 export interface IPasswordResetRequestResult {
   message: string;

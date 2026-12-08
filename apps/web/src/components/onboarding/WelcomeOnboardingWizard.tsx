@@ -37,6 +37,7 @@ import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
 import SyncRounded from '@mui/icons-material/SyncRounded';
 import AddCircleOutlineRounded from '@mui/icons-material/AddCircleOutlineRounded';
 import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
+import TourRounded from '@mui/icons-material/TourRounded';
 import {
   CHECKLIST_RULE_PRESETS,
   ChecklistPresetKey,
@@ -51,6 +52,7 @@ export interface WelcomeOnboardingWizardProps {
   open: boolean;
   onClose: () => void;
   onOpenTradeModal?: () => void;
+  onStartTour?: () => void;
 }
 
 const STEPS = ['Account & Capital', 'Risk, Checklist & Playbooks', 'Start Tracking'];
@@ -77,6 +79,7 @@ export function WelcomeOnboardingWizard({
   open,
   onClose,
   onOpenTradeModal,
+  onStartTour,
 }: WelcomeOnboardingWizardProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
@@ -860,9 +863,27 @@ export function WelcomeOnboardingWizard({
 
         {activeStep === 2 && (
           <>
-            <Typography variant="caption" color="text.secondary">
-              You can re-open this wizard anytime from <strong>Explore Features</strong>.
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              {onStartTour ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<TourRounded fontSize="small" />}
+                  onClick={() => {
+                    onClose();
+                    onStartTour();
+                  }}
+                  sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+                >
+                  Take 1-Min Interactive Tour
+                </Button>
+              ) : (
+                <Typography variant="caption" color="text.secondary">
+                  You can re-open this wizard anytime from <strong>Explore Features</strong>.
+                </Typography>
+              )}
+            </Box>
             <Button
               variant="contained"
               onClick={() => handleFinishAction('DASHBOARD')}

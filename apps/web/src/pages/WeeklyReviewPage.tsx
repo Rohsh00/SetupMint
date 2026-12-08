@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSearchParams, useOutletContext, Link as RouterLink } from 'react-router-dom';
+import { useSearchParams, useOutletContext, Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
@@ -142,6 +142,7 @@ function formatAiReflectionNotes(summary: IAiWeeklySummary): string {
 }
 
 export function WeeklyReviewPage() {
+  const navigate = useNavigate();
   const { openDrill } = useTradeDrilldown();
   const queryClient = useQueryClient();
   const muiTheme = useMuiTheme();
@@ -614,8 +615,32 @@ export function WeeklyReviewPage() {
 
       {/* EMPTY WEEK ALERT */}
       {snapshot.isEmpty && (
-        <Alert severity="info" sx={{ borderRadius: 2, fontWeight: 500 }}>
-          No closed trades were recorded in week {currentWeek} ({formattedDateRange}). You can still set your focus rule and record reflection notes below.
+        <Alert
+          severity="info"
+          sx={{ borderRadius: 2.5, fontWeight: 500, alignItems: 'center' }}
+          action={
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={() => navigate('/reports')}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+              >
+                Import Trades (CSV / OCR)
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => navigate('/trades')}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+              >
+                Open Trade Ledger
+              </Button>
+            </Box>
+          }
+        >
+          <strong>No closed trades in {currentWeek} ({formattedDateRange}).</strong> Use the arrows above to browse a week with trades, or import/log trades to unlock automated discipline scoring, mistake leak costs, and AI Focus Rule synthesis. You can still set a Focus Rule below.
         </Alert>
       )}
 

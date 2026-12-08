@@ -31,6 +31,7 @@ import ShuffleRoundedIcon from '@mui/icons-material/ShuffleRounded';
 import { api } from '../../lib/api.js';
 import { useAccountScope } from '../../context/AccountScopeContext.js';
 import { toast } from '../../context/ToastContext.js';
+import { InlineAiQuickSetupCard } from '../onboarding/InlineAiQuickSetupCard.js';
 import { IAiCopilotMessage, IAiCopilotSuggestion } from '@tradevault/shared';
 
 export interface AiCopilotDrawerProps {
@@ -298,10 +299,14 @@ export function AiCopilotDrawer({ open, onClose, initialQuestion }: AiCopilotDra
             <Typography variant="h6" sx={{ fontWeight: 700, mb: 0.5 }}>
               Ask SetupMint Copilot
             </Typography>
-            <Typography variant="body2" sx={{ color: 'text.secondary', mb: 3, maxWidth: 380, mx: 'auto' }}>
+            <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2.5, maxWidth: 380, mx: 'auto' }}>
               Your conversational quant partner. Ask about your win rates, revenge-trading losses,
               strategy edges, or market leak diagnostics.
             </Typography>
+
+            <Box sx={{ mb: 2.5 }}>
+              <InlineAiQuickSetupCard compact />
+            </Box>
 
             {/* Contextual Suggestions */}
             {allSuggestions.length > 0 && (

@@ -74,6 +74,7 @@ export function DashboardPage() {
     openTradeModal?: () => void;
     openFeatureGuide?: () => void;
     openWelcomeWizard?: () => void;
+    openProductTour?: () => void;
   } | null>();
   const { openDrill } = useTradeDrilldown();
   const { startDate, endDate, preset } = useDateRange();
@@ -529,6 +530,7 @@ export function DashboardPage() {
         onOpenTradeModal={outletCtx?.openTradeModal}
         onOpenFeatureGuide={outletCtx?.openFeatureGuide}
         onOpenWelcomeWizard={outletCtx?.openWelcomeWizard}
+        onOpenProductTour={outletCtx?.openProductTour}
       />
 
       {/* KPI Stats Grid */}

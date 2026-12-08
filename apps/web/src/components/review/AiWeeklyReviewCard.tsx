@@ -18,6 +18,7 @@ import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 
 import { IAiWeeklySummary } from '@tradevault/shared';
+import { InlineAiQuickSetupCard } from '../onboarding/InlineAiQuickSetupCard.js';
 
 interface AiWeeklyReviewCardProps {
   summary: IAiWeeklySummary | null;
@@ -123,6 +124,9 @@ export function AiWeeklyReviewCard({
         >
           Generate AI Weekly Review
         </Button>
+        <Box sx={{ width: '100%' }}>
+          <InlineAiQuickSetupCard compact onConnected={onRefresh} />
+        </Box>
       </Card>
     );
   }

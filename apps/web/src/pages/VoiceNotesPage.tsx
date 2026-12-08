@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
@@ -44,6 +44,7 @@ import { VoiceRecorderButton } from '../components/voice/VoiceRecorderButton.js'
 const EMOTIONS = ['DISCIPLINED', 'CONFIDENT', 'CALM', 'FEARFUL', 'FRUSTRATED', 'GREEDY', 'TILTED'];
 
 export function VoiceNotesPage() {
+  const navigate = useNavigate();
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
   const queryClient = useQueryClient();
@@ -593,23 +594,42 @@ export function VoiceNotesPage() {
           <Typography variant="h6" sx={{ fontWeight: 800, mb: 0.5 }}>
             {hasFilters ? 'No voice notes match your filters' : 'Your Voice Vault is ready'}
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 480, mx: 'auto', mb: 2 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 520, mx: 'auto', mb: 2 }}>
             {hasFilters
               ? 'Try clearing one or more filters or expanding the date range.'
-              : 'Record a voice reflection directly from SetupMint or send a voice message to your Telegram bot — it will automatically appear here with playable audio and AI insights.'}
+              : 'Capture 30-second post-trade thoughts or end-of-day debriefs from your browser mic or Telegram (/eod). SetupMint transcribes your audio, extracts key mistakes & lessons, and auto-fills your Daily Journal.'}
           </Typography>
+          {!hasFilters && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 1, mb: 2.5 }}>
+              <Chip size="small" variant="outlined" label="1. Record via Mic or Telegram /eod" sx={{ fontWeight: 600 }} />
+              <Chip size="small" variant="outlined" label="2. AI Transcribes & Tags Lessons" sx={{ fontWeight: 600 }} />
+              <Chip size="small" variant="outlined" label="3. Auto-Fills Daily Journal & Weekly Reel" sx={{ fontWeight: 600 }} />
+            </Box>
+          )}
           {hasFilters ? (
             <Button variant="outlined" onClick={clearFilters}>
               Reset Filters
             </Button>
           ) : !caps.isArchived ? (
-            <VoiceRecorderButton
-              accountId={selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
-              allowTradePicker
-              recentTrades={recentTrades}
-              buttonLabel="Record First Voice Note"
-              onCreated={invalidateAll}
-            />
+            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 1.25 }}>
+              <VoiceRecorderButton
+                accountId={selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
+                allowTradePicker
+                recentTrades={recentTrades}
+                buttonLabel="Record First Voice Note"
+                onCreated={invalidateAll}
+              />
+              {!caps.isDemo && (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => navigate('/settings?tab=telegram')}
+                  sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2 }}
+                >
+                  Connect Telegram /eod
+                </Button>
+              )}
+            </Box>
           ) : null}
         </Card>
       ) : (

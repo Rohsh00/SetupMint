@@ -20,6 +20,13 @@ export interface User {
   patternDetectionSettings?: IPatternDetectionSettings;
   liveWatcherSettings?: ILiveWatcherSettings;
   preTradeChecklistSettings?: IPreTradeChecklistSettings;
+  aiSettings?: {
+    enabled?: boolean;
+    model?: string;
+    provider?: 'GEMINI' | 'OLLAMA' | 'LOCAL_OPENAI';
+    hasGeminiApiKey?: boolean;
+    geminiApiKey?: string;
+  };
   onboarding?: IUserOnboardingState;
 }
 

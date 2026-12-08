@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import Typography from '@mui/material/Typography';
@@ -60,6 +60,7 @@ import { VoiceNoteCard } from '../components/voice/VoiceNoteCard.js';
 import { VoiceRecorderButton } from '../components/voice/VoiceRecorderButton.js';
 
 export function JournalCalendarPage() {
+  const navigate = useNavigate();
   const { openDrill } = useTradeDrilldown();
   const { queryParams, isPropMode, scopeLabel, scopedAccounts, selectedAccountId: scopeAccountId, currency: scopeCurrency, activeAccount } = useAccountScope();
   const queryClient = useQueryClient();
@@ -786,6 +787,37 @@ export function JournalCalendarPage() {
           </Grid>
         </Grid>
       </Card>
+
+      {/* Guided Empty-Month Callout for New Traders */}
+      {days.length > 0 && days.every((d: any) => !d.tradesCount && !d.hasJournal) && (
+        <Alert
+          severity="info"
+          sx={{ borderRadius: 2.5, alignItems: 'center' }}
+          action={
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={() => navigate('/reports')}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+              >
+                Import Past Trades
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => navigate('/voice-notes')}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+              >
+                Open Voice Vault
+              </Button>
+            </Box>
+          }
+        >
+          <strong>How Journal Calendar works:</strong> Green/red daily P&amp;L heatmaps populate automatically as you log or import trades. Click <strong>any date cell</strong> below to write a daily reflection, paste chart screenshots (⌘V), or record an EOD voice brief.
+        </Alert>
+      )}
 
       {/* Calendar Grid Card with 8-Column Layout (7 Days + Weekly Summary) */}
       <Card sx={{ overflow: 'hidden' }}>

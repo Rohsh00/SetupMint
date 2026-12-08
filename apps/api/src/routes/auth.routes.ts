@@ -534,6 +534,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           preTradeChecklistSettings: PreTradeChecklistService.normalizeSettings((user as any).preTradeChecklistSettings),
           aiSettings: user.aiSettings ? {
             enabled: user.aiSettings.enabled ?? true,
+            provider: user.aiSettings.provider || 'GEMINI',
             model: user.aiSettings.model || 'gemini-3.5-flash-lite',
             autoAnalyzeTrades: user.aiSettings.autoAnalyzeTrades ?? true,
             autoApplyTradeDetails: user.aiSettings.autoApplyTradeDetails ?? false,
@@ -541,6 +542,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             geminiApiKey: meMaskedGeminiKey,
           } : {
             enabled: true,
+            provider: 'GEMINI',
             model: 'gemini-3.5-flash-lite',
             autoAnalyzeTrades: true,
             autoApplyTradeDetails: false,

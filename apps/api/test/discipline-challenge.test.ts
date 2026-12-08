@@ -128,7 +128,7 @@ describe('20-Trade Discipline Challenge & Guards API Integration Tests', () => {
       method: 'PATCH',
       url: `/api/v1/discipline-challenges/${challengeId}/prep`,
       headers: { cookie: userACookie },
-      payload: { key: 'PREDEFINED_PLAN', checked: true },
+      payload: { id: 'prep-plan', checked: true },
     });
     expect(oneRes.statusCode).toBe(200);
     expect(oneRes.json().data.prepCompletedCount).toBe(1);
@@ -361,5 +361,167 @@ describe('20-Trade Discipline Challenge & Guards API Integration Tests', () => {
     });
     expect(completeRes.statusCode).toBe(200);
     expect(completeRes.json().data.status).toBe('COMPLETED');
+  });
+
+  it('supports multi-account subset selection (Elefin + FYERS), custom rule/prep CRUD, pinning existing trades, and per-account analytics slicing', async () => {
+    const ts = Date.now();
+    // Create a second account (FYERS INR) for User A
+    const accB = await TradingAccount.create({
+      userId: new mongoose.Types.ObjectId(userAId),
+      broker: 'FYERS',
+      accountNumber: `FY_DISC_${ts}`,
+      name: 'User A FYERS INR',
+      initialBalance: mongoose.Types.Decimal128.fromString('200000.00'),
+      currentBalance: mongoose.Types.Decimal128.fromString('200000.00'),
+      baseCurrency: 'INR',
+      status: 'ACTIVE',
+    });
+    const accountBId = accB._id.toString();
+
+    // Create a historical FYERS trade BEFORE challenge creation so we can pin/attach it
+    const fyersTrade = await Trade.create({
+      userId: new mongoose.Types.ObjectId(userAId),
+      accountId: accB._id,
+      symbol: 'NIFTY',
+      assetClass: 'OPTIONS',
+      exchange: 'NSE',
+      marketSegment: 'NSE_FNO',
+      currency: 'INR',
+      direction: 'LONG',
+      status: 'CLOSED',
+      tradeDate: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+      entryTime: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+      exitTime: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 + 30 * 60 * 1000),
+      executionMode: 'SIMPLE',
+      simpleExecution: { entryPrice: 120, exitPrice: 180, quantity: 50 },
+      risk: {
+        plannedEntryPrice: 120,
+        initialStopLoss: 100,
+        plannedTarget: 180,
+        plannedRiskAmount: 1000,
+        riskPercentage: 0.5,
+      },
+      psychology: {
+        emotionBefore: 'CALM',
+        disciplineScore: 5,
+        checklistCompleted: true,
+        rulesFollowed: true,
+        mistakes: [],
+      },
+      review: { isReviewed: true, reviewedAt: new Date() },
+      calculated: {
+        grossPnL: 3000,
+        totalCosts: 50,
+        netPnL: 2950,
+        outcome: 'WIN',
+        realizedRMultiple: 2.95,
+        closedQuantity: 50,
+        openQuantity: 0,
+        averageEntryPrice: 120,
+        averageExitPrice: 180,
+      },
+    });
+
+    // Create a custom MULTI-ACCOUNT challenge with BLANK template (zero hardcoded rules!)
+    const multiRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/discipline-challenges',
+      headers: { cookie: userACookie },
+      payload: {
+        title: 'Elefin + FYERS Custom Multi-Account Block',
+        templateKey: 'BLANK',
+        targetTrades: 15,
+        accountMode: 'MULTI',
+        accountIds: [accountAId, accountBId],
+        startImmediately: true,
+        startedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      },
+    });
+    expect(multiRes.statusCode).toBe(201);
+    const multiChallenge = multiRes.json().data;
+    expect(multiChallenge.accountMode).toBe('MULTI');
+    expect(multiChallenge.accountIds).toHaveLength(2);
+    expect(multiChallenge.rules).toHaveLength(0);
+    expect(multiChallenge.prepChecklist).toHaveLength(0);
+
+    // Add custom rules (1 parametric MIN_RISK_REWARD + 1 MANUAL custom rule)
+    const rulesRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/discipline-challenges/${multiChallenge.id}/rules`,
+      headers: { cookie: userACookie },
+      payload: {
+        rules: [
+          {
+            id: 'my-min-rr',
+            label: 'Only take 1:2+ setups',
+            category: 'PLAN',
+            severity: 'CRITICAL',
+            active: true,
+            evaluatorType: 'MIN_RISK_REWARD',
+            params: { minRR: 2.0 },
+          },
+          {
+            id: 'my-custom-rule',
+            label: 'No trading first 15 mins',
+            category: 'CUSTOM',
+            severity: 'STANDARD',
+            active: true,
+            evaluatorType: 'MANUAL',
+            params: { defaultPending: false },
+          },
+        ],
+      },
+    });
+    expect(rulesRes.statusCode).toBe(200);
+    expect(rulesRes.json().data.rules).toHaveLength(2);
+
+    // Add custom prep items
+    const prepRes = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/discipline-challenges/${multiChallenge.id}/prep-list`,
+      headers: { cookie: userACookie },
+      payload: {
+        prepChecklist: [
+          { id: 'p1', label: 'Check Gold & NIFTY HTF levels', checked: true },
+        ],
+      },
+    });
+    expect(prepRes.statusCode).toBe(200);
+    expect(prepRes.json().data.prepChecklist).toHaveLength(1);
+
+    // Pin the historical FYERS trade into this multi-account challenge
+    const attachRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/discipline-challenges/${multiChallenge.id}/trades`,
+      headers: { cookie: userACookie },
+      payload: { addTradeIds: [fyersTrade._id.toString()] },
+    });
+    expect(attachRes.statusCode).toBe(200);
+    const attached = attachRes.json().data;
+    // Should now include trades from BOTH Elefin (USD) and FYERS (INR)!
+    expect(attached.analytics.byAccount).toHaveLength(2);
+    expect(attached.analytics.equityAndRCurve.length).toBeGreaterThanOrEqual(3);
+
+    // Slice dynamically by single account (FYERS only)
+    const fyersSliceRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/discipline-challenges/${multiChallenge.id}?filterAccountId=${accountBId}`,
+      headers: { cookie: userACookie },
+    });
+    expect(fyersSliceRes.statusCode).toBe(200);
+    const sliced = fyersSliceRes.json().data;
+    expect(sliced.slots).toHaveLength(1);
+    expect(sliced.slots[0].symbol).toBe('NIFTY');
+    expect(sliced.analytics.byAccount).toHaveLength(1);
+    expect(sliced.analytics.byAccount[0].currency).toBe('INR');
+
+    // Cycle-over-cycle progression analytics should return both cycles
+    const cycleRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/discipline-challenges/analytics/cycles',
+      headers: { cookie: userACookie },
+    });
+    expect(cycleRes.statusCode).toBe(200);
+    expect(cycleRes.json().data.length).toBeGreaterThanOrEqual(2);
   });
 });

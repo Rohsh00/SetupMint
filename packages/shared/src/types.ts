@@ -3928,6 +3928,8 @@ export interface IPreTradeChecklistSettings {
   telegramGateEnabled: boolean;
   requireOverrideReason: boolean;
   minRiskRewardDefault: number;
+  postProfitCooldownMinutes?: number;
+  maxDailyWinsBeforePause?: number;
   autoGuards: IPreTradeChecklistAutoGuardConfig;
   globalRules: IPreTradeChecklistRule[];
 }
@@ -3937,6 +3939,8 @@ export const DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS: IPreTradeChecklistSettings = 
   telegramGateEnabled: false,
   requireOverrideReason: true,
   minRiskRewardDefault: 1.5,
+  postProfitCooldownMinutes: 15,
+  maxDailyWinsBeforePause: 3,
   autoGuards: {
     checkDailyLoss: true,
     checkMaxTrades: true,
@@ -4332,83 +4336,426 @@ export interface IPreTradeChecklistEvaluateResult {
 }
 
 // ============================================================================
-// 20-TRADE CHALLENGE & DISCIPLINE TRACKER TYPES
+// CUSTOMIZABLE DISCIPLINE CHALLENGE & ANALYTICS TYPES (MULTI-ACCOUNT)
 // ============================================================================
 
 export type DisciplineChallengeStatus = 'PREPARING' | 'ACTIVE' | 'COMPLETED' | 'ARCHIVED';
 
-export type DisciplineRuleKey =
+export type DisciplineAccountMode = 'ALL' | 'SINGLE' | 'MULTI';
+
+export type DisciplineRuleCategory =
+  | 'PLAN'
+  | 'RISK'
+  | 'PSYCHOLOGY'
+  | 'EXECUTION'
+  | 'REVIEW'
+  | 'CUSTOM';
+
+export type DisciplineRuleSeverity = 'CRITICAL' | 'STANDARD';
+
+export type DisciplineEvaluatorType =
   | 'PREDEFINED_PLAN'
-  | 'POSITION_SIZE_CALCULATED'
+  | 'POSITION_SIZE_CAP'
   | 'NO_POST_LOSS_RISK_INCREASE'
-  | 'NO_CHASING_MISSED_SETUPS'
+  | 'NO_CHASING_ENTRY'
+  | 'MAX_DAILY_TRADES'
   | 'NO_POST_PROFIT_OVERTRADING'
-  | 'EMOTIONAL_STATE_RECORDED'
-  | 'TRADE_REVIEWED';
+  | 'MIN_RISK_REWARD'
+  | 'PRETRADE_CHECKLIST_CLEARED'
+  | 'EMOTIONAL_STATE_LOGGED'
+  | 'TRADE_REVIEWED'
+  | 'MANUAL';
+
+/** @deprecated Kept for backward compatibility; custom challenges accept any rule ID string */
+export type DisciplineRuleKey = string;
 
 export type DisciplineRuleStatus = 'PASS' | 'FAIL' | 'PENDING';
 
 export type DisciplineTradeProcessStatus = 'CLEAN' | 'PENDING_REVIEW' | 'PARTIAL' | 'BROKEN';
 
-export interface IDisciplineRuleDefinition {
-  key: DisciplineRuleKey;
-  label: string;
-  description: string;
-  category: 'PLAN' | 'RISK' | 'PSYCHOLOGY' | 'REVIEW';
+export interface IDisciplineRuleParams {
+  // PREDEFINED_PLAN
+  requireStopLoss?: boolean;
+  requireTarget?: boolean;
+  disallowWidenedStop?: boolean;
+  // POSITION_SIZE_CAP
+  maxRiskPercent?: number;
+  requireRiskCalc?: boolean;
+  maxQtyTolerancePercent?: number;
+  // NO_POST_LOSS_RISK_INCREASE
+  maxRiskMultiplier?: number;
+  checkRevengeFlag?: boolean;
+  // NO_CHASING_ENTRY
+  maxChaseR?: number;
+  maxChasePercent?: number;
+  checkFomoTags?: boolean;
+  // MAX_DAILY_TRADES
+  maxDailyTrades?: number;
+  // NO_POST_PROFIT_OVERTRADING
+  postProfitCooldownMinutes?: number;
+  maxDailyWinsBeforePause?: number;
+  checkEuphoriaEmotions?: boolean;
+  maxPostWinSizeMultiplier?: number;
+  // MIN_RISK_REWARD
+  minRR?: number;
+  // PRETRADE_CHECKLIST_CLEARED
+  minScorePercent?: number;
+  disallowOverride?: boolean;
+  // EMOTIONAL_STATE_LOGGED
+  requireBefore?: boolean;
+  requireAfter?: boolean;
+  // TRADE_REVIEWED
+  requireExplicitSignOff?: boolean;
+  requireLesson?: boolean;
+  // MANUAL
+  defaultPending?: boolean;
 }
 
-export const DEFAULT_DISCIPLINE_CHALLENGE_RULES: IDisciplineRuleDefinition[] = [
+export interface IDisciplineCustomRule {
+  id: string;
+  label: string;
+  description?: string;
+  category: DisciplineRuleCategory;
+  severity: DisciplineRuleSeverity;
+  active: boolean;
+  evaluatorType: DisciplineEvaluatorType;
+  params?: IDisciplineRuleParams;
+}
+
+export interface IDisciplineEvaluatorCatalogItem {
+  type: DisciplineEvaluatorType;
+  label: string;
+  description: string;
+  defaultCategory: DisciplineRuleCategory;
+  defaultParams: IDisciplineRuleParams;
+}
+
+export const DISCIPLINE_EVALUATOR_CATALOG: IDisciplineEvaluatorCatalogItem[] = [
   {
-    key: 'PREDEFINED_PLAN',
-    label: 'Predefined entry, SL and exit plan',
-    description: 'Entry trigger, hard initial Stop Loss, and exit target are defined before execution and SL is never widened.',
-    category: 'PLAN',
+    type: 'PREDEFINED_PLAN',
+    label: 'Predefined Entry, SL & Exit Plan',
+    description: 'Verifies initial Stop Loss, optional Target plan, and zero widened-SL events.',
+    defaultCategory: 'PLAN',
+    defaultParams: { requireStopLoss: true, requireTarget: true, disallowWidenedStop: true },
   },
   {
-    key: 'POSITION_SIZE_CALCULATED',
-    label: 'Position size calculated before entry',
-    description: 'Quantity is computed from your risk budget before entry and stays within your max risk % cap.',
-    category: 'RISK',
+    type: 'POSITION_SIZE_CAP',
+    label: 'Position Size & Max Risk % Cap',
+    description: 'Verifies risk budget was calculated before entry and stays within your max risk % cap.',
+    defaultCategory: 'RISK',
+    defaultParams: { maxRiskPercent: 1.0, requireRiskCalc: true, maxQtyTolerancePercent: 5 },
   },
   {
-    key: 'NO_POST_LOSS_RISK_INCREASE',
-    label: 'No increasing risk after losses',
-    description: 'After any losing trade, the next trade keeps risk amount and size at or below the previous trade (no revenge sizing).',
-    category: 'RISK',
+    type: 'NO_POST_LOSS_RISK_INCREASE',
+    label: 'No Increasing Risk After Losses',
+    description: 'Checks that risk/size never escalates above the previous losing trade.',
+    defaultCategory: 'RISK',
+    defaultParams: { maxRiskMultiplier: 1.05, checkRevengeFlag: true },
   },
   {
-    key: 'NO_CHASING_MISSED_SETUPS',
-    label: 'No chasing missed setups',
-    description: 'Wait for your planned zone with zero FOMO, late chase entries, or impulse entries after a move already left.',
-    category: 'PSYCHOLOGY',
+    type: 'NO_CHASING_ENTRY',
+    label: 'No Chasing Missed Setups / FOMO',
+    description: 'Flags FOMO/chase tags, FOMO emotion, or adverse entry drift beyond planned zone.',
+    defaultCategory: 'PSYCHOLOGY',
+    defaultParams: { maxChaseR: 0.35, maxChasePercent: 1.0, checkFomoTags: true },
   },
   {
-    key: 'NO_POST_PROFIT_OVERTRADING',
-    label: 'No emotional overtrading after profits',
-    description: 'Stay within your daily trade cap and respect a post-win cooldown so euphoria never hands back profits.',
-    category: 'PSYCHOLOGY',
+    type: 'MAX_DAILY_TRADES',
+    label: 'Max Daily Trades Cap',
+    description: 'Enforces a hard daily cap on total trades taken in a single calendar day.',
+    defaultCategory: 'EXECUTION',
+    defaultParams: { maxDailyTrades: 3 },
   },
   {
-    key: 'EMOTIONAL_STATE_RECORDED',
-    label: 'Record emotional state in SetupMint',
-    description: 'Log your honest emotional state before and/or after every trade inside SetupMint.',
-    category: 'PSYCHOLOGY',
+    type: 'NO_POST_PROFIT_OVERTRADING',
+    label: 'No Emotional Overtrading After Profits',
+    description: 'Enforces post-win cooldown, max daily wins pause, and euphoric re-entry detection.',
+    defaultCategory: 'PSYCHOLOGY',
+    defaultParams: {
+      postProfitCooldownMinutes: 15,
+      maxDailyWinsBeforePause: 3,
+      checkEuphoriaEmotions: true,
+      maxPostWinSizeMultiplier: 1.15,
+    },
   },
   {
-    key: 'TRADE_REVIEWED',
-    label: 'Review every completed trade',
-    description: 'Complete a post-trade review (lesson, emotion/notes, and explicit Reviewed sign-off) for every closed trade.',
-    category: 'REVIEW',
+    type: 'MIN_RISK_REWARD',
+    label: 'Minimum Planned Risk-to-Reward (R:R)',
+    description: 'Verifies planned Target vs. initial SL meets your minimum R:R ratio.',
+    defaultCategory: 'PLAN',
+    defaultParams: { minRR: 1.5 },
+  },
+  {
+    type: 'PRETRADE_CHECKLIST_CLEARED',
+    label: 'Pre-Trade Checklist Cleared',
+    description: 'Verifies SetupMint Pre-Trade Checklist was completed above your threshold without override.',
+    defaultCategory: 'EXECUTION',
+    defaultParams: { minScorePercent: 100, disallowOverride: true },
+  },
+  {
+    type: 'EMOTIONAL_STATE_LOGGED',
+    label: 'Emotional State Recorded',
+    description: 'Checks that emotional state is recorded in SetupMint before and/or after the trade.',
+    defaultCategory: 'PSYCHOLOGY',
+    defaultParams: { requireBefore: false, requireAfter: false },
+  },
+  {
+    type: 'TRADE_REVIEWED',
+    label: 'Post-Trade Review Completed',
+    description: 'Tracks explicit post-trade review sign-off and/or written lesson learned.',
+    defaultCategory: 'REVIEW',
+    defaultParams: { requireExplicitSignOff: true, requireLesson: false },
+  },
+  {
+    type: 'MANUAL',
+    label: 'Custom Personal Rule (Self-Audit)',
+    description: 'Any custom rule you define in your own words and grade Pass/Fail per trade.',
+    defaultCategory: 'CUSTOM',
+    defaultParams: { defaultPending: false },
   },
 ];
 
 export interface IDisciplinePrepItem {
-  key: DisciplineRuleKey;
+  id: string;
+  key?: string;
   label: string;
-  description: string;
+  description?: string;
   checked: boolean;
   checkedAt?: string;
 }
+
+export type DisciplineChallengeTemplateKey = 'CLASSIC_20_TRADE' | 'PROP_SURVIVAL' | 'BLANK';
+
+export interface IDisciplineChallengeTemplate {
+  key: DisciplineChallengeTemplateKey;
+  label: string;
+  description: string;
+  defaultTargetTrades: number | null;
+  rules: IDisciplineCustomRule[];
+  prepChecklist: Array<{ id: string; label: string; description: string }>;
+}
+
+export const DISCIPLINE_CHALLENGE_TEMPLATES: Record<
+  DisciplineChallengeTemplateKey,
+  IDisciplineChallengeTemplate
+> = {
+  CLASSIC_20_TRADE: {
+    key: 'CLASSIC_20_TRADE',
+    label: '20-Trade Classic Discipline (7 Rules)',
+    description: 'Editable 7-rule process framework covering plan, sizing, post-loss lock, no chasing, post-profit pacing, emotion & review.',
+    defaultTargetTrades: 20,
+    rules: [
+      {
+        id: 'PREDEFINED_PLAN',
+        label: 'Predefined entry, SL and exit plan',
+        description: 'Entry trigger, hard initial Stop Loss, and exit target defined before execution; SL never widened.',
+        category: 'PLAN',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'PREDEFINED_PLAN',
+        params: { requireStopLoss: true, requireTarget: true, disallowWidenedStop: true },
+      },
+      {
+        id: 'POSITION_SIZE_CALCULATED',
+        label: 'Position size calculated before entry',
+        description: 'Quantity computed from risk budget before entry and kept within max risk % cap.',
+        category: 'RISK',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'POSITION_SIZE_CAP',
+        params: { maxRiskPercent: 1.0, requireRiskCalc: true, maxQtyTolerancePercent: 5 },
+      },
+      {
+        id: 'NO_POST_LOSS_RISK_INCREASE',
+        label: 'No increasing risk after losses',
+        description: 'After any losing trade, keep next trade risk/size at or below the prior loss.',
+        category: 'RISK',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'NO_POST_LOSS_RISK_INCREASE',
+        params: { maxRiskMultiplier: 1.05, checkRevengeFlag: true },
+      },
+      {
+        id: 'NO_CHASING_MISSED_SETUPS',
+        label: 'No chasing missed setups',
+        description: 'Wait for your planned zone with zero FOMO, late chase entries, or impulse spikes.',
+        category: 'PSYCHOLOGY',
+        severity: 'STANDARD',
+        active: true,
+        evaluatorType: 'NO_CHASING_ENTRY',
+        params: { maxChaseR: 0.35, maxChasePercent: 1.0, checkFomoTags: true },
+      },
+      {
+        id: 'NO_POST_PROFIT_OVERTRADING',
+        label: 'No emotional overtrading after profits',
+        description: 'Respect daily trade cap & post-win cooldown so euphoria never gives back profits.',
+        category: 'PSYCHOLOGY',
+        severity: 'STANDARD',
+        active: true,
+        evaluatorType: 'NO_POST_PROFIT_OVERTRADING',
+        params: {
+          maxDailyTrades: 3,
+          postProfitCooldownMinutes: 15,
+          maxDailyWinsBeforePause: 3,
+          checkEuphoriaEmotions: true,
+          maxPostWinSizeMultiplier: 1.15,
+        },
+      },
+      {
+        id: 'EMOTIONAL_STATE_RECORDED',
+        label: 'Record emotional state in SetupMint',
+        description: 'Log your honest emotional state before and/or after every trade in SetupMint.',
+        category: 'PSYCHOLOGY',
+        severity: 'STANDARD',
+        active: true,
+        evaluatorType: 'EMOTIONAL_STATE_LOGGED',
+        params: { requireBefore: false, requireAfter: false },
+      },
+      {
+        id: 'TRADE_REVIEWED',
+        label: 'Review every completed trade',
+        description: 'Complete a post-trade review and explicit Reviewed sign-off for every closed trade.',
+        category: 'REVIEW',
+        severity: 'STANDARD',
+        active: true,
+        evaluatorType: 'TRADE_REVIEWED',
+        params: { requireExplicitSignOff: true, requireLesson: false },
+      },
+    ],
+    prepChecklist: [
+      {
+        id: 'prep-plan',
+        label: 'Predefined entry, SL and exit plan',
+        description: 'Commit to never clicking buy/sell without a hard stop and planned exit target.',
+      },
+      {
+        id: 'prep-size',
+        label: 'Position size calculated before entry',
+        description: 'Use the Risk Calculator before entry to lock lot size inside risk cap.',
+      },
+      {
+        id: 'prep-post-loss',
+        label: 'No increasing risk after losses',
+        description: 'Zero martingale or revenge sizing after red trades.',
+      },
+      {
+        id: 'prep-no-chase',
+        label: 'No chasing missed setups',
+        description: 'Let missed moves go — another A+ setup will always come.',
+      },
+      {
+        id: 'prep-post-profit',
+        label: 'No emotional overtrading after profits',
+        description: 'Protect green sessions with cooldowns and daily trade limits.',
+      },
+      {
+        id: 'prep-emotion',
+        label: 'Record emotional state in SetupMint',
+        description: 'Tag your honest emotional state before/after every execution.',
+      },
+      {
+        id: 'prep-review',
+        label: 'Review every completed trade',
+        description: 'Sign off every closed trade with a lesson before moving on.',
+      },
+    ],
+  },
+  PROP_SURVIVAL: {
+    key: 'PROP_SURVIVAL',
+    label: 'Prop Firm Survival Block',
+    description: 'Strict drawdown, R:R, checklist gate, and anti-tilt rules built for funded accounts.',
+    defaultTargetTrades: 20,
+    rules: [
+      {
+        id: 'prop-hard-sl-target',
+        label: 'Hard SL & minimum 1:2 R:R defined before entry',
+        description: 'Mandatory initial SL, exit target, and zero stop widening.',
+        category: 'PLAN',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'PREDEFINED_PLAN',
+        params: { requireStopLoss: true, requireTarget: true, disallowWidenedStop: true },
+      },
+      {
+        id: 'prop-min-rr',
+        label: 'Planned R:R at least 1:2',
+        description: 'Reject low-asymmetry entries below 1:2 R:R.',
+        category: 'PLAN',
+        severity: 'STANDARD',
+        active: true,
+        evaluatorType: 'MIN_RISK_REWARD',
+        params: { minRR: 2.0 },
+      },
+      {
+        id: 'prop-risk-half-pct',
+        label: 'Max 0.5% risk per trade',
+        description: 'Conservative prop risk cap to protect daily & max drawdown.',
+        category: 'RISK',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'POSITION_SIZE_CAP',
+        params: { maxRiskPercent: 0.5, requireRiskCalc: true, maxQtyTolerancePercent: 5 },
+      },
+      {
+        id: 'prop-no-post-loss-bump',
+        label: 'Zero risk escalation after losses',
+        description: 'Hold or halve risk after any losing trade.',
+        category: 'RISK',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'NO_POST_LOSS_RISK_INCREASE',
+        params: { maxRiskMultiplier: 1.0, checkRevengeFlag: true },
+      },
+      {
+        id: 'prop-daily-cap-2',
+        label: 'Maximum 2 trades per day',
+        description: 'Wait only for A+ killzone setups.',
+        category: 'EXECUTION',
+        severity: 'CRITICAL',
+        active: true,
+        evaluatorType: 'MAX_DAILY_TRADES',
+        params: { maxDailyTrades: 2 },
+      },
+      {
+        id: 'prop-checklist-100',
+        label: 'Pre-Trade Checklist 100% cleared (no override)',
+        description: 'Every prop order must clear the pre-trade execution gate.',
+        category: 'EXECUTION',
+        severity: 'STANDARD',
+        active: true,
+        evaluatorType: 'PRETRADE_CHECKLIST_CLEARED',
+        params: { minScorePercent: 100, disallowOverride: true },
+      },
+    ],
+    prepChecklist: [
+      {
+        id: 'prep-prop-dd',
+        label: 'Daily & max drawdown buffers verified',
+        description: 'Confirm risk per trade leaves ≥ 4R buffer inside daily drawdown limit.',
+      },
+      {
+        id: 'prep-prop-news',
+        label: 'Red-folder macro news blackout checked',
+        description: 'Verify no restricted news windows before entering.',
+      },
+      {
+        id: 'prep-prop-review',
+        label: 'Every trade journaled & reviewed at EOD',
+        description: 'Log screenshots, emotions, and lessons before next session.',
+      },
+    ],
+  },
+  BLANK: {
+    key: 'BLANK',
+    label: 'Blank Custom Challenge',
+    description: 'Start from an empty canvas and add only your own custom rules and prep items.',
+    defaultTargetTrades: 20,
+    rules: [],
+    prepChecklist: [],
+  },
+};
+
+export const DEFAULT_DISCIPLINE_CHALLENGE_RULES = DISCIPLINE_CHALLENGE_TEMPLATES.CLASSIC_20_TRADE.rules;
 
 export interface IDisciplineChallengeConfig {
   maxRiskPerTradePercent: number;
@@ -4430,17 +4777,26 @@ export const DEFAULT_DISCIPLINE_CHALLENGE_CONFIG: IDisciplineChallengeConfig = {
   requireExplicitReview: true,
 };
 
+export interface IDisciplineChallengeScopeFilters {
+  symbols?: string[];
+  strategyIds?: string[];
+  sessions?: string[];
+}
+
 export interface IDisciplineRuleOverride {
   tradeId: string;
-  ruleKey: DisciplineRuleKey;
+  ruleKey: string;
   status: 'PASS' | 'FAIL';
   note?: string;
   updatedAt: string;
 }
 
 export interface IDisciplineRuleResult {
-  key: DisciplineRuleKey;
+  key: string;
   label: string;
+  category: DisciplineRuleCategory;
+  severity: DisciplineRuleSeverity;
+  evaluatorType: DisciplineEvaluatorType;
   status: DisciplineRuleStatus;
   autoDetected: boolean;
   reason: string;
@@ -4451,8 +4807,14 @@ export interface IDisciplineRuleResult {
 export interface IDisciplineTradeSlot {
   slotNumber: number;
   tradeId: string;
+  accountId: string;
+  accountName: string;
+  broker?: string;
   symbol: string;
   direction: 'LONG' | 'SHORT';
+  strategyId?: string;
+  strategyName?: string;
+  session?: string;
   tradeDate: string;
   entryTime: string;
   exitTime?: string;
@@ -4471,6 +4833,7 @@ export interface IDisciplineTradeSlot {
   lessonsLearned?: string;
   isReviewed: boolean;
   reviewedAt?: string;
+  isPinned?: boolean;
   processStatus: DisciplineTradeProcessStatus;
   passedRulesCount: number;
   failedRulesCount: number;
@@ -4480,15 +4843,28 @@ export interface IDisciplineTradeSlot {
   ruleResults: IDisciplineRuleResult[];
 }
 
+export interface IDisciplineCurrencyBucket {
+  currency: string;
+  count: number;
+  netPnL: number;
+  avgPnL: number;
+}
+
 export interface IDisciplineRuleAdherenceSummary {
-  key: DisciplineRuleKey;
+  key: string;
   label: string;
-  category: 'PLAN' | 'RISK' | 'PSYCHOLOGY' | 'REVIEW';
+  category: DisciplineRuleCategory;
+  severity: DisciplineRuleSeverity;
+  evaluatorType: DisciplineEvaluatorType;
   passed: number;
   failed: number;
   pending: number;
   totalEvaluated: number;
   adherencePercent: number;
+  winRateWhenFollowed: number;
+  winRateWhenBroken: number;
+  totalRWhenBroken: number;
+  byCurrencyPnLWhenBroken: IDisciplineCurrencyBucket[];
 }
 
 export interface IDisciplineCurrencyComparison {
@@ -4521,10 +4897,116 @@ export interface IDisciplineProcessOutcomeMatrix {
   indisciplinedBreakeven: number;
 }
 
+export interface IDisciplineEquityPoint {
+  slotNumber: number;
+  tradeId: string;
+  symbol: string;
+  accountId: string;
+  accountName: string;
+  date: string;
+  outcome: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'OPEN';
+  processStatus: DisciplineTradeProcessStatus;
+  isDisciplined: boolean;
+  realizedR: number;
+  cumulativeR: number;
+  disciplinedCumulativeR: number;
+  scorePercent: number;
+  netPnL: number;
+  currency: string;
+}
+
+export interface IDisciplineAccountBreakdown {
+  accountId: string;
+  accountName: string;
+  broker?: string;
+  currency: string;
+  tradeCount: number;
+  openCount: number;
+  cleanCount: number;
+  pendingCount: number;
+  brokenCount: number;
+  cleanRate: number;
+  avgDisciplineScore: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  winRate: number;
+  netPnL: number;
+  avgPnL: number;
+  profitFactor: number;
+  totalR: number;
+  avgR: number;
+  expectancyR: number;
+}
+
+export interface IDisciplineFatigueSegment {
+  label: string;
+  fromSlot: number;
+  toSlot: number;
+  count: number;
+  avgDisciplineScore: number;
+  cleanRate: number;
+  winRate: number;
+  totalR: number;
+}
+
+export interface IDisciplineEmotionBreakdown {
+  emotion: string;
+  count: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  avgR: number;
+  ruleBreakRate: number;
+  avgDisciplineScore: number;
+  byCurrencyPnL: IDisciplineCurrencyBucket[];
+}
+
+export interface IDisciplineDimensionBreakdown {
+  key: string;
+  label: string;
+  count: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  avgDisciplineScore: number;
+  cleanRate: number;
+  totalR: number;
+  avgR: number;
+  byCurrencyPnL: IDisciplineCurrencyBucket[];
+}
+
+export interface IDisciplineExcursionSummary {
+  trackedCount: number;
+  avgMfeR: number;
+  avgMaeR: number;
+  avgExitEfficiencyPercent: number;
+  roundTripGivebackCount: number;
+}
+
+export interface IDisciplineChallengeAnalytics {
+  totalR: number;
+  disciplinedTotalR: number;
+  indisciplinedTotalR: number;
+  rSavedByDiscipline: number;
+  overallWinRate: number;
+  cleanWinRate: number;
+  brokenWinRate: number;
+  avgR: number;
+  equityAndRCurve: IDisciplineEquityPoint[];
+  byAccount: IDisciplineAccountBreakdown[];
+  fatigueSegments: IDisciplineFatigueSegment[];
+  byEmotion: IDisciplineEmotionBreakdown[];
+  bySymbol: IDisciplineDimensionBreakdown[];
+  byStrategy: IDisciplineDimensionBreakdown[];
+  bySession: IDisciplineDimensionBreakdown[];
+  excursionSummary: IDisciplineExcursionSummary;
+}
+
 export interface IDisciplineChallengeMetrics {
   completedTradesCount: number;
   openTradesCount: number;
-  targetTradesCount: number;
+  targetTradesCount: number | null;
   progressPercent: number;
   cleanTradesCount: number;
   pendingReviewCount: number;
@@ -4536,7 +5018,7 @@ export interface IDisciplineChallengeMetrics {
   bestCleanStreak: number;
   ruleAdherence: IDisciplineRuleAdherenceSummary[];
   weakestRule?: {
-    key: DisciplineRuleKey;
+    key: string;
     label: string;
     failCount: number;
     adherencePercent: number;
@@ -4545,15 +5027,31 @@ export interface IDisciplineChallengeMetrics {
   processVsOutcomeMatrix: IDisciplineProcessOutcomeMatrix;
 }
 
+export interface IDisciplineAccountRef {
+  id: string;
+  name: string;
+  broker?: string;
+  baseCurrency: string;
+  accountType?: string;
+}
+
 export interface IDisciplineChallenge {
   id: string;
   title: string;
   cycleNumber: number;
   status: DisciplineChallengeStatus;
+  accountMode: DisciplineAccountMode;
   accountScope: string;
   accountId?: string;
+  accountIds: string[];
+  accounts: IDisciplineAccountRef[];
   accountName?: string;
-  targetTrades: number;
+  excludeDemoAccounts: boolean;
+  filters: IDisciplineChallengeScopeFilters;
+  includedTradeIds: string[];
+  excludedTradeIds: string[];
+  targetTrades: number | null;
+  rules: IDisciplineCustomRule[];
   prepChecklist: IDisciplinePrepItem[];
   prepCompletedCount: number;
   prepTotalCount: number;
@@ -4565,8 +5063,10 @@ export interface IDisciplineChallenge {
   nextCycleFocusRule?: string;
   createdAt: string;
   updatedAt: string;
+  activeAccountFilterId?: string;
   slots: IDisciplineTradeSlot[];
   metrics: IDisciplineChallengeMetrics;
+  analytics: IDisciplineChallengeAnalytics;
 }
 
 export interface IDisciplineChallengeListItem {
@@ -4574,15 +5074,21 @@ export interface IDisciplineChallengeListItem {
   title: string;
   cycleNumber: number;
   status: DisciplineChallengeStatus;
+  accountMode: DisciplineAccountMode;
   accountScope: string;
   accountId?: string;
+  accountIds: string[];
+  accountNames: string[];
   accountName?: string;
-  targetTrades: number;
+  targetTrades: number | null;
+  rulesCount: number;
   prepCompletedCount: number;
   prepTotalCount: number;
   completedTradesCount: number;
   cleanTradesCount: number;
+  cleanExecutionRate: number;
   overallDisciplineScore: number;
+  totalR: number;
   startedAt?: string;
   completedAt?: string;
   createdAt: string;

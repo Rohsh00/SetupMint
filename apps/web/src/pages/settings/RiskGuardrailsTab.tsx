@@ -579,24 +579,54 @@ export function RiskGuardrailsTab({
 
           {/* Auto-Verified System Guards Toggles */}
           <Box>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
                 Auto-Verified System Guards (Evaluated Automatically)
               </Typography>
-              <TextField
-                size="small"
-                type="number"
-                label="Default Min R:R"
-                value={preTradeChecklistSettings.minRiskRewardDefault}
-                onChange={(e) =>
-                  setPreTradeChecklistSettings((prev) => ({
-                    ...prev,
-                    minRiskRewardDefault: Math.max(0.5, Number(e.target.value) || 1.5),
-                  }))
-                }
-                slotProps={{ htmlInput: { step: '0.1', min: '0.5', max: '10' } }}
-                sx={{ width: 150 }}
-              />
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Default Min R:R"
+                  value={preTradeChecklistSettings.minRiskRewardDefault}
+                  onChange={(e) =>
+                    setPreTradeChecklistSettings((prev) => ({
+                      ...prev,
+                      minRiskRewardDefault: Math.max(0.5, Number(e.target.value) || 1.5),
+                    }))
+                  }
+                  slotProps={{ htmlInput: { step: '0.1', min: '0.5', max: '10' } }}
+                  sx={{ width: 135 }}
+                />
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Win Cooldown (m)"
+                  value={preTradeChecklistSettings.postProfitCooldownMinutes ?? 15}
+                  onChange={(e) =>
+                    setPreTradeChecklistSettings((prev) => ({
+                      ...prev,
+                      postProfitCooldownMinutes: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  slotProps={{ htmlInput: { step: '5', min: '0', max: '240' } }}
+                  sx={{ width: 145 }}
+                />
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Wins Before Pause"
+                  value={preTradeChecklistSettings.maxDailyWinsBeforePause ?? 3}
+                  onChange={(e) =>
+                    setPreTradeChecklistSettings((prev) => ({
+                      ...prev,
+                      maxDailyWinsBeforePause: Math.max(1, Number(e.target.value) || 3),
+                    }))
+                  }
+                  slotProps={{ htmlInput: { min: '1', max: '20' } }}
+                  sx={{ width: 145 }}
+                />
+              </Box>
             </Box>
 
             <Grid container spacing={1}>

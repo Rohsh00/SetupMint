@@ -84,7 +84,7 @@ Trading Vault/
 - `/journal` — Monthly P&L Calendar Heatmap & Daily Reflection (`JournalCalendarPage`)
 - `/voice-notes` — Centralized Voice Vault Hub (`/api/v1/voice-notes`, audio playback reel, AI transcripts, trade linking, web mic recording & `🌙 EOD_BRIEF` End-of-Day Closing Briefs with `/eod` Telegram prompt & Daily Journal auto-fill) (`VoiceNotesPage`)
 - `/review/weekly` — Synthesized Weekly Review, Focus Rule Adherence, AI 1-Click Autofill & Weekly Voice Reel (`WeeklyReviewPage`)
-- `/challenge` — **20-Trade Challenge — Discipline Tracker** (`0/7` Preparation Checklist, 20-Trade Process Scorecard Grid, 7-rule auto-grading, Process vs. Outcome Matrix, per-currency Cost of Indiscipline, & quick trade review sign-off) (`DisciplineChallengePage`)
+- `/challenge` — **Customizable Multi-Account Discipline Challenge & Analytics** (single-account or multi-account selection across FYERS/Elefin/The5ers, dynamic custom rules & prep checklists with 10 parametric auto-evaluators + manual self-audit rules, trade pinning/exclusion, Actual vs. 100%-Disciplined R curve, per-account breakdown, rule leak attribution, fatigue trend, emotion/symbol/strategy/session analytics, & cycle progression) (`DisciplineChallengePage`)
 - `/analytics` — Psychology, Session Analytics, Execution Quality MAE/MFE, Pyramiding, Sizing, Killzones, News Impact, What-If Simulation & AI Quantitative Advisor (`AnalyticsPage`)
 - `/strategies` — Strategy Playbooks, Setup Templates & Statistical Scores (`StrategyPlaybookPage`)
 - `/strategies/:id/analytics` — Strategy Setup Variant Analytics & Performance Buckets (`StrategyVariantAnalyticsPage`)

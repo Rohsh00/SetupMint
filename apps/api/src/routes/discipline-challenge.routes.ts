@@ -7,6 +7,10 @@ import {
   startDisciplineChallengeSchema,
   toggleDisciplinePrepSchema,
   updateDisciplineChallengeConfigSchema,
+  updateDisciplinePrepListSchema,
+  updateDisciplineRulesSchema,
+  updateDisciplineScopeSchema,
+  updateDisciplineTradesLinkSchema,
 } from '@tradevault/shared';
 import { requireAuth } from '../middleware/auth.js';
 import { DisciplineChallenge } from '../db/models/index.js';
@@ -26,14 +30,25 @@ export const disciplineChallengeRoutes: FastifyPluginAsync = async (app: Fastify
     return reply.send({ success: true, data: items });
   });
 
-  // GET /api/v1/discipline-challenges/active — Get active/preparing (or latest) challenge with evaluated 20-trade grid
+  // GET /api/v1/discipline-challenges/analytics/cycles — Cycle-over-cycle progression analytics
+  app.get('/analytics/cycles', async (req: any, reply) => {
+    const cycles = await DisciplineChallengeService.getCycleAnalytics(req.user!.id);
+    return reply.send({ success: true, data: cycles });
+  });
+
+  // GET /api/v1/discipline-challenges/active — Get active/preparing (or latest) challenge with full analytics
   app.get('/active', async (req: any, reply) => {
     const accountId = typeof req.query?.accountId === 'string' ? req.query.accountId : undefined;
-    const challenge = await DisciplineChallengeService.getActiveOrLatest(req.user!.id, accountId);
+    const filterAccountId =
+      typeof req.query?.filterAccountId === 'string' ? req.query.filterAccountId : undefined;
+    const challenge = await DisciplineChallengeService.getActiveOrLatest(req.user!.id, {
+      accountId,
+      filterAccountId,
+    });
     return reply.send({ success: true, data: challenge });
   });
 
-  // GET /api/v1/discipline-challenges/:id — Get specific evaluated challenge
+  // GET /api/v1/discipline-challenges/:id — Get specific evaluated challenge (supports ?filterAccountId=...)
   app.get('/:id', async (req: any, reply) => {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -49,11 +64,34 @@ export const disciplineChallengeRoutes: FastifyPluginAsync = async (app: Fastify
         error: { code: 'NOT_FOUND', message: 'Discipline challenge not found' },
       });
     }
-    const evaluated = await DisciplineChallengeService.evaluateChallenge(req.user!.id, doc);
+    const filterAccountId =
+      typeof req.query?.filterAccountId === 'string' ? req.query.filterAccountId : undefined;
+    const evaluated = await DisciplineChallengeService.evaluateChallenge(req.user!.id, doc, {
+      filterAccountId,
+    });
     return reply.send({ success: true, data: evaluated });
   });
 
-  // POST /api/v1/discipline-challenges — Create a new 20-trade challenge
+  // GET /api/v1/discipline-challenges/:id/available-trades — Browse existing trades to attach/exclude
+  app.get('/:id/available-trades', async (req: any, reply) => {
+    const accountId = typeof req.query?.accountId === 'string' ? req.query.accountId : undefined;
+    const search = typeof req.query?.search === 'string' ? req.query.search : undefined;
+    const limit = req.query?.limit ? Number(req.query.limit) : undefined;
+    const trades = await DisciplineChallengeService.getAvailableTrades(
+      req.user!.id,
+      req.params.id,
+      { accountId, search, limit }
+    );
+    if (!trades) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Discipline challenge not found' },
+      });
+    }
+    return reply.send({ success: true, data: trades });
+  });
+
+  // POST /api/v1/discipline-challenges — Create a new customizable challenge
   app.post('/', async (req: any, reply) => {
     const parsed = createDisciplineChallengeSchema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -70,7 +108,88 @@ export const disciplineChallengeRoutes: FastifyPluginAsync = async (app: Fastify
     return reply.status(201).send({ success: true, data: created });
   });
 
-  // PATCH /api/v1/discipline-challenges/:id/prep — Toggle 0/7 preparation checklist item(s)
+  // PATCH /api/v1/discipline-challenges/:id/scope — Edit accounts (single/multi/all), filters, targetTrades, start date
+  app.patch('/:id/scope', async (req: any, reply) => {
+    const parsed = updateDisciplineScopeSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid scope update payload',
+          details: parsed.error.format(),
+        },
+      });
+    }
+    const updated = await DisciplineChallengeService.updateScope(
+      req.user!.id,
+      req.params.id,
+      parsed.data
+    );
+    if (!updated) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Discipline challenge not found' },
+      });
+    }
+    return reply.send({ success: true, data: updated });
+  });
+
+  // PUT /api/v1/discipline-challenges/:id/rules — Replace custom rules array (add/edit/toggle/reorder/delete)
+  app.put('/:id/rules', async (req: any, reply) => {
+    const parsed = updateDisciplineRulesSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid rules payload',
+          details: parsed.error.format(),
+        },
+      });
+    }
+    const updated = await DisciplineChallengeService.updateRules(
+      req.user!.id,
+      req.params.id,
+      parsed.data.rules
+    );
+    if (!updated) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Discipline challenge not found' },
+      });
+    }
+    return reply.send({ success: true, data: updated });
+  });
+
+  // PUT /api/v1/discipline-challenges/:id/prep-list — Replace custom preparation checklist array
+  app.put('/:id/prep-list', async (req: any, reply) => {
+    const parsed = updateDisciplinePrepListSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid preparation checklist payload',
+          details: parsed.error.format(),
+        },
+      });
+    }
+    const updated = await DisciplineChallengeService.updatePrepList(
+      req.user!.id,
+      req.params.id,
+      parsed.data.prepChecklist
+    );
+    if (!updated) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Discipline challenge not found' },
+      });
+    }
+    return reply.send({ success: true, data: updated });
+  });
+
+  // PATCH /api/v1/discipline-challenges/:id/prep — Toggle preparation checklist item(s)
   app.patch('/:id/prep', async (req: any, reply) => {
     const parsed = toggleDisciplinePrepSchema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -84,6 +203,33 @@ export const disciplineChallengeRoutes: FastifyPluginAsync = async (app: Fastify
       });
     }
     const updated = await DisciplineChallengeService.togglePrepItem(
+      req.user!.id,
+      req.params.id,
+      parsed.data
+    );
+    if (!updated) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Discipline challenge not found' },
+      });
+    }
+    return reply.send({ success: true, data: updated });
+  });
+
+  // PATCH /api/v1/discipline-challenges/:id/trades — Attach (pin) or exclude specific trades
+  app.patch('/:id/trades', async (req: any, reply) => {
+    const parsed = updateDisciplineTradesLinkSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid linked trades payload',
+          details: parsed.error.format(),
+        },
+      });
+    }
+    const updated = await DisciplineChallengeService.updateLinkedTrades(
       req.user!.id,
       req.params.id,
       parsed.data

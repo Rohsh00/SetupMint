@@ -1327,18 +1327,50 @@ export const saveWeeklyReviewSchema = z.object({
 export type SaveWeeklyReviewInput = z.infer<typeof saveWeeklyReviewSchema>;
 
 // ==========================================
-// 20-TRADE CHALLENGE & DISCIPLINE TRACKER SCHEMAS
+// CUSTOMIZABLE DISCIPLINE CHALLENGE & ANALYTICS SCHEMAS
 // ==========================================
 
-export const disciplineRuleKeyEnum = z.enum([
+export const disciplineEvaluatorTypeEnum = z.enum([
   'PREDEFINED_PLAN',
-  'POSITION_SIZE_CALCULATED',
+  'POSITION_SIZE_CAP',
   'NO_POST_LOSS_RISK_INCREASE',
-  'NO_CHASING_MISSED_SETUPS',
+  'NO_CHASING_ENTRY',
+  'MAX_DAILY_TRADES',
   'NO_POST_PROFIT_OVERTRADING',
-  'EMOTIONAL_STATE_RECORDED',
+  'MIN_RISK_REWARD',
+  'PRETRADE_CHECKLIST_CLEARED',
+  'EMOTIONAL_STATE_LOGGED',
   'TRADE_REVIEWED',
+  'MANUAL',
 ]);
+
+export const disciplineRuleCategoryEnum = z.enum([
+  'PLAN',
+  'RISK',
+  'PSYCHOLOGY',
+  'EXECUTION',
+  'REVIEW',
+  'CUSTOM',
+]);
+
+export const disciplineCustomRuleSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  label: z.string().trim().min(1).max(200),
+  description: z.string().max(400).optional().default(''),
+  category: disciplineRuleCategoryEnum.default('CUSTOM'),
+  severity: z.enum(['CRITICAL', 'STANDARD']).default('STANDARD'),
+  active: z.boolean().default(true),
+  evaluatorType: disciplineEvaluatorTypeEnum.default('MANUAL'),
+  params: z.record(z.any()).optional().default({}),
+});
+
+export const disciplinePrepItemInputSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  label: z.string().trim().min(1).max(200),
+  description: z.string().max(400).optional().default(''),
+  checked: z.boolean().optional().default(false),
+  checkedAt: z.string().optional(),
+});
 
 export const disciplineChallengeConfigSchema = z.object({
   maxRiskPerTradePercent: z.coerce.number().min(0.1).max(25).default(1.0),
@@ -1350,19 +1382,63 @@ export const disciplineChallengeConfigSchema = z.object({
   requireExplicitReview: z.boolean().default(true),
 });
 
+export const disciplineScopeFiltersSchema = z.object({
+  symbols: z.array(z.string().trim().min(1)).optional().default([]),
+  strategyIds: z.array(z.string().trim().min(1)).optional().default([]),
+  sessions: z.array(z.string().trim().min(1)).optional().default([]),
+});
+
 export const createDisciplineChallengeSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
-  targetTrades: z.coerce.number().int().min(5).max(100).default(20),
+  templateKey: z.enum(['CLASSIC_20_TRADE', 'PROP_SURVIVAL', 'BLANK']).optional().default('CLASSIC_20_TRADE'),
+  targetTrades: z.union([z.coerce.number().int().min(1).max(500), z.null()]).optional().default(20),
+  accountMode: z.enum(['ALL', 'SINGLE', 'MULTI']).optional(),
   accountId: z.string().nullable().optional(),
+  accountIds: z.array(z.string()).optional(),
   accountScope: z.string().optional(),
+  excludeDemoAccounts: z.boolean().optional().default(true),
+  filters: disciplineScopeFiltersSchema.partial().optional(),
+  rules: z.array(disciplineCustomRuleSchema).optional(),
+  prepChecklist: z.array(disciplinePrepItemInputSchema).optional(),
+  includedTradeIds: z.array(z.string()).optional(),
+  startedAt: z.string().nullable().optional(),
+  startImmediately: z.boolean().optional().default(false),
   config: disciplineChallengeConfigSchema.partial().optional(),
   archiveExistingActive: z.boolean().optional().default(false),
 });
 
 export const toggleDisciplinePrepSchema = z.object({
-  key: disciplineRuleKeyEnum.optional(),
+  id: z.string().min(1).optional(),
+  key: z.string().min(1).optional(),
   checked: z.boolean(),
   all: z.boolean().optional(),
+});
+
+export const updateDisciplinePrepListSchema = z.object({
+  prepChecklist: z.array(disciplinePrepItemInputSchema).max(50),
+});
+
+export const updateDisciplineRulesSchema = z.object({
+  rules: z.array(disciplineCustomRuleSchema).max(50),
+});
+
+export const updateDisciplineScopeSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  targetTrades: z.union([z.coerce.number().int().min(1).max(500), z.null()]).optional(),
+  accountMode: z.enum(['ALL', 'SINGLE', 'MULTI']).optional(),
+  accountIds: z.array(z.string()).optional(),
+  excludeDemoAccounts: z.boolean().optional(),
+  filters: disciplineScopeFiltersSchema.partial().optional(),
+  startedAt: z.string().nullable().optional(),
+  includedTradeIds: z.array(z.string()).optional(),
+  excludedTradeIds: z.array(z.string()).optional(),
+});
+
+export const updateDisciplineTradesLinkSchema = z.object({
+  addTradeIds: z.array(z.string()).optional(),
+  removeTradeIds: z.array(z.string()).optional(),
+  excludeTradeIds: z.array(z.string()).optional(),
+  unexcludeTradeIds: z.array(z.string()).optional(),
 });
 
 export const startDisciplineChallengeSchema = z.object({
@@ -1373,12 +1449,12 @@ export const startDisciplineChallengeSchema = z.object({
 
 export const updateDisciplineChallengeConfigSchema = disciplineChallengeConfigSchema.partial().extend({
   title: z.string().trim().min(1).max(120).optional(),
-  targetTrades: z.coerce.number().int().min(5).max(100).optional(),
+  targetTrades: z.union([z.coerce.number().int().min(1).max(500), z.null()]).optional(),
 });
 
 export const disciplineRuleOverrideSchema = z.object({
   tradeId: z.string().min(1),
-  ruleKey: disciplineRuleKeyEnum,
+  ruleKey: z.string().min(1).max(80),
   status: z.enum(['PASS', 'FAIL']).nullable(),
   note: z.string().max(400).optional(),
 });

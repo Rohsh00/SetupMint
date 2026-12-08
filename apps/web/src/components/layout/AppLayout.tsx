@@ -287,7 +287,7 @@ export function AppLayout() {
     { to: '/journal', label: 'Journal Calendar', icon: CalendarMonthIcon },
     { to: '/voice-notes', label: 'Voice Vault', icon: MicRoundedIcon },
     { to: '/review/weekly', label: 'Weekly Review', icon: RateReviewIcon },
-    { to: '/challenge', label: '20-Trade Challenge', icon: TrackChangesRoundedIcon },
+    { to: '/challenge', label: 'Discipline Challenge', icon: TrackChangesRoundedIcon },
     { to: '/analytics', label: 'Analytics', icon: ShowChartIcon },
     { to: '/strategies', label: 'Strategy Playbook', icon: MenuBookIcon },
     { to: '/risk-calculator', label: 'Risk Calculator', icon: CalculateIcon },

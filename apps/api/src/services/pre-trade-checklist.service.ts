@@ -100,6 +100,14 @@ export class PreTradeChecklistService {
         typeof rawObj.minRiskRewardDefault === 'number' && rawObj.minRiskRewardDefault > 0
           ? Number(rawObj.minRiskRewardDefault)
           : base.minRiskRewardDefault,
+      postProfitCooldownMinutes:
+        typeof rawObj.postProfitCooldownMinutes === 'number' && rawObj.postProfitCooldownMinutes >= 0
+          ? Math.floor(rawObj.postProfitCooldownMinutes)
+          : base.postProfitCooldownMinutes ?? 15,
+      maxDailyWinsBeforePause:
+        typeof rawObj.maxDailyWinsBeforePause === 'number' && rawObj.maxDailyWinsBeforePause >= 1
+          ? Math.floor(rawObj.maxDailyWinsBeforePause)
+          : base.maxDailyWinsBeforePause ?? 3,
       autoGuards,
       globalRules: rawRules,
     };
@@ -486,10 +494,14 @@ export class PreTradeChecklistService {
         if (diff >= 0) minsSinceLastWin = diff;
       }
 
-      const postWinCooldownMins = 15;
+      const postWinCooldownMins = Number(settings.postProfitCooldownMinutes ?? 15);
+      const maxDailyWinsBeforePause = Number(settings.maxDailyWinsBeforePause ?? 3);
       const inPostWinCooldown =
-        minsSinceLastWin !== null && minsSinceLastWin < postWinCooldownMins && totalTodayPnL > 0;
-      const highWinCountToday = winsToday.length >= 3 && totalTodayPnL > 0;
+        postWinCooldownMins > 0 &&
+        minsSinceLastWin !== null &&
+        minsSinceLastWin < postWinCooldownMins &&
+        totalTodayPnL > 0;
+      const highWinCountToday = winsToday.length >= maxDailyWinsBeforePause && totalTodayPnL > 0;
 
       let status: 'PASS' | 'WARN' | 'FAIL' = 'PASS';
       let detail =

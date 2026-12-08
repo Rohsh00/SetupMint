@@ -271,6 +271,14 @@ const UserSchema = new Schema<IUserDoc>(
         type: Number,
         default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.minRiskRewardDefault,
       },
+      postProfitCooldownMinutes: {
+        type: Number,
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.postProfitCooldownMinutes ?? 15,
+      },
+      maxDailyWinsBeforePause: {
+        type: Number,
+        default: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.maxDailyWinsBeforePause ?? 3,
+      },
       autoGuards: {
         checkDailyLoss: { type: Boolean, default: true },
         checkMaxTrades: { type: Boolean, default: true },

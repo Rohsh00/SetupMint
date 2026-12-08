@@ -1513,7 +1513,7 @@ export const api = {
     downloadUrl: (id: string) => `${BASE_URL}/attachments/${id}/download`,
   },
 
-  // 20-Trade Challenge & Discipline Tracker
+  // Customizable Multi-Account Discipline Challenge & Analytics
   disciplineChallenges: {
     list: (params?: { accountId?: string; includeArchived?: boolean }) => {
       const q = new URLSearchParams();
@@ -1524,21 +1524,84 @@ export const api = {
         `/discipline-challenges${qs ? `?${qs}` : ''}`
       );
     },
-    active: (accountId?: string) => {
-      const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : '';
+    cycleAnalytics: () =>
+      request<
+        Array<{
+          id: string;
+          cycleNumber: number;
+          label: string;
+          title: string;
+          status: string;
+          accountName?: string;
+          completedTradesCount: number;
+          targetTrades: number | null;
+          overallDisciplineScore: number;
+          cleanExecutionRate: number;
+          totalR: number;
+        }>
+      >('/discipline-challenges/analytics/cycles'),
+    active: (params?: { accountId?: string; filterAccountId?: string } | string) => {
+      const q = new URLSearchParams();
+      if (typeof params === 'string') {
+        if (params) q.set('accountId', params);
+      } else if (params) {
+        if (params.accountId) q.set('accountId', params.accountId);
+        if (params.filterAccountId) q.set('filterAccountId', params.filterAccountId);
+      }
+      const qs = q.toString();
       return request<import('@tradevault/shared').IDisciplineChallenge | null>(
-        `/discipline-challenges/active${qs}`
+        `/discipline-challenges/active${qs ? `?${qs}` : ''}`
       );
     },
-    get: (id: string) =>
-      request<import('@tradevault/shared').IDisciplineChallenge>(
-        `/discipline-challenges/${id}`
-      ),
+    get: (id: string, filterAccountId?: string) => {
+      const qs = filterAccountId ? `?filterAccountId=${encodeURIComponent(filterAccountId)}` : '';
+      return request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}${qs}`
+      );
+    },
+    availableTrades: (
+      id: string,
+      params?: { accountId?: string; search?: string; limit?: number }
+    ) => {
+      const q = new URLSearchParams();
+      if (params?.accountId) q.set('accountId', params.accountId);
+      if (params?.search) q.set('search', params.search);
+      if (params?.limit) q.set('limit', String(params.limit));
+      const qs = q.toString();
+      return request<
+        Array<{
+          id: string;
+          symbol: string;
+          direction: 'LONG' | 'SHORT';
+          status: string;
+          entryTime: string;
+          accountId: string;
+          accountName: string;
+          broker?: string;
+          currency: string;
+          netPnL: number;
+          outcome: string;
+          realizedRMultiple?: number;
+          isPinned: boolean;
+          isExcluded: boolean;
+        }>
+      >(`/discipline-challenges/${id}/available-trades${qs ? `?${qs}` : ''}`);
+    },
     create: (payload: {
       title?: string;
-      targetTrades?: number;
+      templateKey?: import('@tradevault/shared').DisciplineChallengeTemplateKey;
+      targetTrades?: number | null;
+      accountMode?: import('@tradevault/shared').DisciplineAccountMode;
       accountId?: string | null;
+      accountIds?: string[];
       accountScope?: string;
+      excludeDemoAccounts?: boolean;
+      filters?: Partial<import('@tradevault/shared').IDisciplineChallengeScopeFilters>;
+      rules?: import('@tradevault/shared').IDisciplineCustomRule[];
+      prepChecklist?: import('@tradevault/shared').IDisciplinePrepItem[];
+      includedTradeIds?: string[];
+      startedAt?: string | null;
+      startImmediately?: boolean;
       config?: Partial<import('@tradevault/shared').IDisciplineChallengeConfig>;
       archiveExistingActive?: boolean;
     }) =>
@@ -1546,16 +1609,70 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
+    updateScope: (
+      id: string,
+      payload: {
+        title?: string;
+        targetTrades?: number | null;
+        accountMode?: import('@tradevault/shared').DisciplineAccountMode;
+        accountIds?: string[];
+        excludeDemoAccounts?: boolean;
+        filters?: Partial<import('@tradevault/shared').IDisciplineChallengeScopeFilters>;
+        startedAt?: string | null;
+        includedTradeIds?: string[];
+        excludedTradeIds?: string[];
+      }
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/scope`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ),
+    updateRules: (id: string, rules: import('@tradevault/shared').IDisciplineCustomRule[]) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/rules`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ rules }),
+        }
+      ),
+    updatePrepList: (id: string, prepChecklist: import('@tradevault/shared').IDisciplinePrepItem[]) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/prep-list`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ prepChecklist }),
+        }
+      ),
     togglePrep: (
       id: string,
       payload: {
-        key?: import('@tradevault/shared').DisciplineRuleKey;
+        id?: string;
+        key?: string;
         checked: boolean;
         all?: boolean;
       }
     ) =>
       request<import('@tradevault/shared').IDisciplineChallenge>(
         `/discipline-challenges/${id}/prep`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ),
+    updateLinkedTrades: (
+      id: string,
+      payload: {
+        addTradeIds?: string[];
+        removeTradeIds?: string[];
+        excludeTradeIds?: string[];
+        unexcludeTradeIds?: string[];
+      }
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/trades`,
         {
           method: 'PATCH',
           body: JSON.stringify(payload),
@@ -1579,7 +1696,7 @@ export const api = {
       id: string,
       payload: Partial<import('@tradevault/shared').IDisciplineChallengeConfig> & {
         title?: string;
-        targetTrades?: number;
+        targetTrades?: number | null;
       }
     ) =>
       request<import('@tradevault/shared').IDisciplineChallenge>(
@@ -1593,7 +1710,7 @@ export const api = {
       id: string,
       payload: {
         tradeId: string;
-        ruleKey: import('@tradevault/shared').DisciplineRuleKey;
+        ruleKey: string;
         status: 'PASS' | 'FAIL' | null;
         note?: string;
       }

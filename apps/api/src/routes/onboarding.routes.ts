@@ -44,7 +44,7 @@ const completeOnboardingSchema = z.object({
     })
     .optional(),
   riskProfile: z.enum(['CONSERVATIVE', 'STANDARD', 'AGGRESSIVE']).optional(),
-  checklistPreset: z.enum(['PROP_SURVIVAL', 'SMC_PRICE_ACTION', 'INDIA_FNO_DISCIPLINE', 'NONE']).optional(),
+  checklistPreset: z.enum(['PROP_SURVIVAL', 'SMC_PRICE_ACTION', 'INDIA_FNO_DISCIPLINE', 'DISCIPLINE_20_TRADE', 'NONE']).optional(),
   checklistEnforcementMode: z.enum(['OFF', 'ADVISORY', 'STRICT']).optional(),
   seedStarterPlaybooks: z.boolean().optional(),
   playbookPack: z.enum(['GLOBAL_SMC', 'INDIA_FNO', 'AUTO']).optional(),

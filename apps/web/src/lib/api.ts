@@ -512,6 +512,20 @@ export const api = {
     delete: (id: string) => request(`/trades/${id}`, { method: 'DELETE' }),
     duplicate: (id: string) =>
       request<any>(`/trades/${id}/duplicate`, { method: 'POST' }),
+    markReviewed: (
+      id: string,
+      payload: {
+        isReviewed?: boolean;
+        reviewNote?: string;
+        emotionBefore?: string;
+        emotionAfter?: string;
+        lessonsLearned?: string;
+      } = { isReviewed: true }
+    ) =>
+      request<any>(`/trades/${id}/mark-reviewed`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
     bulkTag: (tradeIds: string[], tagsToAdd: string[]) =>
       request('/trades/bulk-tag', {
         method: 'POST',
@@ -1189,7 +1203,7 @@ export const api = {
         };
       };
       riskProfile?: 'CONSERVATIVE' | 'STANDARD' | 'AGGRESSIVE';
-      checklistPreset?: 'PROP_SURVIVAL' | 'SMC_PRICE_ACTION' | 'INDIA_FNO_DISCIPLINE' | 'NONE';
+      checklistPreset?: import('@tradevault/shared').ChecklistPresetKey | 'NONE';
       checklistEnforcementMode?: 'OFF' | 'ADVISORY' | 'STRICT';
       seedStarterPlaybooks?: boolean;
       playbookPack?: 'GLOBAL_SMC' | 'INDIA_FNO' | 'AUTO';
@@ -1497,6 +1511,118 @@ export const api = {
       }),
     streamUrl: (id: string) => `${BASE_URL}/attachments/${id}/stream`,
     downloadUrl: (id: string) => `${BASE_URL}/attachments/${id}/download`,
+  },
+
+  // 20-Trade Challenge & Discipline Tracker
+  disciplineChallenges: {
+    list: (params?: { accountId?: string; includeArchived?: boolean }) => {
+      const q = new URLSearchParams();
+      if (params?.accountId) q.set('accountId', params.accountId);
+      if (params?.includeArchived) q.set('includeArchived', 'true');
+      const qs = q.toString();
+      return request<import('@tradevault/shared').IDisciplineChallengeListItem[]>(
+        `/discipline-challenges${qs ? `?${qs}` : ''}`
+      );
+    },
+    active: (accountId?: string) => {
+      const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : '';
+      return request<import('@tradevault/shared').IDisciplineChallenge | null>(
+        `/discipline-challenges/active${qs}`
+      );
+    },
+    get: (id: string) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}`
+      ),
+    create: (payload: {
+      title?: string;
+      targetTrades?: number;
+      accountId?: string | null;
+      accountScope?: string;
+      config?: Partial<import('@tradevault/shared').IDisciplineChallengeConfig>;
+      archiveExistingActive?: boolean;
+    }) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>('/discipline-challenges', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    togglePrep: (
+      id: string,
+      payload: {
+        key?: import('@tradevault/shared').DisciplineRuleKey;
+        checked: boolean;
+        all?: boolean;
+      }
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/prep`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ),
+    start: (
+      id: string,
+      payload: {
+        startedAt?: string;
+        syncChecklistGuards?: boolean;
+      } = {}
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/start`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    updateConfig: (
+      id: string,
+      payload: Partial<import('@tradevault/shared').IDisciplineChallengeConfig> & {
+        title?: string;
+        targetTrades?: number;
+      }
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/config`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ),
+    setOverride: (
+      id: string,
+      payload: {
+        tradeId: string;
+        ruleKey: import('@tradevault/shared').DisciplineRuleKey;
+        status: 'PASS' | 'FAIL' | null;
+        note?: string;
+      }
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/override`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    complete: (
+      id: string,
+      payload: {
+        completionNotes?: string;
+        nextCycleFocusRule?: string;
+      } = {}
+    ) =>
+      request<import('@tradevault/shared').IDisciplineChallenge>(
+        `/discipline-challenges/${id}/complete`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    archive: (id: string) =>
+      request<{ archived: boolean }>(`/discipline-challenges/${id}`, {
+        method: 'DELETE',
+      }),
   },
 };
 

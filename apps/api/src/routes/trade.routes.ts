@@ -26,6 +26,7 @@ import {
   TradeOutcome,
   getPairQuoteCurrency,
   sanitizePreTradeChecklistSnapshot,
+  markTradeReviewedSchema,
 } from '@tradevault/shared';
 
 import {
@@ -3815,6 +3816,81 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       });
     }
   );
+
+  // POST /api/v1/trades/:id/mark-reviewed — Explicit post-trade review sign-off (with optional quick emotion & lesson update)
+  app.post('/:id/mark-reviewed', async (req: any, reply) => {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'INVALID_ID', message: 'Invalid trade ID' },
+      });
+    }
+
+    const parsed = markTradeReviewedSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid review sign-off payload',
+          details: parsed.error.format(),
+        },
+      });
+    }
+
+    const trade = await Trade.findOne({ _id: id, userId: req.user!.id });
+    if (!trade) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Trade not found' },
+      });
+    }
+
+    const { isReviewed, reviewNote, emotionBefore, emotionAfter, lessonsLearned } = parsed.data;
+    const now = new Date();
+
+    trade.review = {
+      isReviewed,
+      reviewedAt: isReviewed ? now : undefined,
+      reviewNote: reviewNote !== undefined ? reviewNote.trim() : trade.review?.reviewNote,
+    };
+
+    if (emotionBefore !== undefined && emotionBefore.trim()) {
+      trade.psychology.emotionBefore = emotionBefore.trim();
+    }
+    if (emotionAfter !== undefined && emotionAfter.trim()) {
+      trade.psychology.emotionAfter = emotionAfter.trim();
+    }
+    if (lessonsLearned !== undefined) {
+      trade.psychology.lessonsLearned = lessonsLearned.trim();
+    }
+
+    trade.auditLog.push({
+      action: isReviewed ? 'TRADE_REVIEWED' : 'TRADE_REVIEW_CLEARED',
+      timestamp: now,
+      changedBy: req.user!.id,
+      details: {
+        isReviewed,
+        note: reviewNote?.trim() || (isReviewed ? 'Marked as reviewed' : 'Review flag cleared'),
+      },
+    });
+
+    await trade.save();
+
+    return reply.send({
+      success: true,
+      data: {
+        id: trade._id.toString(),
+        review: trade.review,
+        psychology: {
+          emotionBefore: trade.psychology?.emotionBefore,
+          emotionAfter: trade.psychology?.emotionAfter,
+          lessonsLearned: trade.psychology?.lessonsLearned,
+        },
+      },
+    });
+  });
 };
 
 

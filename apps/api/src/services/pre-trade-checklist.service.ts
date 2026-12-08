@@ -60,6 +60,18 @@ export class PreTradeChecklistService {
       checkHighImpactNews: rawObj.autoGuards?.checkHighImpactNews ?? base.autoGuards.checkHighImpactNews,
       checkMinRiskReward: rawObj.autoGuards?.checkMinRiskReward ?? base.autoGuards.checkMinRiskReward,
       checkPropGuardrails: rawObj.autoGuards?.checkPropGuardrails ?? base.autoGuards.checkPropGuardrails,
+      checkPostLossRiskEscalation:
+        rawObj.autoGuards?.checkPostLossRiskEscalation ??
+        base.autoGuards.checkPostLossRiskEscalation ??
+        true,
+      checkPostProfitOvertrading:
+        rawObj.autoGuards?.checkPostProfitOvertrading ??
+        base.autoGuards.checkPostProfitOvertrading ??
+        true,
+      checkUnreviewedPreviousTrade:
+        rawObj.autoGuards?.checkUnreviewedPreviousTrade ??
+        base.autoGuards.checkUnreviewedPreviousTrade ??
+        false,
     };
 
     const rawRules: IPreTradeChecklistRule[] = Array.isArray(rawObj.globalRules)
@@ -139,13 +151,13 @@ export class PreTradeChecklistService {
       tradeBaseFilter.accountId = validAccountId;
     }
 
-    const [todayTrades, openTrades] = await Promise.all([
+    const [todayTrades, openTrades, latestClosedTrade] = await Promise.all([
       Trade.find({
         ...tradeBaseFilter,
         tradeDate: { $gte: startOfTodayUtc },
         status: { $in: ['CLOSED', 'OPEN'] },
       })
-        .select('status exitTime calculated.netPnL calculated.floatingNetPnL')
+        .select('status exitTime symbol calculated.netPnL calculated.floatingNetPnL simpleExecution.quantity calculated.closedQuantity risk.plannedRiskAmount risk.estimatedRiskAmount')
         .sort({ exitTime: -1, createdAt: -1 })
         .lean(),
       Trade.find({
@@ -153,6 +165,13 @@ export class PreTradeChecklistService {
         status: 'OPEN',
       })
         .select('symbol direction calculated.floatingNetPnL')
+        .lean(),
+      Trade.findOne({
+        ...tradeBaseFilter,
+        status: 'CLOSED',
+      })
+        .select('symbol exitTime calculated.netPnL simpleExecution.quantity calculated.closedQuantity risk.plannedRiskAmount risk.estimatedRiskAmount risk.riskPercentage psychology.emotionBefore psychology.emotionAfter psychology.lessonsLearned review')
+        .sort({ exitTime: -1, updatedAt: -1 })
         .lean(),
     ]);
 
@@ -386,6 +405,138 @@ export class PreTradeChecklistService {
           detail,
         });
       }
+    }
+
+    // 8. Post-Loss Risk Escalation Lock (No increasing risk after losses)
+    if (settings.autoGuards.checkPostLossRiskEscalation) {
+      const lastClosedPnL = Number((latestClosedTrade as any)?.calculated?.netPnL ?? 0);
+      const lastWasLoss = Boolean(latestClosedTrade && lastClosedPnL < 0);
+
+      if (lastWasLoss) {
+        const prevRiskAmt = Number(
+          (latestClosedTrade as any)?.risk?.plannedRiskAmount ??
+            (latestClosedTrade as any)?.risk?.estimatedRiskAmount ??
+            0
+        );
+        const prevRiskPct = Number((latestClosedTrade as any)?.risk?.riskPercentage ?? 0);
+        const prevQty = Number(
+          (latestClosedTrade as any)?.simpleExecution?.quantity ??
+            (latestClosedTrade as any)?.calculated?.closedQuantity ??
+            0
+        );
+
+        const proposedRiskAmt = Number(input.plannedRiskAmount ?? 0);
+        const proposedRiskPct = Number(input.riskPercent ?? 0);
+        const proposedQty = Number(input.quantity ?? 0);
+
+        let status: 'PASS' | 'WARN' | 'FAIL' = 'PASS';
+        let detail = `Last closed trade (${(latestClosedTrade as any).symbol}) was a loss (${currSym}${lastClosedPnL.toFixed(0)}) — keep risk strictly ≤ prior trade.`;
+
+        if (prevRiskAmt > 0 && proposedRiskAmt > prevRiskAmt * 1.05) {
+          status = 'FAIL';
+          detail = `Proposed risk (${currSym}${proposedRiskAmt.toFixed(0)}) exceeds prior losing trade risk (${currSym}${prevRiskAmt.toFixed(0)}) — no increasing risk after losses.`;
+        } else if (prevRiskPct > 0 && proposedRiskPct > prevRiskPct * 1.05) {
+          status = 'FAIL';
+          detail = `Proposed risk (${proposedRiskPct.toFixed(2)}%) exceeds prior losing trade (${prevRiskPct.toFixed(2)}%) — hold or cut size after losses.`;
+        } else if (prevQty > 0 && proposedQty > prevQty * 1.05) {
+          status = 'FAIL';
+          detail = `Proposed size (${proposedQty}) exceeds prior losing trade size (${prevQty}) — avoid revenge upsizing.`;
+        } else if (proposedRiskAmt === 0 && proposedRiskPct === 0 && proposedQty === 0) {
+          status = 'WARN';
+          detail = `Last trade (${(latestClosedTrade as any).symbol}) was a loss (${currSym}${lastClosedPnL.toFixed(0)}) — verify new risk does not exceed ${
+            prevRiskAmt > 0 ? `${currSym}${prevRiskAmt.toFixed(0)}` : `${prevQty} qty`
+          }.`;
+        } else {
+          detail = `Post-loss risk discipline intact (≤ prior losing trade ${
+            prevRiskAmt > 0 ? `${currSym}${prevRiskAmt.toFixed(0)}` : `${prevQty} qty`
+          }).`;
+        }
+
+        autoGuards.push({
+          id: 'auto-post-loss-risk',
+          label: 'No Post-Loss Risk Escalation',
+          source: 'AUTO_GUARD',
+          required: status === 'FAIL',
+          checked: status !== 'FAIL',
+          category: 'RISK',
+          autoStatus: status,
+          detail,
+        });
+      } else {
+        autoGuards.push({
+          id: 'auto-post-loss-risk',
+          label: 'No Post-Loss Risk Escalation',
+          source: 'AUTO_GUARD',
+          required: false,
+          checked: true,
+          category: 'RISK',
+          autoStatus: 'PASS',
+          detail: 'Last closed trade was not a loss — baseline sizing clear.',
+        });
+      }
+    }
+
+    // 9. Post-Profit Overtrading & Euphoria Guard
+    if (settings.autoGuards.checkPostProfitOvertrading) {
+      const winsToday = closedToday.filter((t) => Number(t.calculated?.netPnL || 0) > 0);
+      const lastWin = winsToday[0];
+      let minsSinceLastWin: number | null = null;
+      if (lastWin?.exitTime) {
+        const diff = Math.floor((now.getTime() - new Date(lastWin.exitTime).getTime()) / 60000);
+        if (diff >= 0) minsSinceLastWin = diff;
+      }
+
+      const postWinCooldownMins = 15;
+      const inPostWinCooldown =
+        minsSinceLastWin !== null && minsSinceLastWin < postWinCooldownMins && totalTodayPnL > 0;
+      const highWinCountToday = winsToday.length >= 3 && totalTodayPnL > 0;
+
+      let status: 'PASS' | 'WARN' | 'FAIL' = 'PASS';
+      let detail =
+        winsToday.length > 0
+          ? `${winsToday.length} win(s) today — post-profit pacing clear.`
+          : 'No post-profit overtrading risk active.';
+
+      if (highWinCountToday) {
+        status = 'WARN';
+        detail = `${winsToday.length} wins already booked today (+${currSym}${totalTodayPnL.toFixed(0)}) — guard against euphoria overtrading.`;
+      } else if (inPostWinCooldown) {
+        status = 'WARN';
+        detail = `Last win closed ${minsSinceLastWin}m ago — pause ${postWinCooldownMins - (minsSinceLastWin ?? 0)}m to reset before taking another setup.`;
+      }
+
+      autoGuards.push({
+        id: 'auto-post-profit-guard',
+        label: 'No Emotional Overtrading After Profits',
+        source: 'AUTO_GUARD',
+        required: false,
+        checked: status === 'PASS',
+        category: 'PSYCHOLOGY',
+        autoStatus: status,
+        detail,
+      });
+    }
+
+    // 10. Previous Trade Reviewed Nudge
+    if (settings.autoGuards.checkUnreviewedPreviousTrade && latestClosedTrade) {
+      const t = latestClosedTrade as any;
+      const isReviewed = Boolean(t.review?.isReviewed || t.review?.reviewedAt);
+      const hasEmotion = Boolean(t.psychology?.emotionBefore || t.psychology?.emotionAfter);
+      const hasLesson = Boolean(t.psychology?.lessonsLearned?.trim());
+      const complete = isReviewed || (hasEmotion && hasLesson);
+
+      autoGuards.push({
+        id: 'auto-previous-trade-reviewed',
+        label: 'Previous Completed Trade Reviewed',
+        source: 'AUTO_GUARD',
+        required: false,
+        checked: complete,
+        category: 'PSYCHOLOGY',
+        autoStatus: complete ? 'PASS' : 'WARN',
+        detail: complete
+          ? `Last trade (${t.symbol}) reviewed and logged.`
+          : `Last closed trade (${t.symbol}) is still awaiting post-trade review & emotional log.`,
+      });
     }
 
     // ---------------------------------------------------------

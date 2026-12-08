@@ -609,6 +609,9 @@ export function RiskGuardrailsTab({
                   ['checkHighImpactNews', 'Red-Folder Macro News Blackout'],
                   ['checkMinRiskReward', 'Stop Loss & Minimum R:R'],
                   ['checkPropGuardrails', 'Prop Firm Drawdown Guardrails'],
+                  ['checkPostLossRiskEscalation', 'No Post-Loss Risk Escalation'],
+                  ['checkPostProfitOvertrading', 'No Post-Profit Overtrading'],
+                  ['checkUnreviewedPreviousTrade', 'Previous Trade Reviewed Nudge'],
                 ] as const
               ).map(([key, label]) => (
                 <Grid key={key} size={{ xs: 12, sm: 6, md: 4 }}>

@@ -279,6 +279,9 @@ const UserSchema = new Schema<IUserDoc>(
         checkHighImpactNews: { type: Boolean, default: true },
         checkMinRiskReward: { type: Boolean, default: true },
         checkPropGuardrails: { type: Boolean, default: true },
+        checkPostLossRiskEscalation: { type: Boolean, default: true },
+        checkPostProfitOvertrading: { type: Boolean, default: true },
+        checkUnreviewedPreviousTrade: { type: Boolean, default: false },
       },
       globalRules: {
         type: [

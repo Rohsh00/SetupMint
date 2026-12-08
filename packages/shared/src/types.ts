@@ -3918,6 +3918,9 @@ export interface IPreTradeChecklistAutoGuardConfig {
   checkHighImpactNews: boolean;
   checkMinRiskReward: boolean;
   checkPropGuardrails: boolean;
+  checkPostLossRiskEscalation?: boolean;
+  checkPostProfitOvertrading?: boolean;
+  checkUnreviewedPreviousTrade?: boolean;
 }
 
 export interface IPreTradeChecklistSettings {
@@ -3942,6 +3945,9 @@ export const DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS: IPreTradeChecklistSettings = 
     checkHighImpactNews: true,
     checkMinRiskReward: true,
     checkPropGuardrails: true,
+    checkPostLossRiskEscalation: true,
+    checkPostProfitOvertrading: true,
+    checkUnreviewedPreviousTrade: false,
   },
   globalRules: [
     {
@@ -3982,7 +3988,11 @@ export const DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS: IPreTradeChecklistSettings = 
   ],
 };
 
-export type ChecklistPresetKey = 'PROP_SURVIVAL' | 'SMC_PRICE_ACTION' | 'INDIA_FNO_DISCIPLINE';
+export type ChecklistPresetKey =
+  | 'PROP_SURVIVAL'
+  | 'SMC_PRICE_ACTION'
+  | 'INDIA_FNO_DISCIPLINE'
+  | 'DISCIPLINE_20_TRADE';
 
 export interface IChecklistRulePreset {
   key: ChecklistPresetKey;
@@ -4126,6 +4136,57 @@ export const CHECKLIST_RULE_PRESETS: Record<ChecklistPresetKey, IChecklistRulePr
       },
     ],
   },
+  DISCIPLINE_20_TRADE: {
+    key: 'DISCIPLINE_20_TRADE',
+    label: '20-Trade Discipline Challenge Pack',
+    description: 'Strict process-first checklist aligned with the 7 core 20-Trade Challenge rules.',
+    recommendedMode: 'STRICT',
+    minRiskRewardDefault: 1.5,
+    rules: [
+      {
+        id: 'disc-predefined-plan',
+        label: 'Predefined entry, SL and exit plan locked before entry',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'disc-position-size',
+        label: 'Position size calculated before entry within fixed risk cap',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'disc-no-post-loss-bump',
+        label: 'No increasing risk or lot size after a previous loss',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'disc-no-chasing',
+        label: 'Inside planned entry zone — zero chasing missed setups or FOMO',
+        required: true,
+        category: 'STRUCTURE',
+        active: true,
+      },
+      {
+        id: 'disc-no-profit-overtrade',
+        label: 'Calm after wins — zero emotional overtrading after profits',
+        required: true,
+        category: 'PSYCHOLOGY',
+        active: true,
+      },
+      {
+        id: 'disc-record-emotion',
+        label: 'Emotional state honestly recorded in SetupMint before & after trade',
+        required: true,
+        category: 'PSYCHOLOGY',
+        active: true,
+      },
+    ],
+  },
 };
 
 export interface IPropFirmOnboardingPreset {
@@ -4246,6 +4307,7 @@ export interface IPreTradeChecklistEvaluateInput {
   entryPrice?: number;
   stopLossPrice?: number;
   targetPrice?: number;
+  quantity?: number;
   riskPercent?: number;
   plannedRiskAmount?: number;
 }
@@ -4267,6 +4329,263 @@ export interface IPreTradeChecklistEvaluateResult {
     canProceedWithoutOverride: boolean;
     blockers: string[];
   };
+}
+
+// ============================================================================
+// 20-TRADE CHALLENGE & DISCIPLINE TRACKER TYPES
+// ============================================================================
+
+export type DisciplineChallengeStatus = 'PREPARING' | 'ACTIVE' | 'COMPLETED' | 'ARCHIVED';
+
+export type DisciplineRuleKey =
+  | 'PREDEFINED_PLAN'
+  | 'POSITION_SIZE_CALCULATED'
+  | 'NO_POST_LOSS_RISK_INCREASE'
+  | 'NO_CHASING_MISSED_SETUPS'
+  | 'NO_POST_PROFIT_OVERTRADING'
+  | 'EMOTIONAL_STATE_RECORDED'
+  | 'TRADE_REVIEWED';
+
+export type DisciplineRuleStatus = 'PASS' | 'FAIL' | 'PENDING';
+
+export type DisciplineTradeProcessStatus = 'CLEAN' | 'PENDING_REVIEW' | 'PARTIAL' | 'BROKEN';
+
+export interface IDisciplineRuleDefinition {
+  key: DisciplineRuleKey;
+  label: string;
+  description: string;
+  category: 'PLAN' | 'RISK' | 'PSYCHOLOGY' | 'REVIEW';
+}
+
+export const DEFAULT_DISCIPLINE_CHALLENGE_RULES: IDisciplineRuleDefinition[] = [
+  {
+    key: 'PREDEFINED_PLAN',
+    label: 'Predefined entry, SL and exit plan',
+    description: 'Entry trigger, hard initial Stop Loss, and exit target are defined before execution and SL is never widened.',
+    category: 'PLAN',
+  },
+  {
+    key: 'POSITION_SIZE_CALCULATED',
+    label: 'Position size calculated before entry',
+    description: 'Quantity is computed from your risk budget before entry and stays within your max risk % cap.',
+    category: 'RISK',
+  },
+  {
+    key: 'NO_POST_LOSS_RISK_INCREASE',
+    label: 'No increasing risk after losses',
+    description: 'After any losing trade, the next trade keeps risk amount and size at or below the previous trade (no revenge sizing).',
+    category: 'RISK',
+  },
+  {
+    key: 'NO_CHASING_MISSED_SETUPS',
+    label: 'No chasing missed setups',
+    description: 'Wait for your planned zone with zero FOMO, late chase entries, or impulse entries after a move already left.',
+    category: 'PSYCHOLOGY',
+  },
+  {
+    key: 'NO_POST_PROFIT_OVERTRADING',
+    label: 'No emotional overtrading after profits',
+    description: 'Stay within your daily trade cap and respect a post-win cooldown so euphoria never hands back profits.',
+    category: 'PSYCHOLOGY',
+  },
+  {
+    key: 'EMOTIONAL_STATE_RECORDED',
+    label: 'Record emotional state in SetupMint',
+    description: 'Log your honest emotional state before and/or after every trade inside SetupMint.',
+    category: 'PSYCHOLOGY',
+  },
+  {
+    key: 'TRADE_REVIEWED',
+    label: 'Review every completed trade',
+    description: 'Complete a post-trade review (lesson, emotion/notes, and explicit Reviewed sign-off) for every closed trade.',
+    category: 'REVIEW',
+  },
+];
+
+export interface IDisciplinePrepItem {
+  key: DisciplineRuleKey;
+  label: string;
+  description: string;
+  checked: boolean;
+  checkedAt?: string;
+}
+
+export interface IDisciplineChallengeConfig {
+  maxRiskPerTradePercent: number;
+  maxDailyTrades: number;
+  postProfitCooldownMinutes: number;
+  maxDailyWinsBeforePause: number;
+  requireTargetPlan: boolean;
+  requireEmotionalState: boolean;
+  requireExplicitReview: boolean;
+}
+
+export const DEFAULT_DISCIPLINE_CHALLENGE_CONFIG: IDisciplineChallengeConfig = {
+  maxRiskPerTradePercent: 1.0,
+  maxDailyTrades: 3,
+  postProfitCooldownMinutes: 15,
+  maxDailyWinsBeforePause: 3,
+  requireTargetPlan: true,
+  requireEmotionalState: true,
+  requireExplicitReview: true,
+};
+
+export interface IDisciplineRuleOverride {
+  tradeId: string;
+  ruleKey: DisciplineRuleKey;
+  status: 'PASS' | 'FAIL';
+  note?: string;
+  updatedAt: string;
+}
+
+export interface IDisciplineRuleResult {
+  key: DisciplineRuleKey;
+  label: string;
+  status: DisciplineRuleStatus;
+  autoDetected: boolean;
+  reason: string;
+  overridden?: boolean;
+  overrideNote?: string;
+}
+
+export interface IDisciplineTradeSlot {
+  slotNumber: number;
+  tradeId: string;
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  tradeDate: string;
+  entryTime: string;
+  exitTime?: string;
+  status: string;
+  outcome: 'WIN' | 'LOSS' | 'BREAKEVEN' | 'OPEN';
+  netPnL: number;
+  currency: string;
+  realizedRMultiple?: number;
+  quantity: number;
+  riskPercent?: number;
+  plannedRiskAmount?: number;
+  initialStopLoss?: number;
+  plannedTarget?: number;
+  emotionBefore?: string;
+  emotionAfter?: string;
+  lessonsLearned?: string;
+  isReviewed: boolean;
+  reviewedAt?: string;
+  processStatus: DisciplineTradeProcessStatus;
+  passedRulesCount: number;
+  failedRulesCount: number;
+  pendingRulesCount: number;
+  totalRulesCount: number;
+  scorePercent: number;
+  ruleResults: IDisciplineRuleResult[];
+}
+
+export interface IDisciplineRuleAdherenceSummary {
+  key: DisciplineRuleKey;
+  label: string;
+  category: 'PLAN' | 'RISK' | 'PSYCHOLOGY' | 'REVIEW';
+  passed: number;
+  failed: number;
+  pending: number;
+  totalEvaluated: number;
+  adherencePercent: number;
+}
+
+export interface IDisciplineCurrencyComparison {
+  currency: string;
+  cleanTrades: {
+    count: number;
+    wins: number;
+    losses: number;
+    winRate: number;
+    netPnL: number;
+    avgPnL: number;
+  };
+  brokenTrades: {
+    count: number;
+    wins: number;
+    losses: number;
+    winRate: number;
+    netPnL: number;
+    avgPnL: number;
+  };
+  disciplineEdgePnL: number;
+}
+
+export interface IDisciplineProcessOutcomeMatrix {
+  disciplinedWin: number;
+  disciplinedLoss: number;
+  disciplinedBreakeven: number;
+  indisciplinedWin: number;
+  indisciplinedLoss: number;
+  indisciplinedBreakeven: number;
+}
+
+export interface IDisciplineChallengeMetrics {
+  completedTradesCount: number;
+  openTradesCount: number;
+  targetTradesCount: number;
+  progressPercent: number;
+  cleanTradesCount: number;
+  pendingReviewCount: number;
+  partialTradesCount: number;
+  brokenTradesCount: number;
+  overallDisciplineScore: number;
+  cleanExecutionRate: number;
+  currentCleanStreak: number;
+  bestCleanStreak: number;
+  ruleAdherence: IDisciplineRuleAdherenceSummary[];
+  weakestRule?: {
+    key: DisciplineRuleKey;
+    label: string;
+    failCount: number;
+    adherencePercent: number;
+  };
+  byCurrencyComparison: IDisciplineCurrencyComparison[];
+  processVsOutcomeMatrix: IDisciplineProcessOutcomeMatrix;
+}
+
+export interface IDisciplineChallenge {
+  id: string;
+  title: string;
+  cycleNumber: number;
+  status: DisciplineChallengeStatus;
+  accountScope: string;
+  accountId?: string;
+  accountName?: string;
+  targetTrades: number;
+  prepChecklist: IDisciplinePrepItem[];
+  prepCompletedCount: number;
+  prepTotalCount: number;
+  config: IDisciplineChallengeConfig;
+  manualOverrides: IDisciplineRuleOverride[];
+  startedAt?: string;
+  completedAt?: string;
+  completionNotes?: string;
+  nextCycleFocusRule?: string;
+  createdAt: string;
+  updatedAt: string;
+  slots: IDisciplineTradeSlot[];
+  metrics: IDisciplineChallengeMetrics;
+}
+
+export interface IDisciplineChallengeListItem {
+  id: string;
+  title: string;
+  cycleNumber: number;
+  status: DisciplineChallengeStatus;
+  accountScope: string;
+  accountId?: string;
+  accountName?: string;
+  targetTrades: number;
+  prepCompletedCount: number;
+  prepTotalCount: number;
+  completedTradesCount: number;
+  cleanTradesCount: number;
+  overallDisciplineScore: number;
+  startedAt?: string;
+  completedAt?: string;
+  createdAt: string;
 }
 
 

@@ -52,6 +52,7 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import MicRoundedIcon from '@mui/icons-material/MicRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
+import TrackChangesRoundedIcon from '@mui/icons-material/TrackChangesRounded';
 
 import { useAuth } from '../../context/AuthContext.js';
 import { useTheme } from '../../context/ThemeContext.js';
@@ -286,6 +287,7 @@ export function AppLayout() {
     { to: '/journal', label: 'Journal Calendar', icon: CalendarMonthIcon },
     { to: '/voice-notes', label: 'Voice Vault', icon: MicRoundedIcon },
     { to: '/review/weekly', label: 'Weekly Review', icon: RateReviewIcon },
+    { to: '/challenge', label: '20-Trade Challenge', icon: TrackChangesRoundedIcon },
     { to: '/analytics', label: 'Analytics', icon: ShowChartIcon },
     { to: '/strategies', label: 'Strategy Playbook', icon: MenuBookIcon },
     { to: '/risk-calculator', label: 'Risk Calculator', icon: CalculateIcon },

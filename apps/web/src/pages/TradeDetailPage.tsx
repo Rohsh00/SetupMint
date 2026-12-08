@@ -175,6 +175,20 @@ export function TradeDetailPage() {
   const strategy = (strategyData as any)?.data?.strategy || (strategyData as any)?.strategy || strategyData;
   const currentVariant = strategy?.variants?.find((v: any) => v.key === trade?.setup?.variantKey);
 
+  const markReviewedMutation = useMutation({
+    mutationFn: (nextReviewed: boolean) => api.trades.markReviewed(id!, { isReviewed: nextReviewed }),
+    onSuccess: (_data, nextReviewed) => {
+      toast.success(nextReviewed ? 'Trade marked as Reviewed.' : 'Trade review sign-off cleared.');
+      queryClient.invalidateQueries({ queryKey: ['trade', id] });
+      queryClient.invalidateQueries({ queryKey: ['trades'] });
+      queryClient.invalidateQueries({ queryKey: ['discipline-challenges'] });
+      queryClient.invalidateQueries({ queryKey: ['review-queue'] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || 'Failed to update trade review status');
+    },
+  });
+
   const duplicateMutation = useMutation({
     mutationFn: () => api.trades.duplicate(id!),
     onSuccess: (data: any) => {
@@ -615,6 +629,19 @@ export function TradeDetailPage() {
           </Button>
           {!caps.isArchived && (
             <>
+              {trade?.status === 'CLOSED' && (
+                <Button
+                  variant={trade?.review?.isReviewed ? 'contained' : 'outlined'}
+                  color="success"
+                  size="small"
+                  disabled={markReviewedMutation.isPending}
+                  onClick={() => markReviewedMutation.mutate(!Boolean(trade?.review?.isReviewed))}
+                  startIcon={<CheckCircleRoundedIcon fontSize="small" />}
+                  sx={{ fontWeight: 700, fontSize: '0.75rem' }}
+                >
+                  {trade?.review?.isReviewed ? 'Reviewed' : 'Mark Reviewed'}
+                </Button>
+              )}
               <Button
                 variant="outlined"
                 size="small"

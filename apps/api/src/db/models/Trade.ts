@@ -141,6 +141,12 @@ export interface ITradeDoc extends Document {
 
   preTradeChecklist?: IPreTradeChecklistSnapshot;
 
+  review?: {
+    isReviewed: boolean;
+    reviewedAt?: Date;
+    reviewNote?: string;
+  };
+
   calculated: {
     grossPnL: number;
     totalCosts: number;
@@ -481,6 +487,12 @@ const TradeSchema = new Schema<ITradeDoc>(
     preTradeChecklist: {
       type: PreTradeChecklistSchema,
       default: undefined,
+    },
+
+    review: {
+      isReviewed: { type: Boolean, default: false },
+      reviewedAt: { type: Date },
+      reviewNote: { type: String },
     },
 
     calculated: {

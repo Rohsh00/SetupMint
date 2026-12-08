@@ -725,7 +725,13 @@ export function TelegramMobileTab({
                     onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, sessionTransition: e.target.checked })}
                   />
                 }
-                label={<Typography variant="caption" sx={{ fontWeight: 600, color: '#3B82F6' }}>🔔 Market Session Transitions</Typography>}
+                label={
+                  <Tooltip title="Anchored to official exchange timezones — auto-adjusts for Summer/Winter DST (UK GMT↔BST, US EST↔EDT, JST & IST)" arrow>
+                    <Typography variant="caption" sx={{ fontWeight: 600, color: '#3B82F6' }}>
+                      🔔 Market Session Transitions (Auto-DST)
+                    </Typography>
+                  </Tooltip>
+                }
               />
             </Grid>
 

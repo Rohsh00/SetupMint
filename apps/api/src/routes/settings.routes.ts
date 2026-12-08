@@ -38,6 +38,7 @@ import { BackupStatusService } from '../services/backup-status.service.js';
 import { TelegramAlertService } from '../services/telegram-alert.service.js';
 import { TelegramPollingService } from '../services/telegram-polling.service.js';
 import { EconomicCalendarService } from '../services/economic-calendar.service.js';
+import { MarketSessionsService } from '../services/market-sessions.service.js';
 import { encryptSecret, decryptSecret, safeDecryptSecret } from '../services/crypto.service.js';
 import { AiUsageTrackerService } from '../services/ai-usage-tracker.service.js';
 import { resolveUserGeminiApiKey } from '../services/ai-gateway.service.js';
@@ -874,15 +875,14 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       });
     }
 
-    const sessionName = '🇬🇧 London Open (08:00 UTC / 13:30 IST)';
-    const description = 'Major European liquidity injection. Watch for breakout expansions, institutional retests, and initial direction setting.';
-    const keyFocus = 'High volume surge; false breakout traps common at session open.';
+    const userTz = user.aiSettings?.userTimezone || 'Asia/Kolkata';
+    const london = MarketSessionsService.getSessionById('LONDON_OPEN', new Date(), userTz);
 
-    await TelegramAlertService.sendGoldSessionAlert(user, sessionName, description, keyFocus);
+    await TelegramAlertService.sendGoldSessionAlert(user, london.displayName, london.description, london.keyFocus);
 
     return reply.send({
       success: true,
-      message: 'Test market session transition notification sent to your Telegram!',
+      message: `Test market session transition notification sent to your Telegram (${london.displayName})!`,
     });
   });
 

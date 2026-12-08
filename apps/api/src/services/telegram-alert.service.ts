@@ -43,6 +43,7 @@ import {
 } from '../db/models/index.js';
 import { getStorage } from '../storage/index.js';
 import { config } from '../config.js';
+import { MarketSessionsService } from './market-sessions.service.js';
 import { VoiceNoteService } from './voice-note.service.js';
 import { decryptSecret, safeDecryptSecret } from './crypto.service.js';
 import { FyersService } from './fyers.service.js';
@@ -1755,11 +1756,13 @@ export class TelegramAlertService {
     }
     if (data === 'test_session_alert') {
       await this.answerCallbackQuery(botToken, cq.id, 'Dispatched test session alert!');
+      const userTz = user.aiSettings?.userTimezone || 'Asia/Kolkata';
+      const london = MarketSessionsService.getSessionById('LONDON_OPEN', new Date(), userTz);
       await this.sendGoldSessionAlert(
         user,
-        '🇬🇧 London Open (08:00 UTC / 13:30 IST)',
-        'Major European liquidity injection. Watch for breakout expansions, institutional retests, and initial direction setting.',
-        'High volume surge; false breakout traps common at session open.'
+        london.displayName,
+        london.description,
+        london.keyFocus
       );
       return;
     }
@@ -11167,76 +11170,35 @@ export class TelegramAlertService {
   }
 
   /**
-   * Responds to /sessions command with live status of global market sessions.
+   * Responds to /sessions command with live DST-aware status of global market sessions.
    */
   private static async handleMarketSessionsCommand(user: any, botToken: string, chatId: string | number): Promise<void> {
     try {
       const now = new Date();
+      const userTz = user.aiSettings?.userTimezone || 'Asia/Kolkata';
+      const sessions = MarketSessionsService.getSessionsForDate(now, userTz);
+      const dstRegime = MarketSessionsService.getDstRegimeSummary(now);
+
       const utcHours = now.getUTCHours();
       const utcMinutes = now.getUTCMinutes();
-      const totalUtcMins = utcHours * 60 + utcMinutes;
-
-      const SESSIONS = [
-        {
-          id: 'ASIAN_OPEN',
-          name: '🇯🇵 Tokyo / Asian Session',
-          openUtc: 0, // 00:00 UTC (05:30 IST)
-          closeUtc: 9 * 60, // 09:00 UTC (14:30 IST)
-          label: '00:00 - 09:00 UTC (05:30 - 14:30 IST)',
-          desc: 'Base range formation & liquidity accumulation',
-        },
-        {
-          id: 'NSE_OPEN',
-          name: '🇮🇳 Indian Market (NSE)',
-          openUtc: 3 * 60 + 45, // 03:45 UTC (09:15 IST)
-          closeUtc: 10 * 60, // 10:00 UTC (15:30 IST)
-          label: '03:45 - 10:00 UTC (09:15 - 15:30 IST)',
-          desc: 'Indian equities, indices & MCX opening range',
-        },
-        {
-          id: 'LONDON_OPEN',
-          name: '🇬🇧 London Session',
-          openUtc: 8 * 60, // 08:00 UTC (13:30 IST)
-          closeUtc: 16 * 60 + 30, // 16:30 UTC (22:00 IST)
-          label: '08:00 - 16:30 UTC (13:30 - 22:00 IST)',
-          desc: 'Peak European liquidity, breakout expansions & initial trend',
-        },
-        {
-          id: 'NY_OPEN',
-          name: '🇺🇸 New York Session',
-          openUtc: 13 * 60 + 30, // 13:30 UTC (19:00 IST)
-          closeUtc: 21 * 60, // 21:00 UTC (02:30 IST)
-          label: '13:30 - 21:00 UTC (19:00 - 02:30 IST)',
-          desc: 'Peak Gold volume, US equity cash open, highest volatility',
-        },
-        {
-          id: 'LONDON_FIX',
-          name: '🇬🇧 London PM Gold Fix',
-          openUtc: 15 * 60, // 15:00 UTC (20:30 IST)
-          closeUtc: 15 * 60 + 30, // 15:30 UTC (21:00 IST)
-          label: '15:00 UTC (20:30 IST)',
-          desc: 'Bullion bank institutional benchmark pricing window',
-        },
-      ];
-
       const istTimeStr = now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
       const utcTimeStr = `${String(utcHours).padStart(2, '0')}:${String(utcMinutes).padStart(2, '0')} UTC`;
 
       let text = `🌐 <b>GLOBAL MARKET SESSIONS RADAR</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⏰ <b>Current Time:</b> ${istTimeStr} IST (${utcTimeStr})\n\n`;
+        `⏰ <b>Current Time:</b> ${istTimeStr} IST (${utcTimeStr})\n` +
+        `🕒 <b>Auto-DST Regime:</b> ${dstRegime.summaryLine}\n\n`;
 
-      for (const s of SESSIONS) {
-        const isActive = totalUtcMins >= s.openUtc && totalUtcMins < s.closeUtc;
-        const statusBadge = isActive ? '🟢 <b>ACTIVE NOW</b>' : '⚪ <i>Closed</i>';
-        text += `• <b>${s.name}</b>\n` +
+      for (const s of sessions) {
+        const statusBadge = s.isActiveNow ? '🟢 <b>ACTIVE NOW</b>' : '⚪ <i>Closed</i>';
+        text += `• <b>${s.radarName}</b>\n` +
           `  Status: ${statusBadge}\n` +
-          `  Hours: <code>${s.label}</code>\n` +
-          `  Focus: <i>${s.desc}</i>\n\n`;
+          `  Hours: <code>${s.hoursLabel}</code>\n` +
+          `  Focus: <i>${s.radarDesc}</i>\n\n`;
       }
 
       const isSubscribed = user.liveWatcherSettings?.telegramAlertEvents?.sessionTransition !== false;
-      text += `⚙️ <i>Session Transition Alerts: <b>${isSubscribed ? '🔔 Subscribed' : '🔕 Muted'}</b></i>`;
+      text += `⚙️ <i>Session Transition Alerts (Auto-DST): <b>${isSubscribed ? '🔔 Subscribed' : '🔕 Muted'}</b></i>`;
 
       const buttons: ITelegramInlineButton[][] = [
         [

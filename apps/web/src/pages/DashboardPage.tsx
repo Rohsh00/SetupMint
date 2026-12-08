@@ -62,10 +62,18 @@ import { PropChallengePanel } from '../components/dashboard/PropChallengePanel.j
 import { LiveMarketChart } from '../components/dashboard/PropLiveMarketChart.js';
 import { HelpHint } from '../components/help/index.js';
 import { DashboardAiBriefingCard } from '../components/dashboard/DashboardAiBriefingCard.js';
+import { QuickStartOnboardingCard } from '../components/onboarding/QuickStartOnboardingCard.js';
 import { toast } from '../context/ToastContext.js';
 
 export function DashboardPage() {
   const navigate = useNavigate();
+  const outletCtx = useOutletContext<{
+    selectedAccountId?: string;
+    scope?: string;
+    isPropMode?: boolean;
+    openTradeModal?: () => void;
+    openFeatureGuide?: () => void;
+  } | null>();
   const { openDrill } = useTradeDrilldown();
   const { startDate, endDate, preset } = useDateRange();
   const { scope, isPropMode, queryParams, selectedAccountId, accounts, propAccounts, currency: scopeCurrency, isMultiCurrency, currencies } = useAccountScope();
@@ -513,6 +521,13 @@ export function DashboardPage() {
           accountId={selectedAccountId !== 'ALL' ? selectedAccountId : undefined}
         />
       )}
+
+      {/* Quick-Start Onboarding Checklist (auto-hides once complete or dismissed) */}
+      <QuickStartOnboardingCard
+        totalTrades={Number(stats?.totalTrades || 0)}
+        onOpenTradeModal={outletCtx?.openTradeModal}
+        onOpenFeatureGuide={outletCtx?.openFeatureGuide}
+      />
 
       {/* KPI Stats Grid */}
       <Grid container spacing={2.5}>

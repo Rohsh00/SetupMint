@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import mongoose from 'mongoose';
 import Decimal from 'decimal.js';
@@ -1824,6 +1826,7 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
       : undefined;
     const apiOrigin = resolvePublicApiOrigin(req);
     const baseWebhookUrl = `${apiOrigin}/api/v1/integrations/mt5/webhook`;
+    const eaStatus = Mt5CommandService.getLastActive(account._id);
 
     return reply.send({
       success: true,
@@ -1836,8 +1839,71 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
           ? `${apiOrigin}/api/v1/integrations/mt5/screenshot?token=${decryptedSecret}`
           : `${apiOrigin}/api/v1/integrations/mt5/screenshot`,
         updatedAt: account.mt5WebhookSecretUpdatedAt || null,
+        eaActive: eaStatus.isActive,
+        secondsAgo: eaStatus.secondsAgo,
       },
     });
+  });
+
+  // Download pre-configured SetupMint MT5 Bridge EA (.mq5) with this account's exact webhook URL & cryptographic secret
+  app.get('/:id/mt5-ea-download', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id });
+    if (!account) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+      });
+    }
+
+    // Auto-provision a cryptographic secret if this account does not have one yet
+    let secret = account.mt5WebhookSecretEncrypted
+      ? safeDecryptSecret(account.mt5WebhookSecretEncrypted)
+      : undefined;
+
+    if (!secret) {
+      secret = `sm_mt5_${crypto.randomBytes(24).toString('hex')}`;
+      account.mt5WebhookSecretHash = crypto.createHash('sha256').update(secret).digest('hex');
+      account.mt5WebhookSecretEncrypted = encryptSecret(secret) || undefined;
+      account.mt5WebhookSecretUpdatedAt = new Date();
+      await account.save();
+    }
+
+    const candidatePaths = [
+      path.resolve(__dirname, '../../../../scripts/mt5/SetupMint_Elefin_Bridge.mq5'),
+      path.resolve(process.cwd(), 'scripts/mt5/SetupMint_Elefin_Bridge.mq5'),
+      path.resolve(process.cwd(), '../../scripts/mt5/SetupMint_Elefin_Bridge.mq5'),
+    ];
+
+    const templatePath = candidatePaths.find((p) => fs.existsSync(p));
+    if (!templatePath) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'EA_TEMPLATE_NOT_FOUND', message: 'MT5 Bridge EA template file not found on server.' },
+      });
+    }
+
+    const apiOrigin = resolvePublicApiOrigin(req);
+    const baseWebhookUrl = `${apiOrigin}/api/v1/integrations/mt5/webhook`;
+    const safeUrl = baseWebhookUrl.replace(/"/g, '');
+    const safeToken = secret.replace(/"/g, '');
+    const safeAccountLabel = String(account.name || 'MT5').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28) || 'MT5';
+
+    let source = fs.readFileSync(templatePath, 'utf8');
+    source = source.replace(
+      /(input\s+string\s+InpSetupMintUrl\s*=\s*")[^"]*(";)/,
+      `$1${safeUrl}$2`
+    );
+    source = source.replace(
+      /(input\s+string\s+InpToken\s*=\s*")[^"]*(";)/,
+      `$1${safeToken}$2`
+    );
+
+    const filename = `SetupMint_MT5_Bridge_${safeAccountLabel}.mq5`;
+    return reply
+      .header('Content-Type', 'text/plain; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'no-store')
+      .send(source);
   });
 
   // Generate or rotate per-account cryptographic MT5 webhook secret (sm_mt5_...)

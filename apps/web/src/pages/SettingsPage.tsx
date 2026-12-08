@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Box,
@@ -103,8 +103,9 @@ export function SettingsPage() {
   // Active Tab state:
   // 0: Execution & Scaling, 1: Risk & Guardrails, 2: Telegram & Mobile,
   // 3: Market Structure, 4: Broker Connections, 5: Profile & System
-  const [activeTab, setActiveTab] = useState<number>(() => {
-    const p = new URLSearchParams(window.location.search).get('tab');
+  const location = useLocation();
+  const resolveTabIndexFromSearch = (search: string): number => {
+    const p = new URLSearchParams(search).get('tab');
     if (p === 'execution' || p === 'live') return 0;
     if (p === 'risk') return 1;
     if (p === 'telegram' || p === 'mobile') return 2;
@@ -112,7 +113,16 @@ export function SettingsPage() {
     if (p === 'brokers') return 4;
     if (p === 'profile' || p === 'account') return 5;
     return 0;
-  });
+  };
+
+  const [activeTab, setActiveTab] = useState<number>(() => resolveTabIndexFromSearch(location.search));
+
+  useEffect(() => {
+    const p = new URLSearchParams(location.search).get('tab');
+    if (p) {
+      setActiveTab(resolveTabIndexFromSearch(location.search));
+    }
+  }, [location.search]);
 
   const handleTabChange = (_: React.SyntheticEvent, newValue: number) => {
     setActiveTab(newValue);

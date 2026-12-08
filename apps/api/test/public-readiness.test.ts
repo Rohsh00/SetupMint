@@ -216,6 +216,27 @@ describe('Public SaaS Launch Readiness: RBAC, MT5 Secrets, CORS, Quotas, BYOK AI
     });
     expect(shadowedHeaderRes.statusCode).toBe(200);
     expect(shadowedHeaderRes.json().status).toBe('CONNECTED');
+
+    // 8. Pre-configured MT5 Bridge EA download embeds this account's exact secret & enforces tenant isolation
+    const eaDownloadRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/accounts/${starterAccountId}/mt5-ea-download`,
+      headers: { authorization: `Bearer ${userToken}` },
+    });
+    expect(eaDownloadRes.statusCode).toBe(200);
+    expect(eaDownloadRes.headers['content-disposition']).toContain('SetupMint_MT5_Bridge_');
+    expect(eaDownloadRes.body).toContain(`InpToken        = "${secret}"`);
+    expect(eaDownloadRes.body).toContain('/api/v1/integrations/mt5/webhook');
+
+    // 9. GET /mt5-webhook includes live EA heartbeat status
+    const webhookStatusRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/accounts/${starterAccountId}/mt5-webhook`,
+      headers: { authorization: `Bearer ${userToken}` },
+    });
+    expect(webhookStatusRes.statusCode).toBe(200);
+    expect(webhookStatusRes.json().data.eaActive).toBe(true);
+    expect(typeof webhookStatusRes.json().data.secondsAgo).toBe('number');
   });
 
   it('rejects spoofed substring CORS origins (e.g. evil-localhost.com and evil.onrender.com)', async () => {

@@ -1703,6 +1703,16 @@ export class TelegramAlertService {
       await this.handleTradesCommand(user, botToken, chatId);
       return;
     }
+    if (data === 'cmd_checklist') {
+      await this.answerCallbackQuery(botToken, cq.id, 'Loading Pre-Trade Checklist...');
+      await this.handleChecklistCommand(user, botToken, chatId, []);
+      return;
+    }
+    if (data === 'cmd_help') {
+      await this.answerCallbackQuery(botToken, cq.id, 'Opening command guide...');
+      await this.sendHelpMessage(user, botToken, chatId);
+      return;
+    }
     if (data === 'cmd_risk') {
       await this.answerCallbackQuery(botToken, cq.id, 'Loading Prop Firm Risk Radar...');
       await this.handleRiskCommand(user, botToken, chatId);
@@ -3427,9 +3437,9 @@ export class TelegramAlertService {
           `Your Telegram Chat ID is: <code>${chatId}</code>\n\n` +
           `To connect your trading terminal:\n` +
           `1. Open SetupMint in your browser\n` +
-          `2. Go to <b>Settings > Live Watcher > Telegram Off-Screen Push Alerts</b>\n` +
+          `2. Go to <b>Settings → Telegram &amp; Mobile</b>\n` +
           `3. Paste your Chat ID (<code>${chatId}</code>) and your Bot Token\n` +
-          `4. Click <b>Test Connection</b> & <b>Save Execution Settings</b>.`
+          `4. Click <b>Test Link</b> &amp; <b>Save</b>.`
         );
       }
       return;
@@ -3443,48 +3453,34 @@ export class TelegramAlertService {
 
     switch (command) {
       case '/start':
+        await this.sendMessage(
+          botToken,
+          chatId,
+          `🚀 <b>Welcome to SetupMint Terminal, ${user.name || 'Trader'}!</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `Your 2-way trading cockpit is connected. Quick-start actions:\n\n` +
+          `📌 <b>/pin</b> — Pin live market prices & floating P&amp;L header (auto-refreshes every 3.5s)\n` +
+          `✅ <b>/checklist</b> — Run your 3-layer Pre-Trade Go/No-Go gate before entry\n` +
+          `🎙️ <b>/eod</b> — Record an End-of-Day Closing Voice Brief (AI transcribes &amp; fills your journal)\n` +
+          `🤖 <b>/ask &lt;question&gt;</b> — Ask SetupMint AI Copilot about your stats, edge, or leaks\n` +
+          `⚡ <b>/gold</b>, <b>/eth</b>, <b>/sl</b>, <b>/lockbe</b>, <b>/close</b> — 1-tap trade &amp; risk control\n\n` +
+          `<i>💡 Tip: For exact 24/7 live broker quotes &amp; 1-tap MT5 execution, download your pre-configured MT5 Bridge EA in SetupMint → Settings → Broker Connections.</i>`,
+          [
+            [
+              { text: '📌 Pin Live Cockpit', callback_data: 'cmd_pin_cockpit' },
+              { text: '✅ Pre-Trade Checklist', callback_data: 'cmd_checklist' },
+            ],
+            [
+              { text: '🎙️ EOD Voice Brief', callback_data: 'cmd_eod_voice' },
+              { text: '📖 All Commands', callback_data: 'cmd_help' },
+            ],
+          ]
+        );
         await this.handleCockpitCommand(user, botToken, chatId);
         break;
 
       case '/help':
-        await this.sendMessage(
-          botToken,
-          chatId,
-          `👋 <b>SetupMint Terminal Commands</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `• <b>/check &lt;sym&gt; [buy|sell] &lt;entry&gt; &lt;sl&gt; [tp]</b> — AI pre-flight trade validator (edge, R:R, tilt risk)\n` +
-          `• <b>/checklist [on|off]</b> — Live 3-layer Pre-Trade Checklist & toggle 1-tap order gate\n` +
-          `• <b>/edge</b> or <b>/leaks</b> — Unsupervised AI edge & leak mining across trade history\n` +
-          `• <b>/lockbe</b> — 1-tap lock all open positions to breakeven\n` +
-          `• <b>/ask &lt;query&gt;</b> — AI conversational copilot (or ask directly in plain English)\n` +
-          `• <b>/gold [buy|sell] [vol]</b> — 1-tap Gold trade with preset SL & TP (e.g. <code>/gold buy 0.10</code>)\n` +
-          `• <b>/eth [buy|sell] [vol]</b> — 1-tap ETH trade with preset SL & TP (e.g. <code>/eth buy 1.0</code>)\n` +
-          `• <b>/alert &lt;price&gt;</b> — Set price level alert (e.g. <code>/alert 2685.50</code> or <code>/alert eth 3420</code>)\n` +
-          `• <b>/alerts</b> — List active price alerts & risk states with 1-tap Cancel\n` +
-          `• <b>/trade</b> or <b>/cockpit</b> — Full interactive 1-tap execution grid\n` +
-          `• <b>/pin</b> — Pin live price & positions header with cut-to-cut auto-refresh\n` +
-          `• <b>/unpin</b> — Unpin live cockpit header and stop auto-refresh ticker\n` +
-          `• <b>/close [gold|eth]</b> — Close active positions for symbol (or all)\n` +
-          `• <b>/risk &lt;gold|eth&gt; &lt;$amt&gt;</b> — Auto-calculate lot size from dollar risk\n` +
-          `• <b>/price [symbol]</b> — Live real-time market quote & spread (e.g. <code>/price XAUUSD</code>)\n` +
-          `• <b>/pnl</b> — Live floating PnL, open R-multiple & day PnL\n` +
-          `• <b>/trades</b> — List active open trades with live charts & 1-tap Exit\n` +
-          `• <b>/sl &lt;price&gt;</b> — Set or trail Stop Loss directly (e.g. <code>/sl 2735.50</code> or reply with price)\n` +
-          `• <b>/chart [timeframe]</b> — Instant live candlestick chart (1m, 5m, 15m, 1h)\n` +
-          `• <b>/summary</b> — Today's performance stats, win rate & harvested R\n` +
-          `• <b>/coach [date]</b> — Post-session AI Coach debrief (strengths, leaks & rule for tomorrow)\n` +
-          `• <b>/news</b> — Upcoming XAUUSD / Gold catalysts & countdown\n` +
-          `• <b>/newsremind &lt;mins&gt;</b> — Set custom alert reminder (e.g. <code>/newsremind 15</code> or <code>/newsremind off</code>)\n` +
-          `• <b>/sessions</b> — Global market session radar & transition schedule (Tokyo, NSE, London, NY, London PM Fix)\n` +
-          `• <b>/alerts</b> — List active alert states and snoozed trades\n` +
-          `• <b>/snooze</b> — Snooze alerts for 15 minutes\n` +
-          `• <b>/mute &lt;mins&gt;</b> — Mute audible notifications\n` +
-          `• <b>/lock</b> / <b>/unlock</b> — Restrict or allow new trade placement from Telegram\n` +
-          `• <b>/guardrails [on|off]</b> — Enforce or bypass pre-trade risk guardrails on Telegram orders\n` +
-          `• <b>/adaptive [on|off]</b> — Enforce or bypass adaptive day-risk blocking (trade limits & defensive caps)\n` +
-          `• <b>/panic</b> — Emergency killswitch to market-exit all positions across MT5 & FYERS\n\n` +
-          `<i>Connected account: ${user.name || user.email}</i>`
-        );
+        await this.sendHelpMessage(user, botToken, chatId);
         break;
 
       case '/checklist':
@@ -11611,5 +11607,38 @@ export class TelegramAlertService {
       console.warn(`[TelegramAlertService] sendAutoExecutionAlert failed:`, err.message);
       return false;
     }
+  }
+
+  /**
+   * Sends the full Telegram Terminal Commands reference card (used by /help and welcome quick-start button).
+   */
+  static async sendHelpMessage(user: any, botToken: string, chatId: string | number): Promise<void> {
+    await this.sendMessage(
+      botToken,
+      chatId,
+      `👋 <b>SetupMint Terminal Commands</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `• <b>/pin</b> / <b>/unpin</b> — Pin live price &amp; positions header (auto-refresh) or unpin\n` +
+      `• <b>/cockpit</b> or <b>/trade</b> — Full interactive 1-tap execution grid\n` +
+      `• <b>/checklist [on|off]</b> — Live 3-layer Pre-Trade Checklist &amp; toggle 1-tap order gate\n` +
+      `• <b>/check &lt;sym&gt; [buy|sell] &lt;entry&gt; &lt;sl&gt; [tp]</b> — AI pre-flight trade validator (edge, R:R, tilt risk)\n` +
+      `• <b>/eod</b> — Record an End-of-Day Closing Voice Brief (AI transcribes &amp; fills your Daily Journal)\n` +
+      `• <b>/ask &lt;query&gt;</b> — AI conversational copilot (or ask directly in plain English)\n` +
+      `• <b>/edge</b> or <b>/leaks</b> — Unsupervised AI edge &amp; leak mining across trade history\n` +
+      `• <b>/gold [buy|sell] [vol]</b> — 1-tap Gold trade with preset SL &amp; TP (e.g. <code>/gold buy 0.10</code>)\n` +
+      `• <b>/eth [buy|sell] [vol]</b> — 1-tap ETH trade with preset SL &amp; TP (e.g. <code>/eth buy 1.0</code>)\n` +
+      `• <b>/lockbe</b> — 1-tap lock all open positions to breakeven\n` +
+      `• <b>/sl &lt;price&gt;</b> / <b>/tp &lt;price&gt;</b> / <b>/removetp</b> — Adjust SL/TP or switch to runner mode\n` +
+      `• <b>/close [gold|eth]</b> — Close active positions for symbol (or all)\n` +
+      `• <b>/alert &lt;price&gt;</b> / <b>/alerts</b> — Set or manage live price level alerts\n` +
+      `• <b>/price [symbol]</b> — Live real-time market quote &amp; spread\n` +
+      `• <b>/pnl</b> / <b>/trades</b> / <b>/summary</b> — Live floating PnL, open trades &amp; daily stats\n` +
+      `• <b>/chart [timeframe]</b> — Instant live candlestick chart (1m, 5m, 15m, 1h)\n` +
+      `• <b>/coach [date]</b> — Post-session AI Coach debrief (strengths, leaks &amp; rule for tomorrow)\n` +
+      `• <b>/news</b> / <b>/sessions</b> — Upcoming macro catalysts &amp; market session radar\n` +
+      `• <b>/lock</b> / <b>/unlock</b> / <b>/guardrails [on|off]</b> — Execution &amp; risk safety controls\n` +
+      `• <b>/panic</b> — Emergency killswitch to market-exit all open positions\n\n` +
+      `<i>Connected account: ${user.name || user.email}</i>`
+    );
   }
 }

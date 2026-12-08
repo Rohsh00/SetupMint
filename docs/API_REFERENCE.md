@@ -1412,7 +1412,8 @@ Hands-free spoken briefings and trade actions authenticated via per-user CarPlay
 ## 20. Additional Live, MT5, Account Governance & Self-Service Endpoints
 - **Live SSE & Execution (`/api/v1/trades`):** `GET /live/stream` (SSE tick stream), `GET /live/quotes`, `POST /:id/live-pulse`, `GET / PUT /:id/ladder-rules`, `POST /:id/mt5-capture-screenshot`, `POST /:id/auto-classify`, `POST /auto-classify-batch`.
 - **MT5 / Elefin Bridge (`/api/v1/integrations/mt5` & `/api/v1/accounts`):**
-  - `GET /api/v1/accounts/:id/mt5-webhook` & `POST /api/v1/accounts/:id/mt5-webhook/rotate` — View or rotate per-account cryptographic MT5 webhook secret (`sm_mt5_...`).
+  - `GET /api/v1/accounts/:id/mt5-webhook` & `POST /api/v1/accounts/:id/mt5-webhook/rotate` — View or rotate per-account cryptographic MT5 webhook secret (`sm_mt5_...`) along with live EA heartbeat status (`eaActive`, `secondsAgo`).
+  - `GET /api/v1/accounts/:id/mt5-ea-download` — Download a pre-configured `SetupMint_MT5_Bridge_<account>.mq5` Expert Advisor with the account's exact public webhook URL and per-account cryptographic `sm_mt5_...` secret embedded (auto-provisioning the secret if not yet created).
   - `POST /api/v1/integrations/mt5/webhook` & `POST /api/v1/integrations/mt5/screenshot` — Authenticated strictly via per-account cryptographic secret (`x-mt5-secret` / `token`); unauthenticated requests return `401 MT5_UNAUTHORIZED`.
 - **Extended Analytics (`/api/v1/analytics`):** `GET /pyramiding`, `GET /sizing`, `GET /killzones`, `GET /news-impact`, `GET /summary`.
 - **Settings, Quotas & Account Deletion (`/api/v1/settings`):** `POST /test-gold-news-result-alert`, `POST /test-session-alert`, `POST /sample-alert`, `POST /run-backup` *(Admin only — `requireAdmin`)*, `DELETE /account` *(Self-service permanent deletion requiring password + `"DELETE MY ACCOUNT"` confirmation)*. `GET /system-status` includes per-user `quota` usage and restricts global `backup` status to `ADMIN`.

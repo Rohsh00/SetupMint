@@ -244,6 +244,8 @@ export const api = {
         webhookUrl: string;
         screenshotUrl: string;
         updatedAt: string | null;
+        eaActive?: boolean;
+        secondsAgo?: number | null;
       }>(`/accounts/${id}/mt5-webhook`),
     rotateMt5Webhook: (id: string) =>
       request<{
@@ -254,6 +256,38 @@ export const api = {
         screenshotUrl: string;
         updatedAt: string;
       }>(`/accounts/${id}/mt5-webhook/rotate`, { method: 'POST' }),
+    downloadMt5Ea: async (id: string): Promise<{ filename: string }> => {
+      const headers = new Headers();
+      const token = typeof window !== 'undefined' ? localStorage.getItem('tv_token') : null;
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      const res = await fetch(`${BASE_URL}/accounts/${id}/mt5-ea-download`, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new ApiError(
+          errData?.error?.message || 'Failed to download MT5 Bridge EA',
+          errData?.error?.code || `HTTP_${res.status}`,
+          errData?.error?.details,
+          res.status
+        );
+      }
+      const disp = res.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || 'SetupMint_MT5_Bridge.mq5';
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      return { filename };
+    },
     updatePropLedger: (
       id: string,
       payload: {

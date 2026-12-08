@@ -64,6 +64,8 @@ import { TradeDrillDrawer } from '../drilldown/TradeDrillDrawer.js';
 import { SetupMintLogo } from '../brand/SetupMintLogo.js';
 import { CommandPalette } from './CommandPalette.js';
 import { AiCopilotDrawer } from '../copilot/AiCopilotDrawer.js';
+import { FeatureGuideModal } from '../onboarding/FeatureGuideModal.js';
+import ExploreRoundedIcon from '@mui/icons-material/ExploreRounded';
 import { toast } from '../../context/ToastContext.js';
 
 const DRAWER_WIDTH = 250;
@@ -84,6 +86,7 @@ export function AppLayout() {
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
   const [tradeModalInitialValues, setTradeModalInitialValues] = useState<any>(undefined);
   const [isPreTradeChecklistOpen, setIsPreTradeChecklistOpen] = useState(false);
+  const [isFeatureGuideOpen, setIsFeatureGuideOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotInitialQuestion, setCopilotInitialQuestion] = useState<string | undefined>(undefined);
@@ -1068,6 +1071,30 @@ export function AppLayout() {
                 </Button>
               )}
 
+              {/* Explore Features & Quick-Start Guide Trigger */}
+              <Tooltip title="Explore SetupMint Features & Setup Guides" arrow>
+                <IconButton
+                  id="feature-guide-trigger-btn"
+                  onClick={() => setIsFeatureGuideOpen(true)}
+                  size="small"
+                  aria-label="Explore SetupMint Features"
+                  sx={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 2,
+                    border: `1px solid ${muiTheme.palette.divider}`,
+                    backgroundColor: isDark ? 'rgba(17, 24, 39, 0.5)' : 'rgba(255, 255, 255, 0.8)',
+                    color: muiTheme.palette.primary.main,
+                    '&:hover': {
+                      backgroundColor: muiTheme.palette.action.hover,
+                      borderColor: muiTheme.palette.primary.main,
+                    },
+                  }}
+                >
+                  <ExploreRoundedIcon sx={{ fontSize: 19 }} />
+                </IconButton>
+              </Tooltip>
+
               {/* Theme Toggle Button */}
               <Tooltip
                 title={resolvedTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
@@ -1173,6 +1200,18 @@ export function AppLayout() {
                   <ListItemText primary="Settings & Profile" />
                 </MenuItem>
                 <MenuItem
+                  onClick={() => {
+                    setUserMenuAnchor(null);
+                    setIsFeatureGuideOpen(true);
+                  }}
+                  sx={{ borderRadius: 1.5 }}
+                >
+                  <ListItemIcon>
+                    <ExploreRoundedIcon fontSize="small" color="primary" />
+                  </ListItemIcon>
+                  <ListItemText primary="Explore Features & Guides" />
+                </MenuItem>
+                <MenuItem
                   id="header-logout-btn"
                   onClick={handleLogout}
                   disabled={isLoggingOut}
@@ -1203,7 +1242,15 @@ export function AppLayout() {
             pb: { xs: '84px', md: 4 },
           }}
         >
-          <Outlet context={{ selectedAccountId, scope, isPropMode }} />
+          <Outlet
+            context={{
+              selectedAccountId,
+              scope,
+              isPropMode,
+              openTradeModal: () => setIsTradeModalOpen(true),
+              openFeatureGuide: () => setIsFeatureGuideOpen(true),
+            }}
+          />
         </Box>
 
         {/* Mobile First Sticky Bottom Navigation */}
@@ -1427,6 +1474,14 @@ export function AppLayout() {
 
       {/* Universal Trade Drilldown Drawer */}
       <TradeDrillDrawer />
+
+      {/* Explore SetupMint Features & Quick-Start Guide Modal */}
+      <FeatureGuideModal
+        open={isFeatureGuideOpen}
+        onClose={() => setIsFeatureGuideOpen(false)}
+        onOpenChecklist={() => setIsPreTradeChecklistOpen(true)}
+        onOpenCopilot={() => setIsCopilotOpen(true)}
+      />
 
       {/* MT5 Sync & Trade Report Importer Modal */}
       <SyncMt5Modal

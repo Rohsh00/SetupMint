@@ -163,10 +163,9 @@ export function TelegramMobileTab({
 }: TelegramMobileTabProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
-  const [showCheatsheet, setShowCheatsheet] = useState(false);
-  const [showCarPlay, setShowCarPlay] = useState(false);
-
   const hasConfiguredCreds = Boolean(telegramBotToken || userBotToken) && Boolean(telegramChatId || userChatId);
+  const [showCheatsheet, setShowCheatsheet] = useState(!hasConfiguredCreds);
+  const [showCarPlay, setShowCarPlay] = useState(false);
 
   return (
     <form onSubmit={onSave} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -921,49 +920,29 @@ export function TelegramMobileTab({
 
           <Collapse in={showCheatsheet}>
             <Grid container spacing={1.5} sx={{ pt: 1 }}>
-              <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-                <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: isDark ? 'rgba(0,0,0,0.2)' : 'grey.100', border: 1, borderColor: 'divider' }}>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 800, color: '#EAB308', display: 'block' }}>
-                    /gold [buy|sell] [lots]
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    1-tap Gold order with your saved presets
-                  </Typography>
-                </Box>
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-                <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: isDark ? 'rgba(0,0,0,0.2)' : 'grey.100', border: 1, borderColor: 'divider' }}>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 800, color: '#38BDF8', display: 'block' }}>
-                    /eth [buy|sell] [lots]
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    1-tap Ethereum contract order
-                  </Typography>
-                </Box>
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-                <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: isDark ? 'rgba(0,0,0,0.2)' : 'grey.100', border: 1, borderColor: 'divider' }}>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 800, color: 'success.main', display: 'block' }}>
-                    /pnl or /trades
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Live floating PnL, Net R &amp; day total
-                  </Typography>
-                </Box>
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6, md: 3 }}>
-                <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: isDark ? 'rgba(0,0,0,0.2)' : 'grey.100', border: 1, borderColor: 'divider' }}>
-                  <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 800, color: 'error.main', display: 'block' }}>
-                    /panic
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Emergency market-exit for all open positions
-                  </Typography>
-                </Box>
-              </Grid>
+              {[
+                { cmd: '/pin & /cockpit', color: 'primary.main', desc: 'Pin live auto-refreshing price & floating P&L header (every 3.5s) + 1-tap order grid' },
+                { cmd: '/checklist', color: 'success.main', desc: 'Run your 3-layer Pre-Trade Go/No-Go gate before executing directly from Telegram' },
+                { cmd: '/eod', color: '#f59e0b', desc: 'Send a closing voice note — AI transcribes & auto-fills your Daily Journal & Voice Vault' },
+                { cmd: '/ask <question>', color: '#8b5cf6', desc: 'Chat with SetupMint AI Copilot about win rate, leaks, sessions, or recent trades' },
+                { cmd: '/gold [buy|sell] [lots]', color: '#EAB308', desc: '1-tap Gold order with your saved SL buffer & target R:R presets' },
+                { cmd: '/eth [buy|sell] [lots]', color: '#38BDF8', desc: '1-tap Ethereum order with preset sizing & risk guardrails' },
+                { cmd: '/sl, /tp, /lockbe', color: 'info.main', desc: 'Trail stop loss, lock breakeven, or switch position to runner mode (/removetp)' },
+                { cmd: '/pnl, /trades, /coach', color: 'success.main', desc: 'Live floating PnL, open positions with charts, and AI post-session debrief' },
+                { cmd: '/alert <price> & /news', color: '#ec4899', desc: 'Arm live price alerts and view upcoming Gold / macro catalyst countdowns' },
+                { cmd: '/panic', color: 'error.main', desc: 'Emergency killswitch to market-exit all open positions across connected brokers' },
+              ].map((item) => (
+                <Grid key={item.cmd} size={{ xs: 12, sm: 6, md: 4 }}>
+                  <Box sx={{ p: 1.25, height: '100%', borderRadius: 1.5, bgcolor: isDark ? 'rgba(0,0,0,0.2)' : 'grey.100', border: 1, borderColor: 'divider' }}>
+                    <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 800, color: item.color, display: 'block' }}>
+                      {item.cmd}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4 }}>
+                      {item.desc}
+                    </Typography>
+                  </Box>
+                </Grid>
+              ))}
             </Grid>
           </Collapse>
         </CardContent>

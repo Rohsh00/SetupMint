@@ -32,6 +32,8 @@ import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRounded from '@mui/icons-material/ExpandLessRounded';
 import TimelineRounded from '@mui/icons-material/TimelineRounded';
 import FlashOnRounded from '@mui/icons-material/FlashOnRounded';
+import DownloadRounded from '@mui/icons-material/DownloadRounded';
+import HelpOutlineRounded from '@mui/icons-material/HelpOutlineRounded';
 import { HelpHint } from '../../components/help/index.js';
 import { toast } from '../../context/ToastContext.js';
 
@@ -169,8 +171,13 @@ export function BrokerConnectionsTab({
     secret: string | null;
     webhookUrl: string;
     screenshotUrl: string;
+    eaActive?: boolean;
+    secondsAgo?: number | null;
   } | null>(null);
   const [isRotatingMt5Secret, setIsRotatingMt5Secret] = useState(false);
+  const [isDownloadingMt5Ea, setIsDownloadingMt5Ea] = useState(false);
+  const [isCheckingMt5Status, setIsCheckingMt5Status] = useState(false);
+  const [showMt5Guide, setShowMt5Guide] = useState(false);
 
   useEffect(() => {
     if (!hasMt5Account) return;
@@ -223,12 +230,57 @@ export function BrokerConnectionsTab({
     setIsRotatingMt5Secret(true);
     try {
       const res: any = await api.accounts.rotateMt5Webhook(selectedMt5AccountId);
-      setMt5WebhookInfo(res?.data || res || null);
-      toast.success('New cryptographic MT5 webhook secret generated! Update your MT5 EA URL.');
+      setMt5WebhookInfo((prev) => ({ ...(prev || {}), ...(res?.data || res || {}) }));
+      toast.success('New cryptographic MT5 webhook secret generated! Re-download the EA or update InpToken in MT5.');
     } catch (err: any) {
       toast.error(err.message || 'Failed to rotate MT5 webhook secret');
     } finally {
       setIsRotatingMt5Secret(false);
+    }
+  };
+
+  const handleDownloadMt5Ea = async () => {
+    if (!selectedMt5AccountId) return;
+    setIsDownloadingMt5Ea(true);
+    try {
+      const { filename } = await api.accounts.downloadMt5Ea(selectedMt5AccountId);
+      // Refresh webhook info in case a cryptographic secret was auto-provisioned during download
+      const updated: any = await api.accounts.getMt5Webhook(selectedMt5AccountId).catch(() => null);
+      if (updated) {
+        setMt5WebhookInfo(updated?.data || updated);
+      }
+      toast.success(`Downloaded ${filename} with your webhook URL & secret pre-filled!`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to download pre-configured MT5 Bridge EA');
+    } finally {
+      setIsDownloadingMt5Ea(false);
+    }
+  };
+
+  const handleRefreshMt5Status = async () => {
+    if (!selectedMt5AccountId) return;
+    setIsCheckingMt5Status(true);
+    try {
+      const status: any = await api.accounts.getMt5Status(selectedMt5AccountId);
+      const data = status?.data || status;
+      setMt5WebhookInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              eaActive: Boolean(data?.eaActive),
+              secondsAgo: data?.secondsAgo ?? null,
+            }
+          : prev
+      );
+      if (data?.eaActive) {
+        toast.success(`MT5 Bridge is LIVE (last tick ${data.secondsAgo ?? 0}s ago).`);
+      } else {
+        toast.info('No recent MT5 heartbeat detected yet. Attach the EA in MT5 with Algo Trading enabled.');
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Could not check MT5 heartbeat');
+    } finally {
+      setIsCheckingMt5Status(false);
     }
   };
   const isDark = muiTheme.palette.mode === 'dark';
@@ -796,24 +848,61 @@ export function BrokerConnectionsTab({
                 }}
               >
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                    <KeyRounded fontSize="small" color="primary" />
-                    Secure MT5 Webhook Secret (Per-Account)
-                  </Typography>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="warning"
-                    disabled={isRotatingMt5Secret}
-                    onClick={handleRotateMt5Secret}
-                    sx={{ fontWeight: 700, textTransform: 'none' }}
-                  >
-                    {isRotatingMt5Secret
-                      ? 'Generating...'
-                      : mt5WebhookInfo?.hasSecret
-                        ? 'Rotate Secret'
-                        : 'Generate Secret'}
-                  </Button>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                      <KeyRounded fontSize="small" color="primary" />
+                      Secure MT5 Webhook Secret &amp; Bridge EA
+                    </Typography>
+                    <Chip
+                      size="small"
+                      color={mt5WebhookInfo?.eaActive ? 'success' : 'warning'}
+                      variant={mt5WebhookInfo?.eaActive ? 'filled' : 'outlined'}
+                      label={
+                        mt5WebhookInfo?.eaActive
+                          ? `LIVE • ${mt5WebhookInfo.secondsAgo ?? 0}s ago`
+                          : 'Waiting for EA heartbeat'
+                      }
+                      sx={{ height: 22, fontWeight: 700, fontSize: '0.68rem' }}
+                    />
+                  </Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      color="primary"
+                      startIcon={isDownloadingMt5Ea ? <CircularProgress size={14} color="inherit" /> : <DownloadRounded fontSize="small" />}
+                      disabled={isDownloadingMt5Ea}
+                      onClick={handleDownloadMt5Ea}
+                      sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+                    >
+                      {isDownloadingMt5Ea ? 'Preparing EA...' : 'Download Pre-Configured EA (.mq5)'}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="info"
+                      startIcon={isCheckingMt5Status ? <CircularProgress size={14} color="inherit" /> : <SyncRounded fontSize="small" />}
+                      disabled={isCheckingMt5Status}
+                      onClick={handleRefreshMt5Status}
+                      sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+                    >
+                      Test Status
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="warning"
+                      disabled={isRotatingMt5Secret}
+                      onClick={handleRotateMt5Secret}
+                      sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+                    >
+                      {isRotatingMt5Secret
+                        ? 'Generating...'
+                        : mt5WebhookInfo?.hasSecret
+                          ? 'Rotate Secret'
+                          : 'Generate Secret'}
+                    </Button>
+                  </Box>
                 </Box>
 
                 <TextField
@@ -861,9 +950,70 @@ export function BrokerConnectionsTab({
                   />
                 ) : (
                   <Alert severity="warning" sx={{ py: 0.5, fontSize: '0.78rem' }}>
-                    No webhook secret generated yet for this account. Click <strong>Generate Secret</strong> above to authenticate your MT5 EA securely.
+                    No webhook secret generated yet for this account. Click <strong>Download Pre-Configured EA (.mq5)</strong> or <strong>Generate Secret</strong> above to authenticate your MT5 Bridge securely.
                   </Alert>
                 )}
+
+                {/* Collapsible Step-by-Step MT5 Setup & 24/7 VPS Guide */}
+                <Box
+                  sx={{
+                    pt: 0.5,
+                    borderTop: '1px dashed',
+                    borderColor: 'divider',
+                  }}
+                >
+                  <Button
+                    size="small"
+                    color="inherit"
+                    startIcon={<HelpOutlineRounded fontSize="small" />}
+                    endIcon={showMt5Guide ? <ExpandLessRounded /> : <ExpandMoreRounded />}
+                    onClick={() => setShowMt5Guide((prev) => !prev)}
+                    sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.78rem', color: 'text.secondary', px: 0.5 }}
+                  >
+                    {showMt5Guide ? 'Hide MT5 Setup & 24/7 VPS Guide' : 'How to Install MT5 Bridge EA & Stream Live Ticks 24/7'}
+                  </Button>
+                  <Collapse in={showMt5Guide}>
+                    <Box
+                      sx={{
+                        mt: 1,
+                        p: 1.5,
+                        borderRadius: 1.5,
+                        bgcolor: isDark ? 'rgba(255,255,255,0.03)' : 'rgba(15,23,42,0.025)',
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 1,
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                        4-Step Quick Setup (takes ~2 minutes):
+                      </Typography>
+                      <Box component="ol" sx={{ m: 0, pl: 2.25, '& li': { mb: 0.65, fontSize: '0.76rem', color: 'text.secondary', lineHeight: 1.5 } }}>
+                        <li>
+                          Click <strong>Download Pre-Configured EA (.mq5)</strong> above — your account&apos;s exact Webhook URL and cryptographic <code>sm_mt5_...</code> secret are already embedded inside the file.
+                        </li>
+                        <li>
+                          In MetaTrader 5, go to <strong>File → Open Data Folder → MQL5 → Experts</strong>, paste the downloaded <code>.mq5</code> file, then press <strong>F4</strong> (MetaEditor) and <strong>F7</strong> (Compile).
+                        </li>
+                        <li>
+                          In MT5, open <strong>Tools → Options → Expert Advisors</strong>, check <strong>Allow algorithmic trading</strong> &amp; <strong>Allow WebRequest for listed URL</strong>, and add:{' '}
+                          <code style={{ fontWeight: 700 }}>
+                            {mt5WebhookInfo?.webhookUrl
+                              ? new URL(mt5WebhookInfo.webhookUrl).origin
+                              : window.location.origin}
+                          </code>
+                        </li>
+                        <li>
+                          Drag the compiled EA onto any active chart (e.g. <code>XAUUSD, M1</code>), enable <strong>Algo Trading</strong> on the MT5 toolbar, and click <strong>Test Status</strong> above to confirm the green <strong>LIVE</strong> heartbeat.
+                        </li>
+                      </Box>
+                      <Alert severity="info" sx={{ py: 0.5, fontSize: '0.74rem' }}>
+                        <strong>24/7 Live Ticks Tip:</strong> MT5 streams exact broker quotes &amp; executes 1-tap Telegram orders whenever your MT5 terminal is running. For 24/7 ticks even when your laptop is closed, run MT5 with this EA on a lightweight VPS (MQL5 VPS or Windows/Linux Wine VPS).
+                      </Alert>
+                    </Box>
+                  </Collapse>
+                </Box>
               </Box>
             )}
           </CardContent>

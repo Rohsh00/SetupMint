@@ -190,7 +190,9 @@ export function WeeklyReviewPage() {
     queryFn: () => api.review.getWeekly(currentWeek, queryParams),
   });
 
-  const review: IWeeklyReview | null = data?.review || null;
+  const review: IWeeklyReview | null =
+    data?.review ||
+    (data && ((data as any).id || (data as any).status || (data as any).week) ? (data as any) : null);
   const snapshot: IWeeklyReviewSnapshot | null = data?.snapshot || null;
   const previousFocusRule: IFocusRule | null = data?.previousFocusRule || null;
   const previousFocusEvaluation: IFocusRuleEvaluation | null =
@@ -388,7 +390,37 @@ export function WeeklyReviewPage() {
       };
       return api.review.saveWeekly(currentWeek, payload, queryParams);
     },
-    onSuccess: (_, vars) => {
+    onSuccess: (savedDoc: any, vars) => {
+      // Optimistically update the active weekly-review cache so status chip flips immediately
+      queryClient.setQueryData(['weekly-review', currentWeek, queryParams], (prev: any) => {
+        if (!prev) return prev;
+        const resolvedStatus = savedDoc?.status || vars.targetStatus;
+        const resolvedId = savedDoc?.id || savedDoc?._id || prev.id;
+        const resolvedUpdatedAt = savedDoc?.updatedAt || savedDoc?.generatedAt || new Date().toISOString();
+        return {
+          ...prev,
+          id: resolvedId,
+          status: resolvedStatus,
+          notes: savedDoc?.notes ?? prev.notes,
+          focusRule: savedDoc?.focusRule ?? prev.focusRule,
+          snapshot: savedDoc?.snapshot ?? prev.snapshot,
+          previousFocusEvaluation: savedDoc?.previousFocusEvaluation ?? prev.previousFocusEvaluation,
+          updatedAt: resolvedUpdatedAt,
+          generatedAt: savedDoc?.generatedAt ?? prev.generatedAt,
+          ...(prev.review
+            ? {
+                review: {
+                  ...prev.review,
+                  id: resolvedId,
+                  status: resolvedStatus,
+                  notes: savedDoc?.notes ?? prev.review.notes,
+                  focusRule: savedDoc?.focusRule ?? prev.review.focusRule,
+                  updatedAt: resolvedUpdatedAt,
+                },
+              }
+            : {}),
+        };
+      });
       queryClient.invalidateQueries({ queryKey: ['weekly-review'] });
       queryClient.invalidateQueries({ queryKey: ['weekly-reviews'] });
       setIsFinalizeDialogOpen(false);
@@ -404,6 +436,7 @@ export function WeeklyReviewPage() {
   });
 
   const isFinalized = review?.status === 'FINALIZED';
+  const isDraftSaved = !isFinalized && Boolean(review?.id);
 
   // Format Helper for Week Display
   const formattedDateRange = `${formatDate(dateRange.startDate)} – ${formatDate(
@@ -500,7 +533,7 @@ export function WeeklyReviewPage() {
                 <HelpHint hintKey="review.weekly" />
                 <Chip
                   icon={isFinalized ? <LockIcon sx={{ fontSize: '14px !important' }} /> : <LockOpenIcon sx={{ fontSize: '14px !important' }} />}
-                  label={isFinalized ? 'FINALIZED' : 'DRAFT'}
+                  label={isFinalized ? 'FINALIZED' : isDraftSaved ? 'DRAFT SAVED' : 'DRAFT'}
                   size="small"
                   color={isFinalized ? 'success' : 'warning'}
                   variant={isFinalized ? 'filled' : 'outlined'}
@@ -530,9 +563,14 @@ export function WeeklyReviewPage() {
 
         {/* Action Controls */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-          {isFinalized && review?.updatedAt && (
+          {isFinalized && (review?.updatedAt || review?.generatedAt) && (
             <Typography variant="caption" sx={{ color: 'text.secondary', display: { xs: 'none', md: 'block' } }}>
-              Frozen on {new Date(review.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+              Frozen on {new Date((review.updatedAt || review.generatedAt) as string).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+            </Typography>
+          )}
+          {isDraftSaved && (review?.updatedAt || review?.generatedAt) && (
+            <Typography variant="caption" sx={{ color: 'text.secondary', display: { xs: 'none', md: 'block' } }}>
+              Draft saved {new Date((review.updatedAt || review.generatedAt) as string).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
             </Typography>
           )}
 

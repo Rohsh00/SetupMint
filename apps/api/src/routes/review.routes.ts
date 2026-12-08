@@ -706,6 +706,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
             startDate: existingReview.startDate,
             endDate: existingReview.endDate,
             accountId: existingReview.accountId?.toString() || null,
+            currency: (existingReview as any).currency || (existingReview.snapshot as any)?.currency,
             snapshot: existingReview.snapshot,
             focusRule: resolveFocusRuleFromDoc(existingReview),
             previousFocusRule: prevFocusRule,
@@ -713,6 +714,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
             notes: existingReview.notes || '',
             status: existingReview.status,
             generatedAt: existingReview.generatedAt,
+            updatedAt: existingReview.updatedAt || existingReview.generatedAt,
             voiceNotes: weekVoiceNotes,
           },
         });
@@ -737,6 +739,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           startDate: computed.startDate,
           endDate: computed.endDate,
           accountId: targetAccountId?.toString() || null,
+          currency: (existingReview as any)?.currency || (computed.snapshot as any)?.currency,
           snapshot: computed.snapshot,
           focusRule:
             resolveFocusRuleFromDoc(effectiveDocForNotes) || computed.snapshot.focusRuleSuggestion,
@@ -745,6 +748,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           notes: effectiveDocForNotes?.notes || '',
           status: existingReview?.status || 'DRAFT',
           generatedAt: existingReview?.generatedAt || new Date().toISOString(),
+          updatedAt: existingReview?.updatedAt || existingReview?.generatedAt,
           voiceNotes: weekVoiceNotes,
         },
       });
@@ -865,6 +869,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           startDate: existingReview.startDate,
           endDate: existingReview.endDate,
           accountId: existingReview.accountId?.toString() || null,
+          currency: (existingReview as any).currency || (existingReview.snapshot as any)?.currency,
           snapshot: existingReview.snapshot,
           focusRule: resolveFocusRuleFromDoc(existingReview),
           previousFocusRule: prevFocusRule,
@@ -872,6 +877,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           notes: existingReview.notes || '',
           status: existingReview.status,
           generatedAt: existingReview.generatedAt,
+          updatedAt: existingReview.updatedAt || existingReview.generatedAt,
           voiceNotes: weekVoiceNotes,
         },
       });
@@ -896,6 +902,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         startDate: computed.startDate,
         endDate: computed.endDate,
         accountId: targetAccountId?.toString() || null,
+        currency: (existingReview as any)?.currency || (computed.snapshot as any)?.currency,
         snapshot: computed.snapshot,
         focusRule:
           resolveFocusRuleFromDoc(effectiveDocForNotes) || computed.snapshot.focusRuleSuggestion,
@@ -904,6 +911,7 @@ export const reviewRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
         notes: effectiveDocForNotes?.notes || '',
         status: existingReview?.status || 'DRAFT',
         generatedAt: existingReview?.generatedAt || new Date().toISOString(),
+        updatedAt: existingReview?.updatedAt || existingReview?.generatedAt,
         voiceNotes: weekVoiceNotes,
       },
     });

@@ -1245,7 +1245,19 @@ export const api = {
       }
       const qs = params.toString();
       return request<{
-        review: IWeeklyReview | null;
+        id?: string;
+        week?: string;
+        startDate?: string;
+        endDate?: string;
+        accountId?: string | null;
+        currency?: string;
+        status?: 'DRAFT' | 'FINALIZED';
+        notes?: string;
+        focusRule?: IFocusRule | null;
+        generatedAt?: string;
+        updatedAt?: string;
+        voiceNotes?: any[];
+        review?: IWeeklyReview | null;
         snapshot: IWeeklyReviewSnapshot;
         previousFocusRule: IFocusRule | null;
         previousFocusEvaluation: IFocusRuleEvaluation | null;

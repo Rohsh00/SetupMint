@@ -24,6 +24,7 @@ import {
   Alert,
   Collapse,
   Link,
+  CircularProgress,
 } from '@mui/material';
 import AccountBalanceWalletRounded from '@mui/icons-material/AccountBalanceWalletRounded';
 import AddRounded from '@mui/icons-material/AddRounded';
@@ -45,6 +46,9 @@ import ShieldRounded from '@mui/icons-material/ShieldRounded';
 import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
 import TuneRounded from '@mui/icons-material/TuneRounded';
 import HelpOutlineRounded from '@mui/icons-material/HelpOutlineRounded';
+import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
+import ArchiveRounded from '@mui/icons-material/ArchiveRounded';
+import RestoreFromTrashRounded from '@mui/icons-material/RestoreFromTrashRounded';
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
 import { formatCurrency } from '../lib/utils.js';
@@ -57,7 +61,7 @@ import { useAccountScope } from '../context/AccountScopeContext.js';
 export function AccountsPage() {
   const muiTheme = useTheme();
   const queryClient = useQueryClient();
-  const { scope, selectedAccountId, activeAccount, currency: scopeCurrency } = useAccountScope();
+  const { scope, selectedAccountId, activeAccount, currency: scopeCurrency, setScopeValue } = useAccountScope();
   const defaultCurr = activeAccount?.profile?.baseCurrency || scopeCurrency || 'USD';
   const [isAddAccountModalOpen, setIsAddAccountModalOpen] = useState(false);
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
@@ -73,6 +77,9 @@ export function AccountsPage() {
   const [selectedAccountForPending, setSelectedAccountForPending] = useState<any>(null);
   const [isSyncMt5Open, setIsSyncMt5Open] = useState(false);
   const [selectedMt5Account, setSelectedMt5Account] = useState<any>(null);
+  const [accountToRemove, setAccountToRemove] = useState<any>(null);
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // New Account state
   const [name, setName] = useState('');
@@ -217,6 +224,65 @@ export function AccountsPage() {
     queryKey: ['account-pending', selectedAccountForPending?.id],
     queryFn: () => api.accounts.pendingTransactions(selectedAccountForPending.id),
     enabled: Boolean(selectedAccountForPending?.id && isPendingModalOpen),
+  });
+
+  const { data: deletePreviewData, isLoading: isDeletePreviewLoading } = useQuery({
+    queryKey: ['account-delete-preview', accountToRemove?.id],
+    queryFn: () => api.accounts.deletePreview(accountToRemove.id),
+    enabled: Boolean(accountToRemove?.id),
+  });
+
+  const invalidateAllAccountRelatedQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['accounts'] });
+    queryClient.invalidateQueries({ queryKey: ['trades'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
+    queryClient.invalidateQueries({ queryKey: ['journal'] });
+    queryClient.invalidateQueries({ queryKey: ['voice-notes'] });
+    queryClient.invalidateQueries({ queryKey: ['weekly-reviews'] });
+    queryClient.invalidateQueries({ queryKey: ['fyers-status'] });
+  };
+
+  const deleteAccountMutation = useMutation({
+    mutationFn: ({
+      accountId,
+      mode,
+      confirmName,
+    }: {
+      accountId: string;
+      mode: 'archive' | 'permanent';
+      confirmName?: string;
+    }) => api.accounts.delete(accountId, { mode, confirmName }),
+    onSuccess: (res: any, variables) => {
+      setDeleteError(null);
+      const removedId = variables.accountId;
+      if (selectedAccountId === removedId) {
+        setScopeValue('ALL');
+      }
+      setAccountToRemove(null);
+      setDeleteConfirmName('');
+      invalidateAllAccountRelatedQueries();
+      if (variables.mode === 'archive') {
+        toast.info(res?.message || 'Trading account archived. History preserved.');
+      } else {
+        toast.success(res?.message || 'Trading account and all related data permanently deleted.');
+      }
+    },
+    onError: (err: any) => {
+      const msg = err?.message || 'Failed to remove trading account';
+      setDeleteError(msg);
+      toast.error(msg);
+    },
+  });
+
+  const restoreAccountMutation = useMutation({
+    mutationFn: (accountId: string) => api.accounts.restore(accountId),
+    onSuccess: () => {
+      invalidateAllAccountRelatedQueries();
+      toast.success('Trading account restored to ACTIVE status.');
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || 'Failed to restore trading account');
+    },
   });
 
   const createAccountMutation = useMutation({
@@ -1053,6 +1119,41 @@ export function AccountsPage() {
                         </span>
                       </Tooltip>
                       <HelpHint hintKey="account.reconcile" />
+                      {acc.status === 'ARCHIVED' && (
+                        <Tooltip title="Restore this archived account back to ACTIVE" arrow>
+                          <span>
+                            <Button
+                              size="small"
+                              color="primary"
+                              variant="outlined"
+                              disabled={restoreAccountMutation.isPending}
+                              onClick={() => restoreAccountMutation.mutate(acc.id || acc._id)}
+                              startIcon={<RestoreFromTrashRounded sx={{ fontSize: 15 }} />}
+                              sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'none', px: 1 }}
+                            >
+                              Restore
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      )}
+                      <Tooltip title={acc.status === 'ARCHIVED' ? 'Permanently delete archived account' : 'Archive or delete this trading account'} arrow>
+                        <IconButton
+                          size="small"
+                          color="error"
+                          aria-label={`Remove ${acc.name}`}
+                          onClick={() => {
+                            setAccountToRemove(acc);
+                            setDeleteConfirmName('');
+                            setDeleteError(null);
+                          }}
+                          sx={{
+                            opacity: 0.78,
+                            '&:hover': { opacity: 1, bgcolor: 'rgba(239, 68, 68, 0.1)' },
+                          }}
+                        >
+                          <DeleteOutlineRounded sx={{ fontSize: 18 }} />
+                        </IconButton>
+                      </Tooltip>
                     </Box>
                   </CardActions>
                 </Card>
@@ -1919,6 +2020,198 @@ export function AccountsPage() {
           accountId={selectedMt5Account?.id}
           accountName={selectedMt5Account?.name}
         />
+      )}
+
+      {/* Archive / Permanently Delete Trading Account Dialog */}
+      {accountToRemove && (
+        <Dialog
+          open={Boolean(accountToRemove)}
+          onClose={() => {
+            if (!deleteAccountMutation.isPending) {
+              setAccountToRemove(null);
+              setDeleteConfirmName('');
+              setDeleteError(null);
+            }
+          }}
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <WarningAmberRounded color="error" />
+              <Typography variant="h6" sx={{ fontWeight: 800 }}>
+                {accountToRemove.status === 'ARCHIVED' ? 'Delete Archived Account' : 'Archive or Delete Account'}
+              </Typography>
+            </Box>
+            <IconButton
+              size="small"
+              disabled={deleteAccountMutation.isPending}
+              onClick={() => {
+                setAccountToRemove(null);
+                setDeleteConfirmName('');
+                setDeleteError(null);
+              }}
+            >
+              <CloseRounded />
+            </IconButton>
+          </DialogTitle>
+          <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {deleteError && <Alert severity="error">{deleteError}</Alert>}
+
+            <Box>
+              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                {accountToRemove.name} ({accountToRemove.broker} • {accountToRemove.baseCurrency})
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Choose whether to safely archive this account (keeps all history read-only) or permanently erase it and all linked records.
+              </Typography>
+            </Box>
+
+            {isDeletePreviewLoading ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
+                <CircularProgress size={18} />
+                <Typography variant="caption" color="text.secondary">
+                  Calculating linked trades, attachments &amp; journals...
+                </Typography>
+              </Box>
+            ) : deletePreviewData?.counts ? (
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: 1.5,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: muiTheme.palette.mode === 'dark' ? 'rgba(255,255,255,0.025)' : 'rgba(15,23,42,0.02)',
+                }}
+              >
+                <Typography variant="caption" sx={{ fontWeight: 700, display: 'block', mb: 1, color: 'text.secondary', textTransform: 'uppercase' }}>
+                  Linked Data Scoped To This Account
+                </Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  <Chip size="small" label={`${deletePreviewData.counts.trades} Trades`} color={deletePreviewData.counts.trades > 0 ? 'warning' : 'default'} variant="outlined" sx={{ fontWeight: 700 }} />
+                  <Chip size="small" label={`${deletePreviewData.counts.attachments} Charts & Voice Notes`} variant="outlined" sx={{ fontWeight: 600 }} />
+                  <Chip size="small" label={`${deletePreviewData.counts.transactions} Cash Flows`} variant="outlined" sx={{ fontWeight: 600 }} />
+                  <Chip size="small" label={`${deletePreviewData.counts.journals + deletePreviewData.counts.weeklyReviews} Journals & Reviews`} variant="outlined" sx={{ fontWeight: 600 }} />
+                  {deletePreviewData.counts.priceAlerts > 0 && (
+                    <Chip size="small" label={`${deletePreviewData.counts.priceAlerts} Price Alerts`} variant="outlined" sx={{ fontWeight: 600 }} />
+                  )}
+                </Box>
+              </Box>
+            ) : null}
+
+            {accountToRemove.status !== 'ARCHIVED' && (
+              <Box
+                sx={{
+                  p: 1.75,
+                  borderRadius: 2,
+                  border: '1px solid',
+                  borderColor: 'primary.main',
+                  bgcolor: muiTheme.palette.mode === 'dark' ? 'rgba(16, 185, 129, 0.06)' : 'rgba(16, 185, 129, 0.04)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 200 }}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                    Archive Account (Recommended)
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Hides from active dropdowns and makes it read-only while keeping all trades, charts, and analytics intact. Reversible anytime.
+                  </Typography>
+                </Box>
+                <Button
+                  variant="outlined"
+                  color="primary"
+                  size="small"
+                  startIcon={<ArchiveRounded fontSize="small" />}
+                  disabled={deleteAccountMutation.isPending}
+                  onClick={() =>
+                    deleteAccountMutation.mutate({
+                      accountId: accountToRemove.id || accountToRemove._id,
+                      mode: 'archive',
+                    })
+                  }
+                  sx={{ fontWeight: 700, textTransform: 'none', whiteSpace: 'nowrap' }}
+                >
+                  Archive Account
+                </Button>
+              </Box>
+            )}
+
+            <Box
+              sx={{
+                p: 1.75,
+                borderRadius: 2,
+                border: '1px solid',
+                borderColor: 'error.main',
+                bgcolor: muiTheme.palette.mode === 'dark' ? 'rgba(239, 68, 68, 0.07)' : 'rgba(239, 68, 68, 0.04)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 1.25,
+              }}
+            >
+              <Typography variant="subtitle2" color="error.main" sx={{ fontWeight: 800 }}>
+                Permanent Cascade Delete (Irreversible)
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+                Permanently deletes this trading account and <strong>all data linked to it</strong> (trades, candle snapshots, alert history, chart screenshots &amp; voice recordings from cloud storage, deposits/withdrawals, MT5 commands, and account-scoped journals). Your other trading accounts, strategies, and global journals are not affected.
+              </Typography>
+
+              {(deletePreviewData?.counts?.trades ?? 1) > 0 && (
+                <TextField
+                  size="small"
+                  fullWidth
+                  label={`Type "${accountToRemove.name}" to confirm permanent deletion`}
+                  placeholder={accountToRemove.name}
+                  value={deleteConfirmName}
+                  onChange={(e) => setDeleteConfirmName(e.target.value)}
+                  disabled={deleteAccountMutation.isPending}
+                />
+              )}
+
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button
+                  variant="contained"
+                  color="error"
+                  size="small"
+                  startIcon={deleteAccountMutation.isPending ? <CircularProgress size={14} color="inherit" /> : <DeleteOutlineRounded fontSize="small" />}
+                  disabled={
+                    deleteAccountMutation.isPending ||
+                    isDeletePreviewLoading ||
+                    ((deletePreviewData?.counts?.trades ?? 1) > 0 &&
+                      deleteConfirmName.trim().toLowerCase() !== String(accountToRemove.name || '').trim().toLowerCase())
+                  }
+                  onClick={() =>
+                    deleteAccountMutation.mutate({
+                      accountId: accountToRemove.id || accountToRemove._id,
+                      mode: 'permanent',
+                      confirmName: deleteConfirmName.trim() || accountToRemove.name,
+                    })
+                  }
+                  sx={{ fontWeight: 700, textTransform: 'none' }}
+                >
+                  {deleteAccountMutation.isPending ? 'Deleting...' : 'Delete Account & All Data'}
+                </Button>
+              </Box>
+            </Box>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, py: 1.5 }}>
+            <Button
+              color="inherit"
+              disabled={deleteAccountMutation.isPending}
+              onClick={() => {
+                setAccountToRemove(null);
+                setDeleteConfirmName('');
+                setDeleteError(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </DialogActions>
+        </Dialog>
       )}
     </Box>
   );

@@ -160,7 +160,33 @@ export const api = {
       request<any>('/accounts', { method: 'POST', body: JSON.stringify(account) }),
     update: (id: string, updates: any) =>
       request<any>(`/accounts/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
-    delete: (id: string) => request(`/accounts/${id}`, { method: 'DELETE' }),
+    deletePreview: (id: string) =>
+      request<{
+        accountId: string;
+        accountName: string;
+        status: string;
+        counts: {
+          trades: number;
+          attachments: number;
+          transactions: number;
+          journals: number;
+          weeklyReviews: number;
+          priceAlerts: number;
+          mt5Commands: number;
+          fundsSnapshots: number;
+        };
+      }>(`/accounts/${id}/delete-preview`),
+    restore: (id: string) =>
+      request<{ id: string; name: string; status: string }>(`/accounts/${id}/restore`, {
+        method: 'POST',
+      }),
+    delete: (id: string, options?: { mode?: 'archive' | 'permanent'; confirmName?: string }) => {
+      const qs = new URLSearchParams();
+      if (options?.mode) qs.set('mode', options.mode);
+      if (options?.confirmName) qs.set('confirmName', options.confirmName);
+      const query = qs.toString();
+      return request<any>(`/accounts/${id}${query ? `?${query}` : ''}`, { method: 'DELETE' });
+    },
     addTransaction: (id: string, tx: any) =>
       request(`/accounts/${id}/transactions`, { method: 'POST', body: JSON.stringify(tx) }),
     getTransactions: (id: string) => request<any[]>(`/accounts/${id}/transactions`),

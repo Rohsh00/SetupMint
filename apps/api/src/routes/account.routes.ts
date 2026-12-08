@@ -15,13 +15,22 @@ import {
 } from '@tradevault/financial-engine';
 import {
   AccountTransaction,
+  AlertEvent,
+  AlertState,
+  Attachment,
   BrokerFundsSnapshot,
   BrokerIntegration,
+  DailyJournal,
   Instrument,
+  Mt5Command,
+  PriceAlert,
   Trade,
+  TradeCandleSnapshot,
   TradingAccount,
   User,
+  WeeklyReview,
 } from '../db/models/index.js';
+import { getStorage } from '../storage/index.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AccountService } from '../services/account.service.js';
 import { InstrumentService } from '../services/instrument.service.js';
@@ -913,23 +922,221 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     });
   });
 
-  // Delete account (or archive)
+  // Preview all related data that would be removed if this trading account is permanently deleted
+  app.get('/:id/delete-preview', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id }).lean();
+    if (!account) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+      });
+    }
+
+    const accountObjectId = account._id;
+    const accountIdStr = accountObjectId.toString();
+    const userId = req.user!.id;
+
+    const tradeDocs = await Trade.find({ userId, accountId: accountObjectId }).select('_id').lean();
+    const tradeIds = tradeDocs.map((t: any) => t._id);
+
+    const attachmentFilter: any =
+      tradeIds.length > 0
+        ? { userId, $or: [{ accountId: accountObjectId }, { tradeId: { $in: tradeIds } }] }
+        : { userId, accountId: accountObjectId };
+
+    const [attachments, transactions, journals, weeklyReviews, priceAlerts, mt5Commands, fundsSnapshots] =
+      await Promise.all([
+        Attachment.countDocuments(attachmentFilter),
+        AccountTransaction.countDocuments({ userId, accountId: accountObjectId }),
+        DailyJournal.countDocuments({
+          userId,
+          $or: [{ accountId: accountObjectId }, { scopeKey: accountIdStr }],
+        }),
+        WeeklyReview.countDocuments({ userId, accountId: accountObjectId }),
+        PriceAlert.countDocuments({ userId, accountId: accountObjectId }),
+        Mt5Command.countDocuments(
+          tradeIds.length > 0
+            ? { userId, $or: [{ accountId: accountObjectId }, { tradeId: { $in: tradeIds } }] }
+            : { userId, accountId: accountObjectId }
+        ),
+        BrokerFundsSnapshot.countDocuments({ userId, accountId: accountObjectId }),
+      ]);
+
+    return reply.send({
+      success: true,
+      data: {
+        accountId: accountIdStr,
+        accountName: account.name,
+        status: account.status,
+        counts: {
+          trades: tradeIds.length,
+          attachments,
+          transactions,
+          journals,
+          weeklyReviews,
+          priceAlerts,
+          mt5Commands,
+          fundsSnapshots,
+        },
+      },
+    });
+  });
+
+  // Restore an ARCHIVED trading account back to ACTIVE
+  app.post('/:id/restore', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id });
+    if (!account) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+      });
+    }
+
+    account.status = 'ACTIVE';
+    await account.save();
+    await AccountService.recalculateAccountBalances(account._id, req.user!.id).catch(() => {});
+
+    return reply.send({
+      success: true,
+      message: 'Account restored to ACTIVE status',
+      data: {
+        id: account._id.toString(),
+        name: account.name,
+        status: account.status,
+      },
+    });
+  });
+
+  // Delete account (archive safely or permanently cascade-delete all account-scoped data)
   app.delete('/:id', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
-    const tradeCount = await Trade.countDocuments({ accountId: req.params.id, userId: req.user!.id });
-    if (tradeCount > 0) {
-      // Archive instead of hard delete to preserve historical integrity
+    const account = await TradingAccount.findOne({ _id: req.params.id, userId: req.user!.id });
+    if (!account) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+      });
+    }
+
+    const userId = req.user!.id;
+    const accountObjectId = account._id;
+    const accountIdStr = accountObjectId.toString();
+    const rawMode = String(req.query?.mode || req.body?.mode || '').trim().toLowerCase();
+    const confirmName = String(req.query?.confirmName || req.body?.confirmName || '').trim();
+
+    const tradeDocs = await Trade.find({ accountId: accountObjectId, userId }).select('_id').lean();
+    const tradeIds = tradeDocs.map((t: any) => t._id);
+    const tradeCount = tradeIds.length;
+
+    // 1. Explicit archive mode OR default safe archive when account has existing trades
+    if (rawMode === 'archive' || (rawMode !== 'permanent' && tradeCount > 0)) {
       await TradingAccount.findOneAndUpdate(
-        { _id: req.params.id, userId: req.user!.id },
+        { _id: accountObjectId, userId },
         { $set: { status: 'ARCHIVED' } }
       );
       return reply.send({
         success: true,
-        message: 'Account has existing trades; marked as ARCHIVED to preserve trading history',
+        mode: 'ARCHIVED',
+        message:
+          tradeCount > 0
+            ? 'Account has existing trades; marked as ARCHIVED to preserve trading history'
+            : 'Account marked as ARCHIVED',
       });
     }
 
-    await TradingAccount.deleteOne({ _id: req.params.id, userId: req.user!.id });
-    return reply.send({ success: true, message: 'Account deleted successfully' });
+    // 2. Permanent cascade delete — require exact account name confirmation when trades exist
+    if (rawMode === 'permanent' && tradeCount > 0) {
+      if (!confirmName || confirmName.toLowerCase() !== String(account.name || '').trim().toLowerCase()) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'CONFIRMATION_REQUIRED',
+            message: `Type "${account.name}" to confirm permanent deletion of this account and its ${tradeCount} trades.`,
+          },
+        });
+      }
+    }
+
+    // Clean up all physical attachment files in Cloudflare R2 tied to this account or its trades
+    const attachmentFilter: any =
+      tradeIds.length > 0
+        ? { userId, $or: [{ accountId: accountObjectId }, { tradeId: { $in: tradeIds } }] }
+        : { userId, accountId: accountObjectId };
+
+    const attachmentsToRemove = await Attachment.find(attachmentFilter).select('storageKey').lean();
+    if (attachmentsToRemove.length > 0) {
+      const storage = getStorage();
+      await Promise.allSettled(
+        attachmentsToRemove
+          .map((a: any) => a.storageKey)
+          .filter(Boolean)
+          .map((key: string) => storage.delete(key))
+      );
+    }
+
+    const [
+      attDel,
+      candleDel,
+      alertStateDel,
+      alertEventDel,
+      tradeDel,
+      txDel,
+      fundsDel,
+      mt5CmdDel,
+      priceAlertDel,
+      journalDel,
+      weeklyDel,
+    ] = await Promise.all([
+      Attachment.deleteMany(attachmentFilter),
+      tradeIds.length > 0
+        ? TradeCandleSnapshot.deleteMany({ userId, tradeId: { $in: tradeIds } })
+        : Promise.resolve({ deletedCount: 0 }),
+      tradeIds.length > 0
+        ? AlertState.deleteMany({ userId, tradeId: { $in: tradeIds } })
+        : Promise.resolve({ deletedCount: 0 }),
+      tradeIds.length > 0
+        ? AlertEvent.deleteMany({ userId, tradeId: { $in: tradeIds } })
+        : Promise.resolve({ deletedCount: 0 }),
+      tradeIds.length > 0
+        ? Trade.deleteMany({ userId, accountId: accountObjectId })
+        : Promise.resolve({ deletedCount: 0 }),
+      AccountTransaction.deleteMany({ userId, accountId: accountObjectId }),
+      BrokerFundsSnapshot.deleteMany({ userId, accountId: accountObjectId }),
+      Mt5Command.deleteMany(
+        tradeIds.length > 0
+          ? { userId, $or: [{ accountId: accountObjectId }, { tradeId: { $in: tradeIds } }] }
+          : { userId, accountId: accountObjectId }
+      ),
+      PriceAlert.deleteMany({ userId, accountId: accountObjectId }),
+      DailyJournal.deleteMany({
+        userId,
+        $or: [{ accountId: accountObjectId }, { scopeKey: accountIdStr }],
+      }),
+      WeeklyReview.deleteMany({ userId, accountId: accountObjectId }),
+    ]);
+
+    await TradingAccount.deleteOne({ _id: accountObjectId, userId });
+
+    return reply.send({
+      success: true,
+      mode: 'DELETED',
+      message: 'Account and all related data permanently deleted',
+      data: {
+        accountId: accountIdStr,
+        deletedCounts: {
+          trades: tradeDel.deletedCount || 0,
+          attachments: attDel.deletedCount || 0,
+          candleSnapshots: candleDel.deletedCount || 0,
+          alertStates: alertStateDel.deletedCount || 0,
+          alertEvents: alertEventDel.deletedCount || 0,
+          transactions: txDel.deletedCount || 0,
+          fundsSnapshots: fundsDel.deletedCount || 0,
+          mt5Commands: mt5CmdDel.deletedCount || 0,
+          priceAlerts: priceAlertDel.deletedCount || 0,
+          journals: journalDel.deletedCount || 0,
+          weeklyReviews: weeklyDel.deletedCount || 0,
+        },
+      },
+    });
   });
 
   // Add transaction (deposit/withdrawal/adjustment)

@@ -240,12 +240,23 @@ Endpoints honoring `AccountScope`: `GET /trades`, `POST /trades/drilldown`, `GET
 - **Auth:** **Required**.
 - **Responses:** `200 OK`, `404 ACCOUNT_NOT_FOUND`.
 
-### `DELETE /api/v1/accounts/:id`
-- **Purpose:** Remove or archive trading account.
+### `GET /api/v1/accounts/:id/delete-preview`
+- **Purpose:** Preview counts of all related account-scoped records (trades, attachments, cash-flow transactions, daily journals, weekly reviews, price alerts, MT5 commands, funds snapshots) prior to permanent deletion.
 - **Auth:** **Required**.
+- **Responses:** `200 OK`, `404 ACCOUNT_NOT_FOUND`.
+
+### `POST /api/v1/accounts/:id/restore`
+- **Purpose:** Restore an `ARCHIVED` trading account back to `ACTIVE` and authoritatively recalculate balances.
+- **Auth:** **Required**.
+- **Responses:** `200 OK`, `404 ACCOUNT_NOT_FOUND`.
+
+### `DELETE /api/v1/accounts/:id`
+- **Purpose:** Archive or permanently cascade-delete a trading account.
+- **Auth:** **Required**.
+- **Query / Body Options:** `mode=archive | permanent`, `confirmName=<accountName>` (required when `mode=permanent` and `tradeCount > 0`).
 - **Behavior:**
-  - If `tradeCount > 0`: Sets `status: 'ARCHIVED'`. Returns `200 OK` (account archived).
-  - If `tradeCount === 0`: Deletes record completely. Returns `200 OK`.
+  - `mode=archive` (or default when `tradeCount > 0`): Sets `status: 'ARCHIVED'` preserving all trade history read-only. Returns `200 OK`.
+  - `mode=permanent` (or default when `tradeCount === 0`): Permanently deletes the trading account and cascades across all account-scoped trades, candle snapshots, alert states/events, chart & voice attachments (including physical files in Cloudflare R2), cash-flow transactions, funds snapshots, MT5 commands, price alerts, daily journals, and weekly reviews while leaving all other accounts and global journals untouched. Returns `200 OK` with `deletedCounts` (or `400 CONFIRMATION_REQUIRED` if `confirmName` does not match).
 
 ### `POST /api/v1/accounts/:id/transactions`
 - **Purpose:** Record capital deposit, withdrawal, or adjustment.

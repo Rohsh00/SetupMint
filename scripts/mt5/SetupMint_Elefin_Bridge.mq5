@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|                                     SetupMint_Elefin_Bridge.mq5  |
+//|                                        SetupMint_MT5_Bridge.mq5  |
 //|               Copyright 2026, SetupMint Trading Analytics Engine  |
 //|                                      https://setupmint.com       |
 //+------------------------------------------------------------------+
@@ -12,8 +12,8 @@
 #include <Trade\Trade.mqh>
 
 //--- Input parameters
-input string   InpSetupMintUrl = "http://13.205.58.162/api/v1/integrations/mt5/webhook"; // SetupMint Webhook URL
-input string   InpToken        = "6af1fa0735d0f0f584d918bf"; // Account Webhook Token (or 'elefin')
+input string   InpSetupMintUrl = "https://your-setupmint-domain/api/v1/integrations/mt5/webhook"; // SetupMint Webhook URL
+input string   InpToken        = ""; // Per-Account Cryptographic Webhook Secret (auto-filled on download)
 input int      InpSyncTimerSec = 1;                           // Periodic Sync Interval (Seconds, 1s for instant live ticks)
 input bool     InpAutoCaptureScreenshots = true;              // Auto-Capture Chart Screenshot on Trade Entry & Exit
 
@@ -1170,7 +1170,7 @@ void CreateOnChartSyncButton()
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   Print("[SetupMint] Initializing SetupMint Elefin MT5 2-Way Execution Bridge EA v2.30 (Resilient Partial Execution Engine)...");
+   Print("[SetupMint] Initializing SetupMint MT5 2-Way Execution Bridge EA v2.40 (Resilient Partial Execution Engine)...");
    m_trade.SetExpertMagicNumber(1998);
    m_trade.SetDeviationInPoints(30);
    m_trade.SetMarginMode();

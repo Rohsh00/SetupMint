@@ -58,12 +58,12 @@ export interface WelcomeOnboardingWizardProps {
 const STEPS = ['Account & Capital', 'Risk, Checklist & Playbooks', 'Start Tracking'];
 
 const BROKER_QUICK_PICKS: Record<string, string[]> = {
-  FOREX: ['MT5 / Elefin', 'Exness', 'IC Markets', 'Pepperstone', 'OANDA'],
+  FOREX: ['MetaTrader 5 (MT5)', 'Exness', 'IC Markets', 'Pepperstone', 'OANDA'],
   PROP_FIRM: ['The5ers', 'FTMO', 'FundedNext', 'FundingPips', 'Apex'],
   FUTURES_OPTIONS: ['FYERS', 'Zerodha', 'Dhan', 'Upstox', 'Angel One'],
   EQUITY: ['FYERS', 'Zerodha', 'Upstox', 'Interactive Brokers'],
-  COMMODITY: ['FYERS', 'Zerodha', 'MT5 / Elefin'],
-  CRYPTO: ['Binance', 'Bybit', 'Delta Exchange', 'MT5 / Elefin'],
+  COMMODITY: ['FYERS', 'Zerodha', 'MetaTrader 5 (MT5)'],
+  CRYPTO: ['Binance', 'Bybit', 'Delta Exchange', 'MetaTrader 5 (MT5)'],
   OTHER: ['Manual', 'MT5', 'FYERS'],
 };
 
@@ -100,7 +100,7 @@ export function WelcomeOnboardingWizard({
   // Step 1 state
   const [accountName, setAccountName] = useState('Primary Trading Account');
   const [accountType, setAccountType] = useState<string>('FOREX');
-  const [broker, setBroker] = useState('MT5 / Elefin');
+  const [broker, setBroker] = useState('MetaTrader 5 (MT5)');
   const [baseCurrency, setBaseCurrency] = useState('USD');
   const [initialBalance, setInitialBalance] = useState<string>('10000');
   const [propPresetKey, setPropPresetKey] = useState<string>('THE5ERS_10K');
@@ -131,7 +131,7 @@ export function WelcomeOnboardingWizard({
       const aCurr = (starterAccount.baseCurrency || user?.baseCurrency || 'USD').toUpperCase();
       setAccountName(starterAccount.name || 'Primary Trading Account');
       setAccountType(aType);
-      setBroker(starterAccount.broker || (aCurr === 'INR' ? 'FYERS' : 'MT5 / Elefin'));
+      setBroker(starterAccount.broker || (aCurr === 'INR' ? 'FYERS' : 'MetaTrader 5 (MT5)'));
       setBaseCurrency(aCurr);
       const rawBal = Number(starterAccount.initialBalance ?? 10000);
       setInitialBalance(Number.isFinite(rawBal) && rawBal > 0 ? String(rawBal) : aCurr === 'INR' ? '100000' : '10000');
@@ -175,7 +175,7 @@ export function WelcomeOnboardingWizard({
     } else {
       setBaseCurrency('USD');
       if (Number(initialBalance) === 100000) setInitialBalance('10000');
-      setBroker(nextType === 'CRYPTO' ? 'Binance' : 'MT5 / Elefin');
+      setBroker(nextType === 'CRYPTO' ? 'Binance' : 'MetaTrader 5 (MT5)');
       setChecklistPreset('SMC_PRICE_ACTION');
       setPlaybookPack('GLOBAL_SMC');
     }
@@ -478,7 +478,7 @@ export function WelcomeOnboardingWizard({
                   label="Broker / Prop Firm"
                   value={broker}
                   onChange={(e) => setBroker(e.target.value)}
-                  placeholder="e.g. FYERS, MT5 / Elefin, The5ers"
+                  placeholder="e.g. FYERS, MetaTrader 5 (MT5), The5ers"
                 />
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
                   {brokerSuggestions.map((b) => (

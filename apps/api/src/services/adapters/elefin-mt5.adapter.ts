@@ -11,7 +11,7 @@ import { Mt5CommandService } from '../mt5-command.service.js';
 
 export class ElefinMt5Adapter implements IBrokerAdapter {
   readonly key = 'ELEFIN_MT5' as const;
-  readonly name = 'Elefin MetaTrader 5 Bridge';
+  readonly name = 'MetaTrader 5 Bridge';
   readonly capabilities = BrokerAdapterRegistry.getCapabilities('ELEFIN_MT5');
 
   async modifyStopLoss(params: ModifySlParams): Promise<AdapterExecutionResult> {
@@ -35,7 +35,7 @@ export class ElefinMt5Adapter implements IBrokerAdapter {
       success: true,
       ticket,
       orderId: cmd._id.toString(),
-      message: `Stop Loss order (${params.newStopLoss}) queued to Elefin MT5 Bridge (Ticket #${ticket})`,
+      message: `Stop Loss order (${params.newStopLoss}) queued to MT5 Bridge (Ticket #${ticket})`,
       rawResponse: cmd,
     };
   }
@@ -60,7 +60,7 @@ export class ElefinMt5Adapter implements IBrokerAdapter {
       success: true,
       ticket,
       orderId: cmd._id.toString(),
-      message: `Market close order queued to Elefin MT5 Bridge for Ticket #${ticket}`,
+      message: `Market close order queued to MT5 Bridge for Ticket #${ticket}`,
       rawResponse: cmd,
     };
   }

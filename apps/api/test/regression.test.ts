@@ -887,7 +887,7 @@ describe('TradeVault Comprehensive QA & Regression Test Suite', () => {
 
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-type']).toBe('text/csv');
-      expect(res.headers['content-disposition']).toContain('attachment; filename="tradevault-export-');
+      expect(res.headers['content-disposition']).toContain('attachment; filename="setupmint-export-');
       expect(res.body).toContain('TradeDate,Account,Symbol,AssetClass,Direction,Status');
       expect(res.body).toContain('TCS');
     });

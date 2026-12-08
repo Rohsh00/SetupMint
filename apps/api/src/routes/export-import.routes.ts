@@ -756,7 +756,7 @@ export const exportImportRoutes: FastifyPluginAsync = async (app: FastifyInstanc
     reply.header('Content-Type', 'text/csv');
     reply.header(
       'Content-Disposition',
-      `attachment; filename="tradevault-export-${new Date().toISOString().split('T')[0]}.csv"`
+      `attachment; filename="setupmint-export-${new Date().toISOString().split('T')[0]}.csv"`
     );
     return reply.send(csvData);
   });

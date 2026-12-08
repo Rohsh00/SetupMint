@@ -35,6 +35,7 @@ interface AuthContextType {
   loading: boolean;
   isOffline: boolean;
   login: (credentials: any) => Promise<void>;
+  demoLogin: () => Promise<void>;
   register: (details: any) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -104,6 +105,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsOffline(false);
   }
 
+  async function demoLogin() {
+    const data = await api.auth.demoLogin();
+    if (data.token) {
+      localStorage.setItem('tv_token', data.token);
+    }
+    setUser(data.user);
+    setIsOffline(false);
+  }
+
   async function register(details: any) {
     const data = await api.auth.register(details);
     if (data.token) {
@@ -125,7 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, isOffline, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, isOffline, login, demoLogin, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

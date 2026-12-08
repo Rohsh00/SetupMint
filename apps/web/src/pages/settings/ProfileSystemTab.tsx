@@ -285,7 +285,7 @@ export function ProfileSystemTab({
                   size="small"
                   disabled
                   fullWidth
-                  value={email}
+                  value={isDemoAccount ? 'demo@setupmint.app' : email}
                   helperText="Local database login identity (read-only)"
                   slotProps={{ htmlInput: { style: { fontFamily: '"JetBrains Mono", monospace' } } }}
                 />

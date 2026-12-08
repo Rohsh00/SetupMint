@@ -23,7 +23,7 @@ import { toast } from '../context/ToastContext.js';
 
 export function RegisterPage() {
   const muiTheme = useTheme();
-  const { register: registerUser, login } = useAuth();
+  const { register: registerUser, demoLogin } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -40,7 +40,7 @@ export function RegisterPage() {
     setError(null);
     setDemoLoading(true);
     try {
-      await login({ email: 'trader@tradevault.local', password: 'TradeVault@123' });
+      await demoLogin();
       toast.success('Demo workspace loaded — explore live analytics with sample data!');
       navigate('/');
     } catch (err: any) {

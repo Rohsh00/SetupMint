@@ -2076,6 +2076,9 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     }
 
     const candidatePaths = [
+      path.resolve(__dirname, '../../../../scripts/mt5/SetupMint_MT5_Bridge.mq5'),
+      path.resolve(process.cwd(), 'scripts/mt5/SetupMint_MT5_Bridge.mq5'),
+      path.resolve(process.cwd(), '../../scripts/mt5/SetupMint_MT5_Bridge.mq5'),
       path.resolve(__dirname, '../../../../scripts/mt5/SetupMint_Elefin_Bridge.mq5'),
       path.resolve(process.cwd(), 'scripts/mt5/SetupMint_Elefin_Bridge.mq5'),
       path.resolve(process.cwd(), '../../scripts/mt5/SetupMint_Elefin_Bridge.mq5'),
@@ -2310,7 +2313,7 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
           instrumentId: instrument._id,
           underlying: symbol,
           symbol,
-          tradeTitle: `${symbol} ${direction} (Elefin #${ticketStr})`,
+          tradeTitle: `${symbol} ${direction} (MT5 #${ticketStr})`,
           assetClass: spec.assetClass,
           exchange: spec.exchange,
           marketSegment: spec.marketSegment,
@@ -2320,7 +2323,7 @@ export const accountRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
           tradeDate: openDate,
           entryTime: openDate,
           exitTime: isClosed ? closeDate : undefined,
-          tags: ['ELEFIN', 'MT5', ticketTag],
+          tags: ['MT5', ticketTag],
           importBatchId: `MT5_${ticketStr}`,
           executionMode: 'SIMPLE',
           simpleExecution: {

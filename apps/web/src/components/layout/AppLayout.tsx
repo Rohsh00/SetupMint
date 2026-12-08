@@ -537,7 +537,7 @@ export function AppLayout() {
                   fontFamily: `'JetBrains Mono', monospace`,
                 }}
               >
-                {user?.email || 'trader@setupmint.com'}
+                {user?.isDemo ? 'demo@setupmint.app' : user?.email || 'trader@setupmint.app'}
               </Typography>
             </Box>
           </Box>
@@ -1249,7 +1249,7 @@ export function AppLayout() {
                     variant="caption"
                     sx={{ color: 'text.secondary', fontFamily: '"JetBrains Mono", monospace', display: 'block' }}
                   >
-                    {user?.email || 'trader@setupmint.com'}
+                    {user?.isDemo ? 'demo@setupmint.app' : user?.email || 'trader@setupmint.app'}
                   </Typography>
                 </Box>
                 <Divider sx={{ my: 0.75 }} />

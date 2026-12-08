@@ -50,10 +50,10 @@ import { toast } from '../../context/ToastContext.js';
 import { HelpHint } from '../help/index.js';
 import { InteractiveTradingViewModal } from './attachments/InteractiveTradingViewModal.js';
 
-const PREF_TIMEFRAMES_KEY = 'tradevault_chart_timeframes';
-const PREF_PADDING_BEFORE_KEY = 'tradevault_chart_padding_before';
-const PREF_PADDING_AFTER_KEY = 'tradevault_chart_padding_after';
-const PREF_SAME_PADDING_KEY = 'tradevault_chart_same_padding';
+const PREF_TIMEFRAMES_KEY = 'setupmint_chart_timeframes';
+const PREF_PADDING_BEFORE_KEY = 'setupmint_chart_padding_before';
+const PREF_PADDING_AFTER_KEY = 'setupmint_chart_padding_after';
+const PREF_SAME_PADDING_KEY = 'setupmint_chart_same_padding';
 
 const TIMEFRAME_OPTIONS = ['Auto', '1m', '5m', '15m', '30m', '1h', '4h', '1D'] as const;
 type TimeframeOption = typeof TIMEFRAME_OPTIONS[number];

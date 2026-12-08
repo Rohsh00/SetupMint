@@ -63,6 +63,7 @@ jobs:
             apps/api/dist \
             apps/web/package.json \
             apps/web/dist \
+            scripts/mt5/SetupMint_MT5_Bridge.mq5 \
             scripts/mt5/SetupMint_Elefin_Bridge.mq5
 
       - name: Upload Release Artifact

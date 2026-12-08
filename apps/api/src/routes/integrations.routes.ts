@@ -918,7 +918,7 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
             instrumentId: instrument._id,
             underlying: symbol,
             symbol,
-            tradeTitle: `${symbol} ${direction} (Elefin #${ticketStr})`,
+            tradeTitle: `${symbol} ${direction} (MT5 #${ticketStr})`,
             assetClass: spec.assetClass,
             exchange: spec.exchange,
             marketSegment: spec.marketSegment,
@@ -935,7 +935,7 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
               account.profile?.sessionCalendarKey || 'FOREX_24_5',
               symbol
             ),
-            tags: ['ELEFIN', 'MT5', ticketTag],
+            tags: ['MT5', ticketTag],
             importBatchId: `MT5_${ticketStr}`,
             executionMode: 'SIMPLE',
             simpleExecution: {
@@ -1514,8 +1514,8 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
           }
 
           const layerTags = isLayer
-            ? ['ELEFIN', 'MT5', ticketTag, 'PYRAMID_LAYER', `LAYER_${layerIdx}`]
-            : ['ELEFIN', 'MT5', ticketTag];
+            ? ['MT5', ticketTag, 'PYRAMID_LAYER', `LAYER_${layerIdx}`]
+            : ['MT5', ticketTag];
 
           trade = await Trade.create({
             userId: account.userId,
@@ -1529,8 +1529,8 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
             layerIndex: layerIdx,
             pyramidDetails,
             tradeTitle: isLayer
-              ? `${symbol} ${direction} (Elefin #${ticketStr} · Layer ${layerIdx})`
-              : `${symbol} ${direction} (Elefin #${ticketStr})`,
+              ? `${symbol} ${direction} (MT5 #${ticketStr} · Layer ${layerIdx})`
+              : `${symbol} ${direction} (MT5 #${ticketStr})`,
             assetClass: spec.assetClass,
             exchange: spec.exchange,
             marketSegment: spec.marketSegment,
@@ -1752,7 +1752,7 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
       if (!resolvedAccount) {
         return reply.status(404).send({
           success: false,
-          error: { code: 'ACCOUNT_NOT_FOUND', message: 'No active MT5/Elefin trading account found' },
+          error: { code: 'ACCOUNT_NOT_FOUND', message: 'No active MT5 trading account found' },
         });
       }
 

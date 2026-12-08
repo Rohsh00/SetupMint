@@ -31,7 +31,7 @@ import { toast } from '../context/ToastContext.js';
 
 export function LoginPage() {
   const muiTheme = useTheme();
-  const { login } = useAuth();
+  const { login, demoLogin } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -75,14 +75,12 @@ export function LoginPage() {
   };
 
   const handleDemoLogin = async () => {
-    setEmail('trader@tradevault.local');
-    setPassword('TradeVault@123');
     setError(null);
     setLoading(true);
 
     try {
-      await login({ email: 'trader@tradevault.local', password: 'TradeVault@123' });
-      toast.success('Welcome back! Demo account signed in.');
+      await demoLogin();
+      toast.success('Welcome to SetupMint! Demo workspace signed in.');
       navigate('/');
     } catch (err: any) {
       const msg = err.message || 'Demo login failed';

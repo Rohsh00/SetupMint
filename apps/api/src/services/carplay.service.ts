@@ -125,7 +125,7 @@ export class CarPlayService {
       ltp = mt5Quote.ltp;
       bid = mt5Quote.bid || ltp;
       ask = mt5Quote.ask || ltp;
-      providerName = 'MT5 Elefin';
+      providerName = 'MT5 Live';
     }
 
     // 2. Global CFD quote
@@ -434,7 +434,7 @@ export class CarPlayService {
 
       return {
         success: true,
-        speechText: `Emergency killswitch executed. Closed ${openTrades.length} position${openTrades.length > 1 ? 's' : ''} across your Elefin and FYERS accounts.`,
+        speechText: `Emergency killswitch executed. Closed ${openTrades.length} position${openTrades.length > 1 ? 's' : ''} across your MT5 and FYERS accounts.`,
       };
     }
 

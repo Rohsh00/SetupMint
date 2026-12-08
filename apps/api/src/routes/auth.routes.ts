@@ -356,6 +356,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             id: user._id.toString(),
             email: user.email,
             name: user.name,
+            role: 'USER',
+            isDemo: true,
             baseCurrency: user.baseCurrency,
             theme: user.theme,
             defaultAccountScope: user.defaultAccountScope || 'ALL',

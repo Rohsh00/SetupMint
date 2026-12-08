@@ -1771,7 +1771,7 @@ export class TelegramAlertService {
       await this.sendMessage(
         botToken,
         chatId,
-        `⚠️ <b>EMERGENCY KILLSWITCH CONFIRMATION</b>\n\nAre you sure you want to market-exit ALL open positions across MT5 (Elefin) and FYERS immediately?`,
+        `⚠️ <b>EMERGENCY KILLSWITCH CONFIRMATION</b>\n\nAre you sure you want to market-exit ALL open positions across MT5 and FYERS immediately?`,
         [[{ text: '🛑 YES, CLOSE ALL POSITIONS NOW', callback_data: 'confirm_panic' }]]
       );
       return;
@@ -2812,7 +2812,7 @@ export class TelegramAlertService {
           });
         }
 
-        const brokerLabel = isMt5 ? 'MT5 / ELEFIN BRIDGE' : 'FYERS';
+        const brokerLabel = isMt5 ? 'MT5 BRIDGE' : 'FYERS';
         const statusLabel = isMt5 ? `SENT TO MT5 BRIDGE (#${ticket})` : (res.executedOnBroker ? 'FILLED ON EXCHANGE' : 'SIMULATED');
         const updateText =
           (cq.message?.text || cq.message?.caption || '') +
@@ -3307,7 +3307,7 @@ export class TelegramAlertService {
       const mt5Quote = Mt5CommandService.getLiveQuote(trade.symbol, trade.accountId?.toString());
       if (mt5Quote && mt5Quote.ltp > 0) {
         curLtp = mt5Quote.ltp;
-        providerName = 'MT5 Elefin Live';
+        providerName = 'MT5 Live';
       } else if (GlobalCfdCandleProvider.isSupportedGlobalSymbol(trade.symbol)) {
         try {
           const gqMap = await GlobalCfdCandleProvider.getLiveQuotes([trade.symbol]);
@@ -3728,7 +3728,7 @@ export class TelegramAlertService {
         await this.sendMessage(
           botToken,
           chatId,
-          `⚠️ <b>EMERGENCY KILLSWITCH REQUESTED</b>\n\nDo you want to immediately market-exit ALL open positions across MT5 (Elefin) and FYERS?`,
+          `⚠️ <b>EMERGENCY KILLSWITCH REQUESTED</b>\n\nDo you want to immediately market-exit ALL open positions across MT5 and FYERS?`,
           [[{ text: '🛑 YES, CLOSE ALL POSITIONS NOW', callback_data: 'confirm_panic' }]]
         );
         break;
@@ -4628,7 +4628,7 @@ export class TelegramAlertService {
       ltp = mt5Quote.ltp;
       bid = mt5Quote.bid || ltp;
       ask = mt5Quote.ask || ltp;
-      providerName = 'MT5 Elefin Live Bridge';
+      providerName = 'MT5 Live Bridge';
     }
 
     // 2. Try Global CFD provider for Forex/Metals/Crypto
@@ -5089,7 +5089,7 @@ export class TelegramAlertService {
       `🛑 <b>PANIC KILLSWITCH COMPLETED</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `Targeted Positions : ${openTrades.length}\n` +
-      `• MT5 (Elefin) Queued : ${mt5Closed}\n` +
+      `• MT5 Queued : ${mt5Closed}\n` +
       `• FYERS Market Exits   : ${fyersClosed}\n` +
       (failedCount > 0 ? `• Failed Exits         : ${failedCount}\n` : '') +
       `\n<i>Time: ${new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</i>`;
@@ -5894,7 +5894,7 @@ export class TelegramAlertService {
     const priceDecimals = isGold ? 2 : (entry < 10 ? 4 : 2);
 
     // Account & Prop firm resolution
-    let accountName = 'MT5 (Elefin)';
+    let accountName = 'MT5 Account';
     let isPropFirm = false;
     let equity = 10000;
     let maxDailyLoss = 500;
@@ -9549,7 +9549,7 @@ export class TelegramAlertService {
 
     // Account & Risk calculations
     let equity = 100000;
-    let accountName = 'MT5 Elefin';
+    let accountName = 'MT5 Account';
     let propNotes = '';
     let account: any = null;
     try {

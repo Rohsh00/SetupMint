@@ -109,6 +109,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(credentials),
       }),
+    demoLogin: () =>
+      request<{ user: any; token: string }>('/auth/demo-login', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
     register: (details: any) =>
       request<{ user: any; token: string }>('/auth/register', {
         method: 'POST',

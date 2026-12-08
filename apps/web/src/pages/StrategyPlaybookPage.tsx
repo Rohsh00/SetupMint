@@ -339,6 +339,23 @@ export function StrategyPlaybookPage() {
     },
   });
 
+  const seedStartersMutation = useMutation({
+    mutationFn: (pack: 'GLOBAL_SMC' | 'INDIA_FNO' | 'AUTO') => api.strategies.seedStarters(pack),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['strategies'] });
+      if (res.createdCount > 0) {
+        toast.success(
+          `Loaded ${res.createdCount} starter strategy playbooks (${res.pack === 'INDIA_FNO' ? 'India F&O' : 'Global SMC / Forex'})!`
+        );
+      } else {
+        toast.info('Starter playbooks are already in your library.');
+      }
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || 'Failed to load starter playbooks');
+    },
+  });
+
   // Template Mutations
   const saveTemplateMutation = useMutation({
     mutationFn: (payload: any) => {
@@ -697,17 +714,37 @@ export function StrategyPlaybookPage() {
               <CircularProgress size={32} />
             </Box>
           ) : strategies.length === 0 ? (
-            <Card sx={{ p: 6, textAlign: 'center', borderStyle: 'dashed' }}>
+            <Card sx={{ p: { xs: 4, sm: 6 }, textAlign: 'center', borderStyle: 'dashed' }}>
               <MenuBookIcon sx={{ fontSize: 48, color: muiTheme.palette.text.secondary, mb: 1.5 }} />
               <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                No Strategies in Playbook
+                No Strategies in Playbook Yet
               </Typography>
-              <Typography variant="body2" sx={{ color: muiTheme.palette.text.secondary, maxWidth: 440, mx: 'auto', mt: 0.5, mb: 2.5 }}>
-                Codify your trading edge into concrete setups with strict entry rules, invalidation levels, and checklists.
+              <Typography variant="body2" sx={{ color: muiTheme.palette.text.secondary, maxWidth: 520, mx: 'auto', mt: 0.5, mb: 3 }}>
+                Codify your edge into concrete setups with entry rules, child variants, and checklists — or load a curated starter pack in 1 click to start tracking immediately.
               </Typography>
-              <Button variant="contained" color="primary" onClick={openCreateModal} startIcon={<AddIcon />}>
-                Create First Strategy
-              </Button>
+              <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 1.25 }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  disabled={seedStartersMutation.isPending}
+                  onClick={() => seedStartersMutation.mutate('GLOBAL_SMC')}
+                  sx={{ fontWeight: 700 }}
+                >
+                  {seedStartersMutation.isPending ? 'Loading...' : 'Load Global SMC & Killzone Pack (3)'}
+                </Button>
+                <Button
+                  variant="outlined"
+                  color="primary"
+                  disabled={seedStartersMutation.isPending}
+                  onClick={() => seedStartersMutation.mutate('INDIA_FNO')}
+                  sx={{ fontWeight: 700 }}
+                >
+                  Load India F&amp;O Pack (3)
+                </Button>
+                <Button variant="outlined" color="inherit" onClick={openCreateModal} startIcon={<AddIcon />}>
+                  Create Custom Strategy
+                </Button>
+              </Box>
             </Card>
           ) : (
             <Grid container spacing={3}>

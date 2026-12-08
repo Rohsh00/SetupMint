@@ -32,6 +32,9 @@ import MenuBookRounded from '@mui/icons-material/MenuBookRounded';
 import ShieldRounded from '@mui/icons-material/ShieldRounded';
 import DirectionsCarRounded from '@mui/icons-material/DirectionsCarRounded';
 import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
+import AutoFixHighRounded from '@mui/icons-material/AutoFixHighRounded';
+import { api } from '../../lib/api.js';
+import { useAuth } from '../../context/AuthContext.js';
 import { useAccountScope, useAccountCapabilities } from '../../context/AccountScopeContext.js';
 import { QUICK_START_DISMISSED_KEY } from './QuickStartOnboardingCard.js';
 
@@ -40,6 +43,7 @@ export interface FeatureGuideModalProps {
   onClose: () => void;
   onOpenChecklist?: () => void;
   onOpenCopilot?: () => void;
+  onOpenWelcomeWizard?: () => void;
 }
 
 interface FeatureGuideItem {
@@ -61,10 +65,12 @@ export function FeatureGuideModal({
   onClose,
   onOpenChecklist,
   onOpenCopilot,
+  onOpenWelcomeWizard,
 }: FeatureGuideModalProps) {
   const navigate = useNavigate();
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
+  const { refreshUser } = useAuth();
   const { accounts } = useAccountScope();
   const caps = useAccountCapabilities();
   const [query, setQuery] = useState('');
@@ -273,6 +279,12 @@ export function FeatureGuideModal({
     } catch {
       // ignore storage errors
     }
+    if (!caps.isDemo) {
+      void api.onboarding
+        .updateState({ quickStartDismissed: false })
+        .then(() => refreshUser())
+        .catch(() => {});
+    }
     go('/');
   };
 
@@ -472,15 +484,31 @@ export function FeatureGuideModal({
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 1.5, justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-        <Button
-          size="small"
-          color="inherit"
-          startIcon={<RestartAltRounded fontSize="small" />}
-          onClick={handleResetQuickStart}
-          sx={{ textTransform: 'none', fontWeight: 600, color: 'text.secondary' }}
-        >
-          Show Dashboard Quick-Start Checklist
-        </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          <Button
+            size="small"
+            color="inherit"
+            startIcon={<RestartAltRounded fontSize="small" />}
+            onClick={handleResetQuickStart}
+            sx={{ textTransform: 'none', fontWeight: 600, color: 'text.secondary' }}
+          >
+            Show Dashboard Quick-Start Checklist
+          </Button>
+          {onOpenWelcomeWizard && !caps.isDemo && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<AutoFixHighRounded fontSize="small" />}
+              onClick={() => {
+                onClose();
+                onOpenWelcomeWizard();
+              }}
+              sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+            >
+              Run 60-Sec Setup Wizard
+            </Button>
+          )}
+        </Box>
         <Button variant="contained" size="small" onClick={onClose} sx={{ fontWeight: 700, borderRadius: 1.5 }}>
           Done
         </Button>

@@ -65,6 +65,7 @@ import { SetupMintLogo } from '../brand/SetupMintLogo.js';
 import { CommandPalette } from './CommandPalette.js';
 import { AiCopilotDrawer } from '../copilot/AiCopilotDrawer.js';
 import { FeatureGuideModal } from '../onboarding/FeatureGuideModal.js';
+import { WelcomeOnboardingWizard } from '../onboarding/WelcomeOnboardingWizard.js';
 import ExploreRoundedIcon from '@mui/icons-material/ExploreRounded';
 import { toast } from '../../context/ToastContext.js';
 
@@ -87,7 +88,24 @@ export function AppLayout() {
   const [tradeModalInitialValues, setTradeModalInitialValues] = useState<any>(undefined);
   const [isPreTradeChecklistOpen, setIsPreTradeChecklistOpen] = useState(false);
   const [isFeatureGuideOpen, setIsFeatureGuideOpen] = useState(false);
+  const [isWelcomeWizardOpen, setIsWelcomeWizardOpen] = useState(false);
+  const [wizardAutoOpened, setWizardAutoOpened] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  // Auto-open the 60-second setup wizard once for newly registered non-demo accounts
+  useEffect(() => {
+    if (
+      !wizardAutoOpened &&
+      user &&
+      !user.isDemo &&
+      user.onboarding?.needsWelcomeWizard === true &&
+      !user.onboarding?.completed &&
+      !user.onboarding?.skipped
+    ) {
+      setIsWelcomeWizardOpen(true);
+      setWizardAutoOpened(true);
+    }
+  }, [user, wizardAutoOpened]);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotInitialQuestion, setCopilotInitialQuestion] = useState<string | undefined>(undefined);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -1287,6 +1305,7 @@ export function AppLayout() {
               isPropMode,
               openTradeModal: () => setIsTradeModalOpen(true),
               openFeatureGuide: () => setIsFeatureGuideOpen(true),
+              openWelcomeWizard: () => setIsWelcomeWizardOpen(true),
             }}
           />
         </Box>
@@ -1519,6 +1538,14 @@ export function AppLayout() {
         onClose={() => setIsFeatureGuideOpen(false)}
         onOpenChecklist={() => setIsPreTradeChecklistOpen(true)}
         onOpenCopilot={() => setIsCopilotOpen(true)}
+        onOpenWelcomeWizard={() => setIsWelcomeWizardOpen(true)}
+      />
+
+      {/* 60-Second Guided First-Run Setup Wizard */}
+      <WelcomeOnboardingWizard
+        open={isWelcomeWizardOpen}
+        onClose={() => setIsWelcomeWizardOpen(false)}
+        onOpenTradeModal={() => setIsTradeModalOpen(true)}
       />
 
       {/* MT5 Sync & Trade Report Importer Modal */}

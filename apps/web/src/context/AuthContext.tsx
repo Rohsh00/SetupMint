@@ -4,6 +4,7 @@ import {
   IPatternDetectionSettings,
   ILiveWatcherSettings,
   IPreTradeChecklistSettings,
+  IUserOnboardingState,
 } from '@tradevault/shared';
 import { api, ApiError } from '../lib/api.js';
 
@@ -11,6 +12,7 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  isDemo?: boolean;
   baseCurrency: string;
   theme?: string;
   defaultAccountScope?: string;
@@ -18,6 +20,7 @@ export interface User {
   patternDetectionSettings?: IPatternDetectionSettings;
   liveWatcherSettings?: ILiveWatcherSettings;
   preTradeChecklistSettings?: IPreTradeChecklistSettings;
+  onboarding?: IUserOnboardingState;
 }
 
 interface AuthContextType {

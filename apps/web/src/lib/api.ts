@@ -450,6 +450,11 @@ export const api = {
     },
     aiAudit: (strategyId: string) =>
       request<IAiStrategyAudit>(`/strategies/${strategyId}/ai-audit`, { method: 'POST' }),
+    seedStarters: (pack: 'GLOBAL_SMC' | 'INDIA_FNO' | 'AUTO' = 'AUTO') =>
+      request<{ pack: string; createdCount: number; skippedCount: number; strategies: any[] }>(
+        '/strategies/seed-starters',
+        { method: 'POST', body: JSON.stringify({ pack }) }
+      ),
   },
 
   // Trade Setup Templates
@@ -1126,6 +1131,17 @@ export const api = {
       }),
     testTelegram: (data: { botToken?: string; chatId?: string }) =>
       request<any>('/settings/test-telegram', { method: 'POST', body: JSON.stringify(data) }),
+    detectTelegramChatId: (data?: { botToken?: string }) =>
+      request<{
+        chatId: string;
+        chatType: string;
+        username?: string;
+        firstName?: string;
+        botUsername?: string;
+      }>('/settings/telegram/detect-chat-id', {
+        method: 'POST',
+        body: JSON.stringify(data || {}),
+      }),
     registerTelegramWebhook: (data: { botToken: string; webhookUrl: string }) =>
       request<any>('/settings/register-telegram-webhook', { method: 'POST', body: JSON.stringify(data) }),
     sampleTelegramAlert: () =>
@@ -1144,6 +1160,53 @@ export const api = {
       request<{ success: boolean; data: IAiQuotaStatus }>('/settings/ai-quota-limits', {
         method: 'PATCH',
         body: JSON.stringify(data),
+      }),
+  },
+
+  // Onboarding
+  onboarding: {
+    complete: (payload: {
+      account?: {
+        accountId?: string;
+        name: string;
+        broker: string;
+        accountType: string;
+        baseCurrency: string;
+        initialBalance: number;
+        propFirmPresetKey?: string;
+        propFirmCustom?: {
+          firm?: string;
+          planName?: string;
+          dailyLossLimitPercent?: number;
+          maxLossLimitPercent?: number;
+          targetProfitPercent?: number;
+          minTradingDays?: number;
+        };
+      };
+      riskProfile?: 'CONSERVATIVE' | 'STANDARD' | 'AGGRESSIVE';
+      checklistPreset?: 'PROP_SURVIVAL' | 'SMC_PRICE_ACTION' | 'INDIA_FNO_DISCIPLINE' | 'NONE';
+      checklistEnforcementMode?: 'OFF' | 'ADVISORY' | 'STRICT';
+      seedStarterPlaybooks?: boolean;
+      playbookPack?: 'GLOBAL_SMC' | 'INDIA_FNO' | 'AUTO';
+    }) =>
+      request<{
+        onboarding: any;
+        account: any;
+        seededStrategiesCount: number;
+        seededPack: string | null;
+      }>('/onboarding/complete', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    updateState: (payload: {
+      completed?: boolean;
+      skipped?: boolean;
+      needsWelcomeWizard?: boolean;
+      quickStartDismissed?: boolean;
+    }) =>
+      request<{ onboarding: any }>('/onboarding/state', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
       }),
   },
 

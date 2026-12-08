@@ -54,6 +54,13 @@ export interface IUserDoc extends Document {
     eodVoiceArmedUntil?: Date;
     userTimezone?: string;
   };
+  onboarding?: {
+    completed?: boolean;
+    skipped?: boolean;
+    needsWelcomeWizard?: boolean;
+    quickStartDismissed?: boolean;
+    completedAt?: Date;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -313,6 +320,13 @@ const UserSchema = new Schema<IUserDoc>(
       eodVoiceArmedDate: { type: String },
       eodVoiceArmedUntil: { type: Date },
       userTimezone: { type: String, default: 'Asia/Kolkata' },
+    },
+    onboarding: {
+      completed: { type: Boolean },
+      skipped: { type: Boolean },
+      needsWelcomeWizard: { type: Boolean },
+      quickStartDismissed: { type: Boolean },
+      completedAt: { type: Date },
     },
   },
   {

@@ -35,6 +35,7 @@ import { carplayRoutes } from './routes/carplay.routes.js';
 import { priceAlertRoutes } from './routes/price-alert.routes.js';
 import { aiRoutes } from './routes/ai.routes.js';
 import { voiceNoteRoutes } from './routes/voice-note.routes.js';
+import { onboardingRoutes } from './routes/onboarding.routes.js';
 import { HolidayService } from './services/holiday.service.js';
 import { InstrumentClassifier } from './services/instrument-classifier.service.js';
 import { reconcileDailyJournalIndexes } from './db/models/DailyJournal.js';
@@ -266,6 +267,7 @@ export async function buildApp() {
   app.register(priceAlertRoutes, { prefix: '/api/v1/price-alerts' });
   app.register(aiRoutes, { prefix: '/api/v1/ai' });
   app.register(voiceNoteRoutes, { prefix: '/api/v1/voice-notes' });
+  app.register(onboardingRoutes, { prefix: '/api/v1/onboarding' });
 
   // Centralized Error Handler
   app.setErrorHandler((error: any, request, reply) => {

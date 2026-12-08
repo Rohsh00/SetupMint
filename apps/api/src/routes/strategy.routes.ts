@@ -12,6 +12,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { AccountScopeService, resolveAccountContext } from '../services/account-scope.service.js';
 import { AiStrategyAuditorService } from '../services/ai-strategy-auditor.service.js';
+import { StarterPlaybooksService } from '../services/starter-playbooks.service.js';
 
 export const strategyRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.addHook('preHandler', requireAuth);
@@ -208,6 +209,25 @@ export const strategyRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
       data,
       isMultiCurrency: accountCtx.isMultiCurrency,
       currencies: accountCtx.currencies,
+    });
+  });
+
+  // 1-Click Starter Playbook Seeder (idempotent, tailored to India F&O or Global SMC/Forex/Prop)
+  app.post('/seed-starters', async (req: any, reply) => {
+    const rawPack = String(req.body?.pack || 'AUTO').toUpperCase();
+    const pack =
+      rawPack === 'GLOBAL_SMC' || rawPack === 'INDIA_FNO' || rawPack === 'AUTO'
+        ? (rawPack as 'GLOBAL_SMC' | 'INDIA_FNO' | 'AUTO')
+        : 'AUTO';
+
+    const result = await StarterPlaybooksService.seedForUser(req.user!.id, pack);
+    return reply.status(result.createdCount > 0 ? 201 : 200).send({
+      success: true,
+      data: result,
+      message:
+        result.createdCount > 0
+          ? `Added ${result.createdCount} starter strategy playbooks (${result.pack === 'INDIA_FNO' ? 'India F&O' : 'Global SMC / Forex'}).`
+          : 'Starter playbooks are already in your library.',
     });
   });
 

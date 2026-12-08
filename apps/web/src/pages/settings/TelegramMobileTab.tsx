@@ -30,6 +30,7 @@ import CheckRounded from '@mui/icons-material/CheckRounded';
 import ContentCopyRounded from '@mui/icons-material/ContentCopyRounded';
 import DirectionsCarRounded from '@mui/icons-material/DirectionsCarRounded';
 import SyncRounded from '@mui/icons-material/SyncRounded';
+import AutoFixHighRounded from '@mui/icons-material/AutoFixHighRounded';
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRounded from '@mui/icons-material/ExpandLessRounded';
 
@@ -44,6 +45,8 @@ export interface TelegramMobileTabProps {
   userChatId?: string;
   testingTelegram: boolean;
   onTestTelegram: () => void;
+  detectingChatId?: boolean;
+  onDetectChatId?: () => void;
   sendingSampleAlert: boolean;
   onSendSampleAlert: () => void;
   hasLiveExecutableAccount: boolean;
@@ -109,6 +112,8 @@ export function TelegramMobileTab({
   userChatId,
   testingTelegram,
   onTestTelegram,
+  detectingChatId,
+  onDetectChatId,
   sendingSampleAlert,
   onSendSampleAlert,
   hasLiveExecutableAccount,
@@ -272,12 +277,33 @@ export function TelegramMobileTab({
                 placeholder="e.g. 987654321"
                 value={telegramChatId}
                 onChange={(e) => setTelegramChatId(e.target.value)}
-                helperText={userChatId ? `Connected to Chat ID: ${userChatId}` : 'Your numeric Telegram chat ID from @userinfobot'}
+                helperText={
+                  userChatId
+                    ? `Connected to Chat ID: ${userChatId}`
+                    : 'Paste your Bot Token, send /start to your bot, then click Detect Chat ID'
+                }
                 fullWidth
               />
             </Grid>
             <Grid size={{ xs: 12, md: 3 }}>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', pt: 0.5 }}>
+                {onDetectChatId && (
+                  <Tooltip title="Auto-detect your numeric Chat ID after tapping Start in your Telegram bot — no @userinfobot required" arrow>
+                    <span>
+                      <Button
+                        variant="contained"
+                        color="info"
+                        size="small"
+                        startIcon={detectingChatId ? <CircularProgress size={14} color="inherit" /> : <AutoFixHighRounded fontSize="small" />}
+                        onClick={onDetectChatId}
+                        disabled={detectingChatId || !(telegramBotToken || userBotToken)}
+                        sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}
+                      >
+                        {detectingChatId ? 'Detecting...' : 'Detect Chat ID'}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                )}
                 <Button
                   variant="outlined"
                   color="info"

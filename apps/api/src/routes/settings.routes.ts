@@ -886,6 +886,120 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
     });
   });
 
+  // Auto-detect Telegram Chat ID from the bot's recent /start or message updates (eliminates manual @userinfobot step)
+  app.post('/telegram/detect-chat-id', async (req: any, reply) => {
+    let { botToken } = req.body || {};
+    const user = await User.findById(req.user!.id);
+
+    if ((!botToken || String(botToken).startsWith('••') || String(botToken).startsWith('**')) && user?.liveWatcherSettings?.telegramBotToken) {
+      botToken = safeDecryptSecret(user.liveWatcherSettings.telegramBotToken) || user.liveWatcherSettings.telegramBotToken;
+    }
+
+    const cleanToken = String(botToken || '').trim();
+    if (!cleanToken || !/^\d+:[A-Za-z0-9_-]{20,}$/.test(cleanToken)) {
+      return reply.status(400).send({
+        success: false,
+        error: {
+          code: 'INVALID_BOT_TOKEN',
+          message: 'Please paste a valid Telegram Bot Token from @BotFather first (format: 123456:ABC...).',
+        },
+      });
+    }
+
+    try {
+      const meRes = await fetch(`https://api.telegram.org/bot${cleanToken}/getMe`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      const meJson: any = await meRes.json().catch(() => ({}));
+      if (!meRes.ok || !meJson?.ok) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'INVALID_BOT_TOKEN',
+            message: meJson?.description || 'Telegram rejected this Bot Token. Double-check the token from @BotFather.',
+          },
+        });
+      }
+
+      const botUsername = meJson.result?.username || '';
+
+      const updatesRes = await fetch(`https://api.telegram.org/bot${cleanToken}/getUpdates?limit=25`, {
+        signal: AbortSignal.timeout(8000),
+      });
+      const updatesJson: any = await updatesRes.json().catch(() => ({}));
+
+      if (!updatesRes.ok || !updatesJson?.ok) {
+        const desc = String(updatesJson?.description || '');
+        if (desc.toLowerCase().includes('webhook')) {
+          return reply.status(409).send({
+            success: false,
+            error: {
+              code: 'WEBHOOK_ACTIVE',
+              message:
+                'This bot already has an active webhook, so Telegram hides getUpdates. Enter your Chat ID manually or send a message after resetting the webhook.',
+            },
+          });
+        }
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'TELEGRAM_UPDATES_FAILED',
+            message: desc || 'Could not read recent messages from Telegram.',
+          },
+        });
+      }
+
+      const updates: any[] = Array.isArray(updatesJson.result) ? updatesJson.result : [];
+      // Walk newest-first to find the latest chat interaction
+      let detectedChat: any = null;
+      for (let i = updates.length - 1; i >= 0; i--) {
+        const u = updates[i];
+        const chat =
+          u?.message?.chat ||
+          u?.edited_message?.chat ||
+          u?.callback_query?.message?.chat ||
+          u?.my_chat_member?.chat;
+        if (chat?.id !== undefined) {
+          detectedChat = chat;
+          break;
+        }
+      }
+
+      if (!detectedChat) {
+        return reply.status(404).send({
+          success: false,
+          error: {
+            code: 'NO_CHAT_FOUND',
+            message: botUsername
+              ? `No messages found yet. Open @${botUsername} in Telegram, tap Start (or send "hi"), then click Detect Chat ID again.`
+              : 'No messages found yet. Open your bot in Telegram, tap Start (or send "hi"), then click Detect Chat ID again.',
+          },
+          data: { botUsername },
+        });
+      }
+
+      return reply.send({
+        success: true,
+        data: {
+          chatId: String(detectedChat.id),
+          chatType: detectedChat.type || 'private',
+          username: detectedChat.username || undefined,
+          firstName: detectedChat.first_name || detectedChat.title || undefined,
+          botUsername,
+        },
+        message: `Detected Chat ID ${detectedChat.id}${detectedChat.first_name ? ` (${detectedChat.first_name})` : ''}!`,
+      });
+    } catch (err: any) {
+      return reply.status(502).send({
+        success: false,
+        error: {
+          code: 'TELEGRAM_NETWORK_ERROR',
+          message: err?.message || 'Unable to reach Telegram API. Please try again.',
+        },
+      });
+    }
+  });
+
   // Register Telegram Webhook URL for interactive buttons and two-way commands
   app.post('/register-telegram-webhook', async (req: any, reply) => {
     let { botToken, webhookUrl } = req.body || {};

@@ -8,7 +8,7 @@ import {
   forgotPasswordConfirmSchema,
   DEFAULT_LIVE_WATCHER_SETTINGS,
 } from '@tradevault/shared';
-import { Session, Trade, TradingAccount, User } from '../db/models/index.js';
+import { Session, Trade, TradingAccount, User, buildDefaultAccountProfile } from '../db/models/index.js';
 import { config } from '../config.js';
 import {
   clearSession,
@@ -64,6 +64,12 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
     const passwordHash = await bcrypt.hash(password, 10);
     const resolvedRole = isAdminUser({ email }) ? 'ADMIN' : 'USER';
+    const initialOnboarding = {
+      completed: false,
+      skipped: false,
+      needsWelcomeWizard: true,
+      quickStartDismissed: false,
+    };
     const user = await User.create({
       email,
       passwordHash,
@@ -71,9 +77,10 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       role: resolvedRole,
       baseCurrency: baseCurrency || (accountPreset === 'INDIA_EQUITIES_FNO' ? 'INR' : 'USD'),
       theme: 'dark',
+      onboarding: initialOnboarding,
     });
 
-    // Auto-provision starter TradingAccount when accountPreset is selected on signup
+    // Auto-provision starter TradingAccount with full resolved profile & prop defaults
     if (accountPreset) {
       const starterCurrency = (user.baseCurrency || 'USD').toUpperCase();
       const presetConfig =
@@ -88,7 +95,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           : accountPreset === 'PROP_FIRM'
           ? {
               name: 'Prop Firm Challenge Account',
-              broker: 'Prop Firm',
+              broker: 'The5ers',
               accountType: 'PROP_FIRM' as const,
               baseCurrency: 'USD',
               initialBalance: '10000.00',
@@ -110,7 +117,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             };
 
       const decBalance = mongoose.Types.Decimal128.fromString(presetConfig.initialBalance);
-      await TradingAccount.create({
+      const isProp = presetConfig.accountType === 'PROP_FIRM';
+      const draftAccount: any = {
         userId: user._id,
         name: presetConfig.name,
         broker: presetConfig.broker,
@@ -119,7 +127,39 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         initialBalance: decBalance,
         currentBalance: decBalance,
         status: 'ACTIVE',
-      }).catch(() => {});
+        ...(isProp
+          ? {
+              propFirmConfig: {
+                enabled: true,
+                firm: 'THE5ERS',
+                planName: 'High Stakes $10K (Phase 1)',
+                phase: 'PHASE_1',
+                initialBalance: 10000,
+                targetProfitPercent: 8,
+                dailyLossLimitPercent: 5,
+                dailyLossReference: 'MAX_BALANCE_EQUITY_EOD',
+                maxLossLimitPercent: 10,
+                maxLossType: 'STATIC_FROM_INITIAL',
+                maxLossFloor: 9000,
+                minTradingDays: 3,
+                newsTradingAllowed: true,
+                weekendHoldingAllowed: true,
+                currentPhaseStartedAt: new Date().toISOString().slice(0, 10),
+                status: 'ACTIVE',
+              },
+              propFirm: {
+                firmKey: 'THE5ERS',
+                planKey: 'THE5ERS_10K',
+                phase: 'PHASE_1',
+                startingBalance: 10000,
+                phaseStartedAt: new Date().toISOString().slice(0, 10),
+                status: 'ACTIVE',
+              },
+            }
+          : {}),
+      };
+      draftAccount.profile = buildDefaultAccountProfile(draftAccount);
+      await TradingAccount.create(draftAccount).catch(() => {});
     }
 
     const token = await createSession(user._id.toString(), req, reply);
@@ -136,6 +176,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           baseCurrency: user.baseCurrency,
           theme: user.theme,
           defaultAccountScope: user.defaultAccountScope || 'ALL',
+          onboarding: initialOnboarding,
         },
         token,
       },
@@ -242,6 +283,13 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           baseCurrency: user.baseCurrency,
           theme: user.theme,
           defaultAccountScope: user.defaultAccountScope || 'ALL',
+          onboarding: {
+            completed: Boolean(user.onboarding?.completed),
+            skipped: Boolean(user.onboarding?.skipped),
+            needsWelcomeWizard: Boolean(user.onboarding?.needsWelcomeWizard),
+            quickStartDismissed: Boolean(user.onboarding?.quickStartDismissed),
+            ...(user.onboarding?.completedAt ? { completedAt: new Date(user.onboarding.completedAt).toISOString() } : {}),
+          },
         },
         token,
       },
@@ -498,6 +546,13 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             autoApplyTradeDetails: false,
             hasGeminiApiKey: meHasGeminiKey,
             geminiApiKey: meMaskedGeminiKey,
+          },
+          onboarding: {
+            completed: Boolean(user.onboarding?.completed),
+            skipped: Boolean(user.onboarding?.skipped),
+            needsWelcomeWizard: Boolean(user.onboarding?.needsWelcomeWizard),
+            quickStartDismissed: Boolean(user.onboarding?.quickStartDismissed),
+            ...(user.onboarding?.completedAt ? { completedAt: new Date(user.onboarding.completedAt).toISOString() } : {}),
           },
           createdAt: user.createdAt,
         },

@@ -12,16 +12,18 @@ import {
   Link,
   Checkbox,
   FormControlLabel,
+  Divider,
   useTheme,
 } from '@mui/material';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import { useAuth } from '../context/AuthContext.js';
 import { SetupMintLogo } from '../components/brand/SetupMintLogo.js';
 import { toast } from '../context/ToastContext.js';
 
 export function RegisterPage() {
   const muiTheme = useTheme();
-  const { register: registerUser } = useAuth();
+  const { register: registerUser, login } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -32,6 +34,23 @@ export function RegisterPage() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  const handleTryDemo = async () => {
+    setError(null);
+    setDemoLoading(true);
+    try {
+      await login({ email: 'trader@tradevault.local', password: 'TradeVault@123' });
+      toast.success('Demo workspace loaded — explore live analytics with sample data!');
+      navigate('/');
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to launch demo workspace';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setDemoLoading(false);
+    }
+  };
 
   const handlePresetChange = (preset: 'INDIA_EQUITIES_FNO' | 'FOREX_CFD' | 'PROP_FIRM' | 'CUSTOM') => {
     setAccountPreset(preset);
@@ -219,7 +238,26 @@ export function RegisterPage() {
             </Button>
           </form>
 
-          <Box sx={{ textAlign: 'center', pt: 1 }}>
+          <Divider>
+            <Typography variant="caption" color="text.secondary">
+              or explore first
+            </Typography>
+          </Divider>
+
+          <Button
+            variant="outlined"
+            color="secondary"
+            fullWidth
+            size="medium"
+            disabled={loading || demoLoading}
+            onClick={handleTryDemo}
+            startIcon={<AutoAwesomeRounded />}
+            sx={{ fontWeight: 700, textTransform: 'none' }}
+          >
+            {demoLoading ? 'Launching Demo Workspace...' : 'Try Interactive Demo (No Signup Needed)'}
+          </Button>
+
+          <Box sx={{ textAlign: 'center', pt: 0.5 }}>
             <Typography variant="body2" color="text.secondary">
               Already have an account?{' '}
               <Link component={RouterLink} to="/login" sx={{ fontWeight: 600, color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>

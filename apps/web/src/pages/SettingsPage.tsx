@@ -202,6 +202,7 @@ export function SettingsPage() {
   const [hardDisciplineLockoutEnabled, setHardDisciplineLockoutEnabled] = useState(initialWatcher.hardDisciplineLockoutEnabled ?? false);
   const [hardDisciplineLockoutDurationMins, setHardDisciplineLockoutDurationMins] = useState(initialWatcher.hardDisciplineLockoutDurationMins ?? 60);
   const [testingTelegram, setTestingTelegram] = useState(false);
+  const [detectingChatId, setDetectingChatId] = useState(false);
   const [registeringWebhook, setRegisteringWebhook] = useState(false);
   const [sendingSampleAlert, setSendingSampleAlert] = useState(false);
   const [testingGoldNewsAlert, setTestingGoldNewsAlert] = useState(false);
@@ -821,6 +822,29 @@ export function SettingsPage() {
       toast.error(err.message || 'Error connecting to Telegram Bot API');
     } finally {
       setTestingTelegram(false);
+    }
+  };
+
+  const handleDetectTelegramChatId = async () => {
+    const tokenToCheck = telegramBotToken || user?.liveWatcherSettings?.telegramBotToken;
+    if (!tokenToCheck) {
+      toast.warning('Paste your Telegram Bot Token from @BotFather first, then tap Start in your bot.');
+      return;
+    }
+    setDetectingChatId(true);
+    try {
+      const detected = await api.settings.detectTelegramChatId({ botToken: tokenToCheck });
+      if (detected?.chatId) {
+        setTelegramChatId(detected.chatId);
+        setTelegramAlertsEnabled(true);
+        toast.success(
+          `Auto-detected Chat ID ${detected.chatId}${detected.firstName ? ` (${detected.firstName})` : ''}! Click Test Link or Save Settings to confirm.`
+        );
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not detect Chat ID. Open your bot in Telegram, tap Start, and retry.');
+    } finally {
+      setDetectingChatId(false);
     }
   };
 
@@ -2096,6 +2120,8 @@ export function SettingsPage() {
           userChatId={user?.liveWatcherSettings?.telegramChatId}
           testingTelegram={testingTelegram}
           onTestTelegram={handleTestTelegram}
+          detectingChatId={detectingChatId}
+          onDetectChatId={handleDetectTelegramChatId}
           sendingSampleAlert={sendingSampleAlert}
           onSendSampleAlert={handleSendSampleAlert}
           hasLiveExecutableAccount={hasLiveExecutableAccount}

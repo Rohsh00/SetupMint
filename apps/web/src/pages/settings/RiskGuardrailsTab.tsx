@@ -36,6 +36,8 @@ import ArrowUpwardRounded from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowDownwardRounded from '@mui/icons-material/ArrowDownwardRounded';
 import RestartAltRounded from '@mui/icons-material/RestartAltRounded';
 import {
+  CHECKLIST_RULE_PRESETS,
+  ChecklistPresetKey,
   DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS,
   IPreTradeChecklistRule,
   IPreTradeChecklistSettings,
@@ -157,6 +159,17 @@ export function RiskGuardrailsTab({
       autoGuards: { ...DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.autoGuards },
       globalRules: DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS.globalRules.map((r) => ({ ...r })),
     });
+  };
+
+  const handleApplyChecklistPreset = (presetKey: ChecklistPresetKey) => {
+    const preset = CHECKLIST_RULE_PRESETS[presetKey];
+    if (!preset) return;
+    setPreTradeChecklistSettings((prev) => ({
+      ...prev,
+      enforcementMode: preset.recommendedMode,
+      minRiskRewardDefault: preset.minRiskRewardDefault,
+      globalRules: preset.rules.map((r) => ({ ...r })),
+    }));
   };
 
   return (
@@ -450,6 +463,41 @@ export function RiskGuardrailsTab({
             >
               Reset Defaults
             </Button>
+          </Box>
+
+          {/* 1-Click Starter Checklist Rule Packs */}
+          <Box
+            sx={{
+              p: 1.5,
+              borderRadius: 2,
+              border: '1px solid',
+              borderColor: 'divider',
+              bgcolor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(15,23,42,0.02)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 1,
+            }}
+          >
+            <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>
+              Quick-Load Rule Pack:
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+              {Object.values(CHECKLIST_RULE_PRESETS).map((preset) => (
+                <Tooltip key={preset.key} title={preset.description} arrow>
+                  <Chip
+                    label={`${preset.label} (${preset.rules.length})`}
+                    size="small"
+                    clickable
+                    variant="outlined"
+                    color="primary"
+                    onClick={() => handleApplyChecklistPreset(preset.key)}
+                    sx={{ fontWeight: 700, fontSize: '0.72rem' }}
+                  />
+                </Tooltip>
+              ))}
+            </Box>
           </Box>
 
           {/* Enforcement Mode & Telegram Gate */}

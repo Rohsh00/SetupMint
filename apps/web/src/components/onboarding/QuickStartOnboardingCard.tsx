@@ -21,6 +21,8 @@ import RadioButtonUncheckedRounded from '@mui/icons-material/RadioButtonUnchecke
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded';
 import ExploreRounded from '@mui/icons-material/ExploreRounded';
+import AutoFixHighRounded from '@mui/icons-material/AutoFixHighRounded';
+import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
 import { api } from '../../lib/api.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useAccountScope, useAccountCapabilities } from '../../context/AccountScopeContext.js';
@@ -31,36 +33,56 @@ export interface QuickStartOnboardingCardProps {
   totalTrades: number;
   onOpenTradeModal?: () => void;
   onOpenFeatureGuide?: () => void;
+  onOpenWelcomeWizard?: () => void;
 }
 
 interface QuickStartStep {
   id: string;
   title: string;
   subtitle: string;
+  estTime: string;
   completed: boolean;
   ctaLabel: string;
   onAction: () => void;
+  secondaryCtaLabel?: string;
+  onSecondaryAction?: () => void;
 }
 
 export function QuickStartOnboardingCard({
   totalTrades,
   onOpenTradeModal,
   onOpenFeatureGuide,
+  onOpenWelcomeWizard,
 }: QuickStartOnboardingCardProps) {
   const navigate = useNavigate();
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { accounts, queryParams } = useAccountScope();
   const caps = useAccountCapabilities();
 
   const [dismissed, setDismissed] = useState<boolean>(() => {
+    if (user?.onboarding?.quickStartDismissed) return true;
     try {
       return localStorage.getItem(QUICK_START_DISMISSED_KEY) === 'true';
     } catch {
       return false;
     }
   });
+
+  useEffect(() => {
+    if (user?.onboarding?.quickStartDismissed === true) {
+      setDismissed(true);
+    } else if (user?.onboarding?.quickStartDismissed === false) {
+      try {
+        if (localStorage.getItem(QUICK_START_DISMISSED_KEY) !== 'true') {
+          setDismissed(false);
+        }
+      } catch {
+        setDismissed(false);
+      }
+    }
+  }, [user?.onboarding?.quickStartDismissed]);
 
   useEffect(() => {
     const onReset = () => setDismissed(false);
@@ -128,6 +150,7 @@ export function QuickStartOnboardingCard({
             ? 'MT5 Bridge EA is streaming live ticks'
             : 'Download your pre-configured .mq5 EA for exact live ticks & auto-sync'
           : 'Auto-sync live trades, funds & real-time execution controls',
+        estTime: '~2 min',
         completed: isBrokerConnected,
         ctaLabel: primaryMt5Account ? 'Setup MT5 EA' : 'Connect Broker',
         onAction: () => navigate('/settings?tab=brokers'),
@@ -136,42 +159,48 @@ export function QuickStartOnboardingCard({
 
     list.push(
       {
-        id: 'telegram',
-        title: 'Link Telegram Live Cockpit',
-        subtitle: 'Pin live prices (/pin), 1-tap orders & SL control, and /eod voice debriefs',
-        completed: isTelegramConnected,
-        ctaLabel: 'Connect Telegram',
-        onAction: () => navigate('/settings?tab=telegram'),
-      },
-      {
-        id: 'checklist',
-        title: 'Configure Pre-Trade Checklist Gate',
-        subtitle: 'Enforce your 3-layer Go/No-Go checklist across Web & Telegram',
-        completed: isChecklistConfigured,
-        ctaLabel: 'Customize Rules',
-        onAction: () => navigate('/settings?tab=risk'),
-      },
-      {
-        id: 'strategy',
-        title: 'Create First Strategy Playbook',
-        subtitle: 'Track empirical win rate, expectancy & child setup variants',
-        completed: Array.isArray(strategies) && strategies.length > 0,
-        ctaLabel: 'Open Playbooks',
-        onAction: () => navigate('/strategies'),
-      },
-      {
         id: 'first-trade',
-        title: 'Log or Sync Your First Trade',
-        subtitle: 'Unlock equity curves, MAE/MFE excursion, and AI Coach insights',
+        title: 'Import or Log Your First Trades',
+        subtitle: 'Upload broker CSV / Statement OCR for instant analytics, or log a trade manually',
+        estTime: '~1 min',
         completed: totalTrades > 0,
-        ctaLabel: 'Log Trade',
-        onAction: () => {
+        ctaLabel: 'Import CSV / OCR',
+        onAction: () => navigate('/reports'),
+        secondaryCtaLabel: 'Log Manually',
+        onSecondaryAction: () => {
           if (onOpenTradeModal) {
             onOpenTradeModal();
           } else {
             navigate('/trades');
           }
         },
+      },
+      {
+        id: 'strategy',
+        title: 'Load Starter Strategy Playbooks',
+        subtitle: 'Load 1-click SMC or India F&O playbooks to track empirical win rate & expectancy',
+        estTime: '~30 sec',
+        completed: Array.isArray(strategies) && strategies.length > 0,
+        ctaLabel: 'Open Playbooks',
+        onAction: () => navigate('/strategies'),
+      },
+      {
+        id: 'checklist',
+        title: 'Configure Pre-Trade Checklist Gate',
+        subtitle: 'Enforce your 3-layer Go/No-Go checklist across Web & Telegram',
+        estTime: '~1 min',
+        completed: isChecklistConfigured,
+        ctaLabel: 'Customize Rules',
+        onAction: () => navigate('/settings?tab=risk'),
+      },
+      {
+        id: 'telegram',
+        title: 'Link Telegram Live Cockpit',
+        subtitle: 'Auto-detect your Chat ID for /pin live prices, 1-tap SL control & /eod voice briefs',
+        estTime: '~2 min',
+        completed: isTelegramConnected,
+        ctaLabel: 'Connect Telegram',
+        onAction: () => navigate('/settings?tab=telegram'),
       }
     );
 
@@ -191,6 +220,7 @@ export function QuickStartOnboardingCard({
   const completedCount = steps.filter((s) => s.completed).length;
   const allCompleted = completedCount === steps.length;
   const progressPct = Math.round((completedCount / Math.max(1, steps.length)) * 100);
+  const nextStepId = steps.find((s) => !s.completed)?.id;
 
   // Hide cleanly when dismissed, archived, or already 100% completed
   if (dismissed || caps.isArchived || allCompleted) {
@@ -203,6 +233,12 @@ export function QuickStartOnboardingCard({
       localStorage.setItem(QUICK_START_DISMISSED_KEY, 'true');
     } catch {
       // ignore storage errors
+    }
+    if (!caps.isDemo) {
+      void api.onboarding
+        .updateState({ quickStartDismissed: true })
+        .then(() => refreshUser())
+        .catch(() => {});
     }
   };
 
@@ -232,7 +268,18 @@ export function QuickStartOnboardingCard({
               sx={{ height: 22, fontWeight: 700, fontSize: '0.7rem' }}
             />
           </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+            {onOpenWelcomeWizard && !caps.isDemo && (
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<AutoFixHighRounded fontSize="small" />}
+                onClick={onOpenWelcomeWizard}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5, fontSize: '0.75rem' }}
+              >
+                60-Sec Setup Wizard
+              </Button>
+            )}
             {onOpenFeatureGuide && (
               <Button
                 size="small"
@@ -264,79 +311,121 @@ export function QuickStartOnboardingCard({
         />
 
         <Grid container spacing={1.25}>
-          {steps.map((step) => (
-            <Grid key={step.id} size={{ xs: 12, sm: 6, lg: 'grow' }}>
-              <Box
-                onClick={step.completed ? undefined : step.onAction}
-                sx={{
-                  p: 1.5,
-                  height: '100%',
-                  borderRadius: 2,
-                  border: '1px solid',
-                  borderColor: step.completed
-                    ? alpha(muiTheme.palette.success.main, 0.35)
-                    : muiTheme.palette.divider,
-                  bgcolor: step.completed
-                    ? alpha(muiTheme.palette.success.main, isDark ? 0.08 : 0.05)
-                    : isDark
-                    ? 'rgba(15, 23, 42, 0.5)'
-                    : 'rgba(255, 255, 255, 0.85)',
-                  cursor: step.completed ? 'default' : 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 0.75,
-                  transition: 'border-color 0.15s ease, transform 0.15s ease',
-                  ...(!step.completed
-                    ? {
-                        '&:hover': {
-                          borderColor: muiTheme.palette.primary.main,
-                          transform: 'translateY(-1px)',
-                        },
-                      }
-                    : {}),
-                }}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                  {step.completed ? (
-                    <CheckCircleRounded sx={{ fontSize: 18, color: 'success.main', flexShrink: 0 }} />
-                  ) : (
-                    <RadioButtonUncheckedRounded sx={{ fontSize: 18, color: 'text.secondary', flexShrink: 0 }} />
-                  )}
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      fontWeight: 700,
-                      fontSize: '0.8rem',
-                      textDecoration: step.completed ? 'line-through' : 'none',
-                      color: step.completed ? 'text.secondary' : 'text.primary',
-                    }}
-                  >
-                    {step.title}
-                  </Typography>
-                </Box>
-                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4, flex: 1 }}>
-                  {step.subtitle}
-                </Typography>
-                {!step.completed && (
-                  <Box sx={{ pt: 0.25 }}>
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        fontWeight: 700,
-                        color: 'primary.main',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 0.35,
-                      }}
-                    >
-                      {step.ctaLabel}
-                      <ArrowForwardRounded sx={{ fontSize: 13 }} />
-                    </Typography>
+          {steps.map((step) => {
+            const isNextRecommended = !step.completed && step.id === nextStepId;
+            return (
+              <Grid key={step.id} size={{ xs: 12, sm: 6, lg: 'grow' }}>
+                <Box
+                  onClick={step.completed ? undefined : step.onAction}
+                  sx={{
+                    p: 1.5,
+                    height: '100%',
+                    borderRadius: 2,
+                    border: '1px solid',
+                    borderColor: step.completed
+                      ? alpha(muiTheme.palette.success.main, 0.35)
+                      : isNextRecommended
+                      ? muiTheme.palette.primary.main
+                      : muiTheme.palette.divider,
+                    bgcolor: step.completed
+                      ? alpha(muiTheme.palette.success.main, isDark ? 0.08 : 0.05)
+                      : isNextRecommended
+                      ? alpha(muiTheme.palette.primary.main, isDark ? 0.1 : 0.04)
+                      : isDark
+                      ? 'rgba(15, 23, 42, 0.5)'
+                      : 'rgba(255, 255, 255, 0.85)',
+                    cursor: step.completed ? 'default' : 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 0.75,
+                    transition: 'border-color 0.15s ease, transform 0.15s ease',
+                    ...(!step.completed
+                      ? {
+                          '&:hover': {
+                            borderColor: muiTheme.palette.primary.main,
+                            transform: 'translateY(-1px)',
+                          },
+                        }
+                      : {}),
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                      {step.completed ? (
+                        <CheckCircleRounded sx={{ fontSize: 18, color: 'success.main', flexShrink: 0 }} />
+                      ) : (
+                        <RadioButtonUncheckedRounded
+                          sx={{
+                            fontSize: 18,
+                            color: isNextRecommended ? 'primary.main' : 'text.secondary',
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <Typography
+                        variant="body2"
+                        sx={{
+                          fontWeight: 700,
+                          fontSize: '0.8rem',
+                          textDecoration: step.completed ? 'line-through' : 'none',
+                          color: step.completed ? 'text.secondary' : 'text.primary',
+                        }}
+                      >
+                        {step.title}
+                      </Typography>
+                    </Box>
+                    {!step.completed && (
+                      <Chip
+                        label={isNextRecommended ? 'Next' : step.estTime}
+                        size="small"
+                        color={isNextRecommended ? 'primary' : 'default'}
+                        variant={isNextRecommended ? 'filled' : 'outlined'}
+                        sx={{ height: 18, fontSize: '0.62rem', fontWeight: 700, flexShrink: 0 }}
+                      />
+                    )}
                   </Box>
-                )}
-              </Box>
-            </Grid>
-          ))}
+                  <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.4, flex: 1 }}>
+                    {step.subtitle}
+                  </Typography>
+                  {!step.completed && (
+                    <Box sx={{ pt: 0.25, display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          fontWeight: 700,
+                          color: 'primary.main',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 0.35,
+                        }}
+                      >
+                        {step.id === 'first-trade' && <UploadFileRounded sx={{ fontSize: 13 }} />}
+                        {step.ctaLabel}
+                        <ArrowForwardRounded sx={{ fontSize: 13 }} />
+                      </Typography>
+                      {step.secondaryCtaLabel && step.onSecondaryAction && (
+                        <Typography
+                          variant="caption"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            step.onSecondaryAction!();
+                          }}
+                          sx={{
+                            fontWeight: 700,
+                            color: 'text.secondary',
+                            textDecoration: 'underline',
+                            '&:hover': { color: 'text.primary' },
+                          }}
+                        >
+                          {step.secondaryCtaLabel}
+                        </Typography>
+                      )}
+                    </Box>
+                  )}
+                </Box>
+              </Grid>
+            );
+          })}
         </Grid>
       </CardContent>
     </Card>

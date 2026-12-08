@@ -917,22 +917,83 @@ export function TradesPage() {
               ) : trades.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={15} align="center" sx={{ py: 8 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: muiTheme.palette.text.primary }}>
-                      No trades match your criteria
-                    </Typography>
-                    <Typography variant="caption" sx={{ color: muiTheme.palette.text.secondary, display: 'block', mt: 0.5, mb: 2 }}>
-                      Adjust filters or log a new trade execution
-                    </Typography>
-                    {!caps.isArchived && (
-                      <Button
-                        variant="contained"
-                        color="primary"
-                        size="small"
-                        onClick={() => setIsNewTradeModalOpen(true)}
-                        startIcon={<AddIcon />}
-                      >
-                        Log Trade
-                      </Button>
+                    {Boolean(
+                      search ||
+                        directionFilter ||
+                        outcomeFilter ||
+                        assetClassFilter ||
+                        statusFilter ||
+                        strategyFilter ||
+                        variantFilter ||
+                        hasVoiceNotesFilter
+                    ) ? (
+                      <>
+                        <Typography variant="body2" sx={{ fontWeight: 600, color: muiTheme.palette.text.primary }}>
+                          No trades match your active filters
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: muiTheme.palette.text.secondary, display: 'block', mt: 0.5, mb: 2 }}>
+                          Clear filters to view all trades or log a new execution
+                        </Typography>
+                        {!caps.isArchived && (
+                          <Button
+                            variant="contained"
+                            color="primary"
+                            size="small"
+                            onClick={() => setIsNewTradeModalOpen(true)}
+                            startIcon={<AddIcon />}
+                          >
+                            Log Trade
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 800, color: muiTheme.palette.text.primary }}>
+                          Your Trade Ledger Is Ready
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          sx={{ color: muiTheme.palette.text.secondary, maxWidth: 480, mx: 'auto', mt: 0.75, mb: 2.5 }}
+                        >
+                          Import your broker tradebook CSV or PDF statement for instant equity curves &amp; AI insights, connect live broker sync, or log your first trade manually.
+                        </Typography>
+                        {!caps.isArchived && (
+                          <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 1.25 }}>
+                            <Button
+                              variant="contained"
+                              color="primary"
+                              size="small"
+                              component={RouterLink}
+                              to="/reports"
+                              sx={{ fontWeight: 700 }}
+                            >
+                              Import Broker CSV / Statement OCR
+                            </Button>
+                            <Button
+                              variant="outlined"
+                              color="primary"
+                              size="small"
+                              onClick={() => setIsNewTradeModalOpen(true)}
+                              startIcon={<AddIcon />}
+                              sx={{ fontWeight: 700 }}
+                            >
+                              Log First Trade
+                            </Button>
+                            {!caps.isDemo && (
+                              <Button
+                                variant="outlined"
+                                color="inherit"
+                                size="small"
+                                component={RouterLink}
+                                to="/settings?tab=brokers"
+                                sx={{ fontWeight: 600 }}
+                              >
+                                Connect Broker Sync
+                              </Button>
+                            )}
+                          </Box>
+                        )}
+                      </>
                     )}
                   </TableCell>
                 </TableRow>

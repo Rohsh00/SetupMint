@@ -250,6 +250,14 @@ export const DEFAULT_PATTERN_DETECTION_SETTINGS: IPatternDetectionSettings = {
   excursionSettings: DEFAULT_EXCURSION_SETTINGS,
 };
 
+export interface IUserOnboardingState {
+  completed: boolean;
+  skipped: boolean;
+  needsWelcomeWizard: boolean;
+  quickStartDismissed: boolean;
+  completedAt?: string;
+}
+
 export interface IUser {
   id: string;
   email: string;
@@ -261,6 +269,7 @@ export interface IUser {
   liveWatcherSettings?: ILiveWatcherSettings;
   preTradeChecklistSettings?: IPreTradeChecklistSettings;
   aiSettings?: IUserAiSettings;
+  onboarding?: IUserOnboardingState;
   createdAt: string;
   updatedAt: string;
 }
@@ -3972,6 +3981,233 @@ export const DEFAULT_PRE_TRADE_CHECKLIST_SETTINGS: IPreTradeChecklistSettings = 
     },
   ],
 };
+
+export type ChecklistPresetKey = 'PROP_SURVIVAL' | 'SMC_PRICE_ACTION' | 'INDIA_FNO_DISCIPLINE';
+
+export interface IChecklistRulePreset {
+  key: ChecklistPresetKey;
+  label: string;
+  description: string;
+  recommendedMode: PreTradeChecklistEnforcementMode;
+  minRiskRewardDefault: number;
+  rules: IPreTradeChecklistRule[];
+}
+
+export const CHECKLIST_RULE_PRESETS: Record<ChecklistPresetKey, IChecklistRulePreset> = {
+  PROP_SURVIVAL: {
+    key: 'PROP_SURVIVAL',
+    label: 'Prop Firm Survival Pack',
+    description: 'Strict drawdown, news-window, and stop-loss protection built for funded challenges.',
+    recommendedMode: 'STRICT',
+    minRiskRewardDefault: 2.0,
+    rules: [
+      {
+        id: 'prop-daily-buffer',
+        label: 'Remaining daily drawdown buffer is comfortably above 2x planned trade risk',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'prop-hard-sl',
+        label: 'Hard Stop Loss is defined at structural invalidation (never mental SL)',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'prop-news-clear',
+        label: 'Verified no restricted high-impact red-folder news within ±15 minutes',
+        required: true,
+        category: 'EXECUTION',
+        active: true,
+      },
+      {
+        id: 'prop-htf-aligned',
+        label: 'Setup aligns with HTF bias and clean liquidity sweep / structure shift',
+        required: true,
+        category: 'STRUCTURE',
+        active: true,
+      },
+      {
+        id: 'prop-no-revenge',
+        label: 'Zero tilt, FOMO, or attempt to win back a prior loss',
+        required: true,
+        category: 'PSYCHOLOGY',
+        active: true,
+      },
+    ],
+  },
+  SMC_PRICE_ACTION: {
+    key: 'SMC_PRICE_ACTION',
+    label: 'SMC / Price Action Pack',
+    description: 'Liquidity sweep, HTF bias, displacement confirmation, and disciplined R:R sizing.',
+    recommendedMode: 'ADVISORY',
+    minRiskRewardDefault: 2.0,
+    rules: [
+      {
+        id: 'smc-htf-poi',
+        label: 'Higher-timeframe bias & key Point of Interest (OB / FVG / S&R) confirmed',
+        required: true,
+        category: 'STRUCTURE',
+        active: true,
+      },
+      {
+        id: 'smc-liquidity-mss',
+        label: 'Liquidity swept + clean Market Structure Shift (MSS) with displacement',
+        required: true,
+        category: 'STRUCTURE',
+        active: true,
+      },
+      {
+        id: 'smc-sl-invalidation',
+        label: 'Stop Loss placed beyond actual sweep extreme & lot size calculated to exact risk %',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'smc-killzone',
+        label: 'Inside active London / New York killzone with clear opposing liquidity target',
+        required: false,
+        category: 'EXECUTION',
+        active: true,
+      },
+      {
+        id: 'smc-calm-mindset',
+        label: 'Calm, patient execution — waiting for candle close instead of chasing',
+        required: true,
+        category: 'PSYCHOLOGY',
+        active: true,
+      },
+    ],
+  },
+  INDIA_FNO_DISCIPLINE: {
+    key: 'INDIA_FNO_DISCIPLINE',
+    label: 'India F&O Anti-Overtrading Pack',
+    description: 'Guards against expiry gamma traps, chasing option spikes, and over-leveraging.',
+    recommendedMode: 'ADVISORY',
+    minRiskRewardDefault: 1.5,
+    rules: [
+      {
+        id: 'fno-spot-level',
+        label: 'Entry triggered off underlying Spot/Futures structure (not random option chart)',
+        required: true,
+        category: 'STRUCTURE',
+        active: true,
+      },
+      {
+        id: 'fno-lot-cap',
+        label: 'Lot size calculated strictly from max INR risk per trade (no averaging losers)',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'fno-system-sl',
+        label: 'System Stop Loss level pre-defined before clicking Buy/Sell',
+        required: true,
+        category: 'RISK',
+        active: true,
+      },
+      {
+        id: 'fno-session-window',
+        label: 'Outside first 5-min noise & aware of 15:15 IST MIS auto square-off',
+        required: false,
+        category: 'EXECUTION',
+        active: true,
+      },
+      {
+        id: 'fno-no-overtrade',
+        label: 'Zero revenge trading or impulse re-entry after a stopped-out trade',
+        required: true,
+        category: 'PSYCHOLOGY',
+        active: true,
+      },
+    ],
+  },
+};
+
+export interface IPropFirmOnboardingPreset {
+  key: string;
+  firm: 'THE5ERS' | 'FTMO' | 'FUNDED_NEXT' | 'CUSTOM';
+  brokerLabel: string;
+  planName: string;
+  initialBalance: number;
+  dailyLossLimitPercent: number;
+  maxLossLimitPercent: number;
+  targetProfitPercent: number;
+  minTradingDays: number;
+}
+
+export const PROP_FIRM_ONBOARDING_PRESETS: IPropFirmOnboardingPreset[] = [
+  {
+    key: 'THE5ERS_5K',
+    firm: 'THE5ERS',
+    brokerLabel: 'The5ers',
+    planName: 'High Stakes $5K (Phase 1)',
+    initialBalance: 5000,
+    dailyLossLimitPercent: 5,
+    maxLossLimitPercent: 10,
+    targetProfitPercent: 8,
+    minTradingDays: 3,
+  },
+  {
+    key: 'THE5ERS_10K',
+    firm: 'THE5ERS',
+    brokerLabel: 'The5ers',
+    planName: 'High Stakes $10K (Phase 1)',
+    initialBalance: 10000,
+    dailyLossLimitPercent: 5,
+    maxLossLimitPercent: 10,
+    targetProfitPercent: 8,
+    minTradingDays: 3,
+  },
+  {
+    key: 'THE5ERS_25K',
+    firm: 'THE5ERS',
+    brokerLabel: 'The5ers',
+    planName: 'High Stakes $25K (Phase 1)',
+    initialBalance: 25000,
+    dailyLossLimitPercent: 5,
+    maxLossLimitPercent: 10,
+    targetProfitPercent: 8,
+    minTradingDays: 3,
+  },
+  {
+    key: 'FTMO_10K',
+    firm: 'FTMO',
+    brokerLabel: 'FTMO',
+    planName: 'FTMO Challenge $10K',
+    initialBalance: 10000,
+    dailyLossLimitPercent: 5,
+    maxLossLimitPercent: 10,
+    targetProfitPercent: 10,
+    minTradingDays: 4,
+  },
+  {
+    key: 'FTMO_100K',
+    firm: 'FTMO',
+    brokerLabel: 'FTMO',
+    planName: 'FTMO Challenge $100K',
+    initialBalance: 100000,
+    dailyLossLimitPercent: 5,
+    maxLossLimitPercent: 10,
+    targetProfitPercent: 10,
+    minTradingDays: 4,
+  },
+  {
+    key: 'FUNDED_NEXT_15K',
+    firm: 'FUNDED_NEXT',
+    brokerLabel: 'FundedNext',
+    planName: 'Stellar 2-Step $15K',
+    initialBalance: 15000,
+    dailyLossLimitPercent: 5,
+    maxLossLimitPercent: 10,
+    targetProfitPercent: 8,
+    minTradingDays: 5,
+  },
+];
 
 export interface IPreTradeChecklistSnapshotItem {
   id?: string;

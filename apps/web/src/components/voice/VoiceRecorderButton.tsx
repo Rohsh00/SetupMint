@@ -32,14 +32,53 @@ interface VoiceRecorderButtonProps {
   accountId?: string;
   journalDate?: string;
   defaultPhase?: VoiceNotePhase;
+  defaultTitle?: string;
+  tags?: string[];
   tradeLabel?: string;
   allowTradePicker?: boolean;
   recentTrades?: Array<{ id: string; symbol: string; direction: string; tradeDate?: string; netPnL?: number }>;
   variant?: 'button' | 'icon' | 'compact';
-  tone?: 'purple' | 'indigo';
+  buttonVariant?: 'contained' | 'outlined';
+  tone?: 'purple' | 'indigo' | 'blue' | 'amber' | 'emerald';
   buttonLabel?: string;
   onCreated?: (voiceNote: IVoiceNote) => void;
 }
+
+const TONE_PALETTE: Record<NonNullable<VoiceRecorderButtonProps['tone']>, { main: string; dark: string }> = {
+  purple: { main: '#9333ea', dark: '#7e22ce' },
+  indigo: { main: '#4f46e5', dark: '#4338ca' },
+  blue: { main: '#2563eb', dark: '#1d4ed8' },
+  amber: { main: '#d97706', dark: '#b45309' },
+  emerald: { main: '#059669', dark: '#047857' },
+};
+
+const PHASE_PROMPTS: Record<VoiceNotePhase, { heading: string; hint: string; placeholder: string }> = {
+  PRE_TRADE: {
+    heading: '🎯 Before Trade — Setup Thesis & Mindset',
+    hint: 'Speak your entry trigger, stop-loss invalidation, planned risk, and whether you feel calm & patient or tempted to chase.',
+    placeholder: 'e.g., Crude Oil short thesis after BSL sweep at 7666',
+  },
+  IN_TRADE: {
+    heading: '⚡ During Trade — Live State & Plan Adherence',
+    hint: 'Note how you feel while price moves — any urge to exit early, widen SL, or add impulsively — and remind yourself of your plan.',
+    placeholder: 'e.g., Holding runner past +1.5R, resisting urge to close early',
+  },
+  POST_TRADE: {
+    heading: '✅ After Trade — Execution Review & Lesson',
+    hint: 'Review whether you followed your entry, risk, and exit rules, what went well, and the one takeaway for your next trade.',
+    placeholder: 'e.g., Clean execution, held target without trailing SL prematurely',
+  },
+  EOD_BRIEF: {
+    heading: '🌙 End-of-Day Closing Brief',
+    hint: 'Summarize today’s market conditions, emotional discipline across all trades, biggest lesson, and tomorrow’s game plan.',
+    placeholder: 'e.g., Dec 9 EOD Closing Brief',
+  },
+  DAILY: {
+    heading: '🎙️ Daily Session Reflection',
+    hint: 'Capture your market observations, mindset check, or general session notes.',
+    placeholder: 'e.g., Morning market prep & key levels',
+  },
+};
 
 function formatTimer(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -52,16 +91,20 @@ export function VoiceRecorderButton({
   accountId,
   journalDate,
   defaultPhase = 'POST_TRADE',
+  defaultTitle,
+  tags,
   tradeLabel,
   allowTradePicker = false,
   recentTrades = [],
   variant = 'button',
+  buttonVariant = 'contained',
   tone = 'purple',
   buttonLabel = 'Record Voice Note',
   onCreated,
 }: VoiceRecorderButtonProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
+  const palette = TONE_PALETTE[tone] || TONE_PALETTE.purple;
 
   const [open, setOpen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -71,9 +114,16 @@ export function VoiceRecorderButton({
   const [sourceType, setSourceType] = useState<'WEB_MIC' | 'UPLOAD'>('WEB_MIC');
   const [selectedTradeId, setSelectedTradeId] = useState<string>(tradeId || '');
   const [phase, setPhase] = useState<VoiceNotePhase>(defaultPhase);
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(defaultTitle || '');
   const [isSaving, setIsSaving] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
+
+  const openRecorderDialog = () => {
+    setPhase(defaultPhase);
+    setTitle(defaultTitle || '');
+    setSelectedTradeId(tradeId || '');
+    setOpen(true);
+  };
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -227,7 +277,7 @@ export function VoiceRecorderButton({
 
       const created = await api.voiceNotes.createFromBlob({
         blob: recordedBlob,
-        filename: `${phase === 'EOD_BRIEF' ? 'eod-voice-brief' : 'voice-reflection'}-${Date.now()}${ext}`,
+        filename: `${phase === 'EOD_BRIEF' ? 'eod-voice-brief' : phase === 'PRE_TRADE' ? 'pre-trade-voice' : 'voice-reflection'}-${Date.now()}${ext}`,
         durationSeconds: elapsedSec,
         tradeId: phase === 'EOD_BRIEF' ? undefined : selectedTradeId || tradeId || undefined,
         accountId: accountId || undefined,
@@ -235,6 +285,7 @@ export function VoiceRecorderButton({
         recordedPhase: phase,
         title: title.trim() || undefined,
         source: sourceType,
+        tags: tags && tags.length > 0 ? tags : undefined,
       });
 
       toast.success(
@@ -265,13 +316,13 @@ export function VoiceRecorderButton({
             size="small"
             onClick={(e) => {
               e.stopPropagation();
-              setOpen(true);
+              openRecorderDialog();
             }}
             sx={{
-              color: '#a855f7',
-              backgroundColor: alpha('#a855f7', 0.12),
-              border: `1px solid ${alpha('#a855f7', 0.3)}`,
-              '&:hover': { backgroundColor: alpha('#a855f7', 0.22) },
+              color: palette.main,
+              backgroundColor: alpha(palette.main, 0.12),
+              border: `1px solid ${alpha(palette.main, 0.3)}`,
+              '&:hover': { backgroundColor: alpha(palette.main, 0.22) },
             }}
           >
             <MicRounded sx={{ fontSize: 16 }} />
@@ -280,20 +331,31 @@ export function VoiceRecorderButton({
       ) : (
         <Button
           size={variant === 'compact' ? 'small' : 'medium'}
-          variant="contained"
+          variant={buttonVariant}
           startIcon={<MicRounded />}
-          onClick={() => {
-            setPhase(defaultPhase);
-            setOpen(true);
-          }}
-          sx={{
-            backgroundColor: tone === 'indigo' ? '#4f46e5' : '#9333ea',
-            color: '#fff',
-            fontWeight: 700,
-            borderRadius: 2,
-            textTransform: 'none',
-            '&:hover': { backgroundColor: tone === 'indigo' ? '#4338ca' : '#7e22ce' },
-          }}
+          onClick={openRecorderDialog}
+          sx={
+            buttonVariant === 'outlined'
+              ? {
+                  borderColor: alpha(palette.main, 0.55),
+                  color: palette.main,
+                  fontWeight: 700,
+                  borderRadius: 2,
+                  textTransform: 'none',
+                  '&:hover': {
+                    borderColor: palette.main,
+                    backgroundColor: alpha(palette.main, 0.08),
+                  },
+                }
+              : {
+                  backgroundColor: palette.main,
+                  color: '#fff',
+                  fontWeight: 700,
+                  borderRadius: 2,
+                  textTransform: 'none',
+                  '&:hover': { backgroundColor: palette.dark },
+                }
+          }
         >
           {buttonLabel}
         </Button>
@@ -301,8 +363,8 @@ export function VoiceRecorderButton({
 
       <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, fontWeight: 800 }}>
-          <MicRounded sx={{ color: phase === 'EOD_BRIEF' ? '#6366f1' : '#a855f7' }} />
-          {phase === 'EOD_BRIEF' ? '🌙 Record EOD Closing Voice Brief' : 'Record Voice Reflection'}
+          <MicRounded sx={{ color: phase === 'EOD_BRIEF' ? '#6366f1' : palette.main }} />
+          {PHASE_PROMPTS[phase]?.heading || 'Record Voice Reflection'}
           {tradeLabel && phase !== 'EOD_BRIEF' && (
             <Chip
               label={tradeLabel}
@@ -442,11 +504,25 @@ export function VoiceRecorderButton({
             )}
           </Box>
 
+          {/* Phase-aware coaching cue */}
+          <Box
+            sx={{
+              p: 1.25,
+              borderRadius: 2,
+              backgroundColor: alpha(palette.main, isDark ? 0.1 : 0.06),
+              border: `1px solid ${alpha(palette.main, 0.22)}`,
+            }}
+          >
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45 }}>
+              {PHASE_PROMPTS[phase]?.hint}
+            </Typography>
+          </Box>
+
           {/* Metadata Controls */}
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <TextField
               label="Short Title (Optional)"
-              placeholder="e.g., Why I trailed SL early on Gold short"
+              placeholder={PHASE_PROMPTS[phase]?.placeholder || 'e.g., Why I trailed SL early on Gold short'}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               size="small"

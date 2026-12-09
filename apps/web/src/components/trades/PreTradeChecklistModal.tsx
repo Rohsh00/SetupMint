@@ -44,6 +44,8 @@ import {
 } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
 import { useAccountScope } from '../../context/AccountScopeContext.js';
+import { VoiceRecorderButton } from '../voice/VoiceRecorderButton.js';
+import type { IVoiceNote } from '@tradevault/shared';
 
 export interface PreTradeChecklistModalProps {
   open: boolean;
@@ -57,7 +59,14 @@ export interface PreTradeChecklistModalProps {
   /** Called with the finalized checklist snapshot when trader confirms */
   onComplete: (
     snapshot: IPreTradeChecklistSnapshot,
-    selectedContext: { accountId?: string; strategyId?: string; variantKey?: string; symbol?: string; direction?: string }
+    selectedContext: {
+      accountId?: string;
+      strategyId?: string;
+      variantKey?: string;
+      symbol?: string;
+      direction?: string;
+      preTradeVoiceNoteId?: string;
+    }
   ) => void;
   /** Allow switching account/strategy inside the modal when launched standalone */
   allowContextSelection?: boolean;
@@ -93,6 +102,7 @@ export function PreTradeChecklistModal({
   const [showOverridePanel, setShowOverridePanel] = useState(false);
   const [overrideReasonCode, setOverrideReasonCode] = useState<string>(PRE_TRADE_OVERRIDE_REASONS[0].value);
   const [customOverrideNote, setCustomOverrideNote] = useState<string>('');
+  const [recordedPreVoice, setRecordedPreVoice] = useState<IVoiceNote | null>(null);
 
   // Sync context when modal opens with new trade context
   useEffect(() => {
@@ -109,6 +119,7 @@ export function PreTradeChecklistModal({
     );
     setShowOverridePanel(false);
     setCustomOverrideNote('');
+    setRecordedPreVoice(null);
 
     // Pre-hydrate checked state if editing an existing snapshot
     if (initialSnapshot?.items?.length) {
@@ -264,6 +275,7 @@ export function PreTradeChecklistModal({
       variantKey: variantKey || undefined,
       symbol: symbol || undefined,
       direction,
+      preTradeVoiceNoteId: recordedPreVoice?.id,
     });
   };
 
@@ -808,6 +820,52 @@ export function PreTradeChecklistModal({
                 </Box>
               </Box>
             </Collapse>
+
+            {/* Optional Before-Trade Voice Thesis Recorder */}
+            <Box
+              sx={{
+                p: 1.5,
+                borderRadius: 2,
+                border: `1px solid ${
+                  recordedPreVoice ? alpha('#059669', 0.4) : alpha('#2563eb', 0.28)
+                }`,
+                backgroundColor: recordedPreVoice
+                  ? alpha('#059669', isDark ? 0.1 : 0.05)
+                  : alpha('#2563eb', isDark ? 0.08 : 0.035),
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 1.25,
+              }}
+            >
+              <Box>
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '0.82rem' }}>
+                  🎯 Before-Trade Voice Thesis (Optional)
+                </Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                  {recordedPreVoice
+                    ? `✓ Saved (${recordedPreVoice.durationSeconds || 0}s${recordedPreVoice.emotionalState ? ` · ${recordedPreVoice.emotionalState}` : ''}) — will auto-attach to this trade.`
+                    : 'Record your setup thesis & pre-entry mindset now; it will auto-attach when you open this trade.'}
+                </Typography>
+              </Box>
+              <VoiceRecorderButton
+                accountId={accountId || undefined}
+                defaultPhase="PRE_TRADE"
+                defaultTitle={symbol ? `Pre-Trade Thesis — ${symbol.trim().toUpperCase()}` : 'Pre-Trade Thesis'}
+                tags={
+                  symbol.trim()
+                    ? ['PRE_TRADE', `PRE_SYMBOL:${symbol.trim().toUpperCase()}`]
+                    : ['PRE_TRADE']
+                }
+                tradeLabel={symbol.trim() ? `${symbol.trim().toUpperCase()} ${direction}` : undefined}
+                variant="compact"
+                buttonVariant={recordedPreVoice ? 'outlined' : 'contained'}
+                tone={recordedPreVoice ? 'emerald' : 'blue'}
+                buttonLabel={recordedPreVoice ? 'Record Another' : 'Record Before-Trade'}
+                onCreated={(vn) => setRecordedPreVoice(vn)}
+              />
+            </Box>
 
             {/* Advisory Warning Banner */}
             {!metrics.passedAllRequired && enforcementMode === 'ADVISORY' && (

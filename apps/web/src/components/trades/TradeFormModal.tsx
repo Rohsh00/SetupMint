@@ -64,6 +64,7 @@ import { useAccountScope } from '../../context/AccountScopeContext.js';
 import { toast } from '../../context/ToastContext.js';
 import { toLocalIsoDateTime, currentLocalIsoDateTime, fromLocalIsoDateTime } from '../../lib/utils.js';
 import { PreTradeChecklistModal } from './PreTradeChecklistModal.js';
+import { VoiceRecorderButton } from '../voice/VoiceRecorderButton.js';
 import { TradeCalculationBanner } from './form/TradeCalculationBanner.js';
 import { TradeTemplateSelector } from './form/TradeTemplateSelector.js';
 import { TradeQuickSection } from './form/TradeQuickSection.js';
@@ -450,6 +451,12 @@ function TradeFormModalContent({
   const [preTradeChecklist, setPreTradeChecklist] = useState<IPreTradeChecklistSnapshot | null>(
     () => sanitizePreTradeChecklistSnapshot(initialValues?.preTradeChecklist) || null
   );
+  const [preTradeVoiceNoteIds, setPreTradeVoiceNoteIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isOpen) {
+      setPreTradeVoiceNoteIds([]);
+    }
+  }, [isOpen]);
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
   const pendingSubmitDataRef = useRef<any>(null);
   const { scopedAccounts, queryParams, selectedAccountId: scopeAccountId } = useAccountScope();
@@ -1607,6 +1614,7 @@ function TradeFormModalContent({
       simpleExecution: simpleExecPayload,
       tags,
       executionMode,
+      ...(preTradeVoiceNoteIds.length > 0 && !editTradeId ? { preTradeVoiceNoteIds } : {}),
       ...(activeChecklist
         ? {
             preTradeChecklist: activeChecklist,
@@ -2024,24 +2032,53 @@ function TradeFormModalContent({
                       </Typography>
                     </Box>
                   </Box>
-                  <Button
-                    size="small"
-                    variant={preTradeChecklist ? 'outlined' : 'contained'}
-                    color={
-                      preTradeChecklist
-                        ? preTradeChecklist.passedAllRequired && !preTradeChecklist.overridden
-                          ? 'success'
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <VoiceRecorderButton
+                      tradeId={editTradeId || undefined}
+                      accountId={watchedAccountId || undefined}
+                      defaultPhase="PRE_TRADE"
+                      defaultTitle={
+                        watchedSymbol ? `Pre-Trade Thesis — ${String(watchedSymbol).trim().toUpperCase()}` : 'Pre-Trade Thesis'
+                      }
+                      tags={
+                        watchedSymbol
+                          ? ['PRE_TRADE', `PRE_SYMBOL:${String(watchedSymbol).trim().toUpperCase()}`]
+                          : ['PRE_TRADE']
+                      }
+                      tradeLabel={watchedSymbol ? `${String(watchedSymbol).trim().toUpperCase()} ${watchedDirection}` : undefined}
+                      variant="compact"
+                      buttonVariant={preTradeVoiceNoteIds.length > 0 ? 'outlined' : 'outlined'}
+                      tone={preTradeVoiceNoteIds.length > 0 ? 'emerald' : 'blue'}
+                      buttonLabel={
+                        preTradeVoiceNoteIds.length > 0
+                          ? `Before Voice (${preTradeVoiceNoteIds.length})`
+                          : 'Before Voice'
+                      }
+                      onCreated={(vn) => {
+                        if (!editTradeId) {
+                          setPreTradeVoiceNoteIds((prev) => (prev.includes(vn.id) ? prev : [...prev, vn.id]));
+                        }
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      variant={preTradeChecklist ? 'outlined' : 'contained'}
+                      color={
+                        preTradeChecklist
+                          ? preTradeChecklist.passedAllRequired && !preTradeChecklist.overridden
+                            ? 'success'
+                            : 'warning'
+                          : checklistEnforcementMode === 'STRICT'
+                          ? 'error'
                           : 'warning'
-                        : checklistEnforcementMode === 'STRICT'
-                        ? 'error'
-                        : 'warning'
-                    }
-                    startIcon={<FactCheckRounded />}
-                    onClick={() => setIsChecklistModalOpen(true)}
-                    sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
-                  >
-                    {preTradeChecklist ? 'Review Checklist' : 'Run Checklist'}
-                  </Button>
+                      }
+                      startIcon={<FactCheckRounded />}
+                      onClick={() => setIsChecklistModalOpen(true)}
+                      sx={{ fontWeight: 700, textTransform: 'none', borderRadius: 1.5 }}
+                    >
+                      {preTradeChecklist ? 'Review Checklist' : 'Run Checklist'}
+                    </Button>
+                  </Box>
                 </Box>
               )}
 
@@ -2502,8 +2539,12 @@ function TradeFormModalContent({
         }}
         initialSnapshot={preTradeChecklist}
         confirmLabel={pendingSubmitDataRef.current ? 'Cleared — Save Trade Entry' : 'Attach Verified Checklist'}
-        onComplete={(snapshot) => {
+        onComplete={(snapshot, selectedCtx) => {
           setPreTradeChecklist(snapshot);
+          if (selectedCtx?.preTradeVoiceNoteId && !editTradeId) {
+            const voiceId = selectedCtx.preTradeVoiceNoteId;
+            setPreTradeVoiceNoteIds((prev) => (prev.includes(voiceId) ? prev : [...prev, voiceId]));
+          }
           setValue(
             'psychology.checklistCompleted',
             Boolean(snapshot.passedAllRequired && !snapshot.overridden),

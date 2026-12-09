@@ -52,6 +52,8 @@ export interface IUserDoc extends Document {
     eodVoicePromptSkipZeroTradeDays?: boolean;
     eodVoiceArmedDate?: string;
     eodVoiceArmedUntil?: Date;
+    preTradeVoiceArmedSymbol?: string;
+    preTradeVoiceArmedUntil?: Date;
     userTimezone?: string;
   };
   onboarding?: {
@@ -330,6 +332,8 @@ const UserSchema = new Schema<IUserDoc>(
       eodVoicePromptSkipZeroTradeDays: { type: Boolean, default: true },
       eodVoiceArmedDate: { type: String },
       eodVoiceArmedUntil: { type: Date },
+      preTradeVoiceArmedSymbol: { type: String },
+      preTradeVoiceArmedUntil: { type: Date },
       userTimezone: { type: String, default: 'Asia/Kolkata' },
     },
     onboarding: {

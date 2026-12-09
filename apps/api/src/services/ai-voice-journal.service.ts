@@ -108,6 +108,7 @@ export class AiVoiceJournalService {
     mimeType?: string;
     caption?: string;
     mode?: 'TRADE' | 'EOD_BRIEF';
+    recordedPhase?: string;
     dayTradesContext?: string;
   }): Promise<VoiceTranscriptionResult> {
     const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
@@ -145,7 +146,20 @@ export class AiVoiceJournalService {
       )
     );
 
-    const isEod = params.mode === 'EOD_BRIEF';
+    const isEod = params.mode === 'EOD_BRIEF' || params.recordedPhase === 'EOD_BRIEF';
+    const phaseKey = String(params.recordedPhase || '').toUpperCase();
+    const phaseGuidance =
+      phaseKey === 'PRE_TRADE'
+        ? `The trader is recording a BEFORE-TRADE (PRE-TRADE) voice note BEFORE entering or immediately at entry.
+Focus on their setup thesis, entry trigger, stop-loss invalidation, planned risk, and pre-trade mindset (calm/focused vs. FOMO, revenge, chasing, or hesitation).
+For lessonsLearned, write a concise 1-2 sentence pre-trade execution cue / thesis anchor (e.g., "Wait for confirmation candle and respect initial SL without widening").`
+        : phaseKey === 'IN_TRADE'
+        ? `The trader is recording a DURING-TRADE (IN-TRADE) live voice note while managing an OPEN position.
+Focus on their live emotional state, patience vs. anxiety/greed, urges to exit early, move stop loss, or add impulsively, and whether they are sticking to their plan.
+For lessonsLearned, write a concise 1-2 sentence live management reminder extracted from what they said.`
+        : `The trader is recording an AFTER-TRADE (POST-TRADE) review after closing the trade.
+Focus on execution quality, rule adherence, emotional discipline, what went right or wrong, and the main takeaway to carry forward.`;
+
     const systemPrompt = isEod
       ? `You are a trader psychology coach and End-of-Day (EOD) audio journal engine.
 The trader is recording their END-OF-DAY spoken review covering ALL trades from today's session.
@@ -173,6 +187,7 @@ Respond strictly in valid JSON:
   "identifiedMistakes": string[]
 }`
       : `You are a trader psychology coach and voice transcription engine.
+${phaseGuidance}
 Transcribe the trader's audio voice note accurately (preserve trading terms like SL, TP, BE, R-multiple, liquidity sweep, XAUUSD, NIFTY, lot size, etc.; if spoken in Hinglish or Hindi/English mix, transcribe clearly into readable English/Hinglish).
 Analyze their emotional state, sentiment, and execution discipline:
 - emotionalState: "CONFIDENT" | "FRUSTRATED" | "TILTED" | "FEARFUL" | "GREEDY" | "DISCIPLINED" | "CALM"
@@ -192,7 +207,11 @@ Respond strictly in valid JSON:
 
     const userPromptText = isEod
       ? `Transcribe this End-of-Day trading journal voice brief and extract daily journal fields.\n\nToday's Logged Trades for Context:\n${params.dayTradesContext || 'No trades provided.'}`
-      : 'Transcribe this voice journal entry, analyze trader psychology, identify trading mistakes, and extract lessons.';
+      : phaseKey === 'PRE_TRADE'
+      ? 'Transcribe this Pre-Trade voice thesis, analyze pre-entry mindset, flag any pre-trade discipline risks, and extract the key execution anchor.'
+      : phaseKey === 'IN_TRADE'
+      ? 'Transcribe this live In-Trade voice thought, analyze in-trade emotional state, identify any live management mistakes/urges, and extract the key management cue.'
+      : 'Transcribe this Post-Trade voice journal entry, analyze trader psychology, identify trading mistakes, and extract lessons.';
 
     let lastError = 'All Gemini models failed to transcribe audio.';
 
@@ -385,6 +404,7 @@ Respond strictly in valid JSON:
       mimeType,
       caption,
       mode: isEodBrief ? 'EOD_BRIEF' : 'TRADE',
+      recordedPhase,
       dayTradesContext,
     });
 
@@ -418,14 +438,38 @@ Respond strictly in valid JSON:
           hour: '2-digit',
           minute: '2-digit',
         });
-        const tradeNote = `[${timeIST} IST] 🎙️ **Voice Reflection:** "${transcription}"\n• Sentiment: ${emotionalState} | Lesson: ${lessonsLearned}`;
+        const phaseUpper = String(recordedPhase || 'POST_TRADE').toUpperCase();
+        const phaseLabel =
+          phaseUpper === 'PRE_TRADE'
+            ? 'Pre-Trade Voice Reflection'
+            : phaseUpper === 'IN_TRADE'
+            ? 'In-Trade Voice Reflection'
+            : 'Post-Trade Voice Reflection';
+        const tradeNote = `[${timeIST} IST] 🎙️ **${phaseLabel}:** "${transcription}"\n• Sentiment: ${emotionalState} | Lesson: ${lessonsLearned}`;
         const existingNotes = targetTrade.psychology.notes || '';
         targetTrade.psychology.notes = existingNotes ? `${existingNotes}\n\n${tradeNote}` : tradeNote;
 
         if (transcriptionStatus === 'COMPLETED') {
-          targetTrade.psychology.emotionAfter = emotionalState;
-          targetTrade.psychology.disciplineScore = disciplineScore;
-          targetTrade.psychology.lessonsLearned = lessonsLearned;
+          // Map detected emotional state to the exact trade lifecycle field
+          if (phaseUpper === 'PRE_TRADE') {
+            targetTrade.psychology.emotionBefore = emotionalState;
+            if (!targetTrade.thesis) targetTrade.thesis = {} as any;
+            if (!targetTrade.thesis?.entryRationale && transcription) {
+              targetTrade.thesis!.entryRationale = transcription;
+            }
+            if (!targetTrade.psychology.disciplineScore) {
+              targetTrade.psychology.disciplineScore = disciplineScore;
+            }
+          } else if (phaseUpper === 'IN_TRADE') {
+            targetTrade.psychology.emotionDuring = emotionalState;
+            if (!targetTrade.psychology.disciplineScore) {
+              targetTrade.psychology.disciplineScore = disciplineScore;
+            }
+          } else {
+            targetTrade.psychology.emotionAfter = emotionalState;
+            targetTrade.psychology.disciplineScore = disciplineScore;
+            targetTrade.psychology.lessonsLearned = lessonsLearned;
+          }
         }
 
         if (identifiedMistakes.length > 0) {
@@ -440,6 +484,7 @@ Respond strictly in valid JSON:
           action: 'AI_VOICE_REFLECTION_PROCESSED',
           timestamp: new Date(),
           details: {
+            recordedPhase: phaseUpper,
             emotionalState,
             disciplineScore,
             lessonsLearned,

@@ -61,6 +61,7 @@ import { AccountScopeService, resolveAccountContext } from '../services/account-
 import { ExecutionPipelineService } from '../services/execution-pipeline.service.js';
 import { IdempotencyService } from '../services/idempotency.service.js';
 import { TelegramAlertService } from '../services/telegram-alert.service.js';
+import { VoiceNoteService } from '../services/voice-note.service.js';
 import { Mt5CommandService } from '../services/mt5-command.service.js';
 import { GlobalCfdCandleProvider } from '../services/market-data/global-cfd.provider.js';
 import { getMt5ContractSpec } from '../services/mt5-report-parser.js';
@@ -916,6 +917,13 @@ export const tradeRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
 
     const trade = await Trade.create(tradeData);
+
+    // Auto-attach any explicit or recent (<= 3h) unlinked PRE_TRADE voice notes to this trade
+    await VoiceNoteService.attachPreTradeVoiceNotesToTrade(trade, {
+      explicitVoiceNoteIds: Array.isArray((body as any).preTradeVoiceNoteIds)
+        ? (body as any).preTradeVoiceNoteIds
+        : undefined,
+    }).catch(() => {});
 
     // Recalculate account realized P&L and balance authoritatively
     await AccountService.recalculateAccountBalances(account._id, req.user!.id);

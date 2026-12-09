@@ -182,6 +182,70 @@ export class TelegramAlertService {
   private static rateLimitCooldownUntil = 0;
   private static lastPinnedPayloadByMessageId = new Map<number, { text: string; buttonsJson: string; lastSentAt: number }>();
   private static pendingEodVoiceByChatId = new Map<string, { date: string; expiresAt: number }>();
+  private static pendingPreTradeVoiceByChatId = new Map<string, { symbol?: string; expiresAt: number }>();
+
+  /**
+   * Arms Pre-Trade voice thesis capture mode for a Telegram chat (60-minute window) so the next
+   * voice note is recorded as a PRE_TRADE note and auto-attaches to the next opened trade.
+   */
+  static armPreTradeVoiceCapture(
+    chatId: string | number,
+    symbol?: string,
+    userId?: string | mongoose.Types.ObjectId
+  ): string | undefined {
+    const cleanSymbol = symbol ? symbol.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '') : undefined;
+    const expiresAtMs = Date.now() + 60 * 60 * 1000;
+    this.pendingPreTradeVoiceByChatId.set(String(chatId), {
+      symbol: cleanSymbol || undefined,
+      expiresAt: expiresAtMs,
+    });
+    if (userId) {
+      User.updateOne(
+        { _id: userId },
+        {
+          $set: {
+            'aiSettings.preTradeVoiceArmedSymbol': cleanSymbol || '',
+            'aiSettings.preTradeVoiceArmedUntil': new Date(expiresAtMs),
+          },
+        }
+      ).catch(() => {});
+    }
+    return cleanSymbol || undefined;
+  }
+
+  /**
+   * Dispatches a Pre-Trade Voice Thesis prompt card and arms the chat for a BEFORE-TRADE voice recording.
+   */
+  static async sendPreTradeVoicePromptCard(
+    user: any,
+    symbol?: string,
+    explicitBotToken?: string,
+    explicitChatId?: string | number
+  ): Promise<boolean> {
+    const rawToken = user?.liveWatcherSettings?.telegramBotToken;
+    const botToken =
+      explicitBotToken ||
+      (rawToken ? safeDecryptSecret(rawToken) || (rawToken.startsWith('enc:') ? null : rawToken) : null);
+    const chatId = explicitChatId || user?.liveWatcherSettings?.telegramChatId;
+    if (!botToken || !chatId) return false;
+
+    const cleanSym = this.armPreTradeVoiceCapture(chatId, symbol, user?._id);
+    const symLine = cleanSym ? `📌 <b>Target Symbol:</b> <code>${cleanSym}</code>\n` : '';
+    const promptHtml =
+      `🎯 <b>Pre-Trade Voice Thesis Armed (60 min)</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      symLine +
+      `Record your <b>BEFORE-TRADE</b> voice note now:\n` +
+      `• Setup &amp; entry trigger\n` +
+      `• Stop-loss invalidation &amp; planned risk\n` +
+      `• Pre-entry mindset (calm/patient vs. FOMO)\n\n` +
+      `<i>🤖 Once you open the trade (FYERS, MT5, or manual), this recording will auto-attach to it as your Before-Trade reflection &amp; fill emotionBefore.</i>`;
+
+    await this.sendMessage(botToken, chatId, promptHtml, [
+      [{ text: '🎙️ Open Voice Vault', url: `${config.webAppUrl}/voice-notes?phase=PRE_TRADE` }],
+    ]);
+    return true;
+  }
 
   /**
    * Arms EOD voice brief capture mode for a Telegram chat (60-minute window) so the next
@@ -3650,6 +3714,12 @@ export class TelegramAlertService {
         await this.sendEodVoicePromptCard(user, args[0], botToken, chatId);
         break;
 
+      case '/pre':
+      case '/prevoice':
+      case '/prethesis':
+        await this.sendPreTradeVoicePromptCard(user, args[0], botToken, chatId);
+        break;
+
       case '/coach':
       case '/debrief':
       case 'coach':
@@ -4003,6 +4073,36 @@ export class TelegramAlertService {
         captionLower.includes('closing brief');
 
       const isEodBriefIntent = isReplyToEodPrompt || isArmedEod || isCaptionEod;
+
+      // 2a. Check Pre-Trade Voice Thesis Intent (Before-Trade recording that auto-attaches to next trade)
+      const isReplyToPrePrompt = /Pre-Trade Voice Thesis Armed/i.test(replyText);
+      const pendingPre = this.pendingPreTradeVoiceByChatId.get(String(chatId));
+      const isMemArmedPre = Boolean(pendingPre && pendingPre.expiresAt > Date.now());
+      const dbPreArmedUntil = user?.aiSettings?.preTradeVoiceArmedUntil
+        ? new Date(user.aiSettings.preTradeVoiceArmedUntil).getTime()
+        : 0;
+      const isDbArmedPre = Number.isFinite(dbPreArmedUntil) && dbPreArmedUntil > Date.now();
+      const isArmedPre = !isEodBriefIntent && !replyHasTradeRef && (isMemArmedPre || isDbArmedPre);
+      const isCaptionPre =
+        !isEodBriefIntent &&
+        (captionLower === 'pre' ||
+          captionLower.startsWith('/pre') ||
+          captionLower.includes('#pre') ||
+          captionLower.includes('pre-trade') ||
+          captionLower.includes('before trade'));
+      const isPreTradeIntent = !isEodBriefIntent && (isReplyToPrePrompt || isArmedPre || isCaptionPre);
+      let preTradeSymbol: string | undefined = undefined;
+      if (isPreTradeIntent) {
+        const symInReply = replyText.match(/Target Symbol:\s*([A-Z0-9._-]+)/i)?.[1];
+        const symInCaption = String(msg.caption || '').match(/^\/?pre(?:-trade)?\s+([A-Za-z0-9._-]{2,20})\b/i)?.[1];
+        const rawSym =
+          symInCaption ||
+          symInReply ||
+          (isMemArmedPre ? pendingPre?.symbol : undefined) ||
+          (isDbArmedPre ? user?.aiSettings?.preTradeVoiceArmedSymbol : undefined);
+        preTradeSymbol = rawSym ? rawSym.trim().toUpperCase() : undefined;
+      }
+
       let eodDateStr: string | undefined = undefined;
       if (isEodBriefIntent) {
         const dateInReply = replyText.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
@@ -4013,10 +4113,10 @@ export class TelegramAlertService {
           new Date().toISOString().slice(0, 10);
       }
 
-      // 2b. Resolve Target Trade (SKIPPED when recording an End-of-Day Closing Brief)
+      // 2b. Resolve Target Trade (SKIPPED when recording an End-of-Day Closing Brief or armed Pre-Trade Thesis)
       let targetTrade: any = null;
 
-      if (!isEodBriefIntent) {
+      if (!isEodBriefIntent && !isPreTradeIntent) {
         // Method A: Check if this voice note is a direct reply to a trade alert
         if (replyMsg) {
           // Inspect inline button callback_data: x:<tradeId>:<action>
@@ -4105,20 +4205,32 @@ export class TelegramAlertService {
         userId: user._id,
         audioBuffer,
         mimeType,
-        originalName: `${isEodBriefIntent ? 'eod-voice-brief' : 'voice-reflection'}-${Date.now()}${ext}`,
+        originalName: `${isEodBriefIntent ? 'eod-voice-brief' : isPreTradeIntent ? 'pre-trade-voice' : 'voice-reflection'}-${Date.now()}${ext}`,
         durationSeconds: duration,
         source: 'TELEGRAM',
         recordedPhase: isEodBriefIntent
           ? 'EOD_BRIEF'
+          : isPreTradeIntent
+          ? 'PRE_TRADE'
           : targetTrade
           ? targetTrade.status === 'OPEN'
             ? 'IN_TRADE'
             : 'POST_TRADE'
           : 'DAILY',
-        tradeId: isEodBriefIntent ? undefined : targetTrade?._id,
-        accountId: isEodBriefIntent ? undefined : targetTrade?.accountId,
+        tradeId: isEodBriefIntent || isPreTradeIntent ? undefined : targetTrade?._id,
+        accountId: isEodBriefIntent || isPreTradeIntent ? undefined : targetTrade?.accountId,
         journalDate: eodDateStr,
-        caption: isCaptionEod ? undefined : msg.caption,
+        title: isPreTradeIntent
+          ? preTradeSymbol
+            ? `Pre-Trade Thesis — ${preTradeSymbol}`
+            : 'Pre-Trade Thesis'
+          : undefined,
+        tags: isPreTradeIntent
+          ? preTradeSymbol
+            ? ['PRE_TRADE', `PRE_SYMBOL:${preTradeSymbol}`]
+            : ['PRE_TRADE']
+          : undefined,
+        caption: isCaptionEod || isCaptionPre ? undefined : msg.caption,
       });
 
       // Disarm EOD capture mode only AFTER the EOD voice brief is durably saved
@@ -4127,6 +4239,15 @@ export class TelegramAlertService {
         User.updateOne(
           { _id: user._id },
           { $unset: { 'aiSettings.eodVoiceArmedDate': '', 'aiSettings.eodVoiceArmedUntil': '' } }
+        ).catch(() => {});
+      }
+
+      // Disarm Pre-Trade capture mode only AFTER the Pre-Trade voice note is durably saved
+      if (isPreTradeIntent) {
+        this.pendingPreTradeVoiceByChatId.delete(String(chatId));
+        User.updateOne(
+          { _id: user._id },
+          { $unset: { 'aiSettings.preTradeVoiceArmedSymbol': '', 'aiSettings.preTradeVoiceArmedUntil': '' } }
         ).catch(() => {});
       }
 
@@ -4185,16 +4306,43 @@ export class TelegramAlertService {
         ];
 
         await this.sendMessage(botToken, chatId, replyHtml, buttons);
+      } else if (isPreTradeIntent) {
+        const symLine = preTradeSymbol ? `📌 <b>Target Symbol:</b> <code>${preTradeSymbol}</code>\n` : '';
+        const replyHtml =
+          `🎯 <b>Pre-Trade Voice Thesis Saved!</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          symLine +
+          `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
+          `🧠 <b>Pre-Trade Mindset:</b> <code>${emotionalState}</code>\n\n` +
+          `📝 <b>Transcribed Thesis:</b>\n` +
+          `<i>"${transcription}"</i>\n` +
+          retryNote +
+          `\n` +
+          mistakesHtml +
+          `🎯 <b>Execution Anchor:</b>\n` +
+          `<i>${lesson}</i>\n\n` +
+          `🔗 <i>Will auto-attach as Before-Trade voice to your next opened trade (within 3h).</i>`;
+
+        await this.sendMessage(botToken, chatId, replyHtml, [
+          [{ text: '🎙️ Open Pre-Trade Notes', url: `${config.webAppUrl}/voice-notes?phase=PRE_TRADE` }],
+        ]);
       } else if (targetTrade) {
         const refreshedTrade = await Trade.findById(targetTrade._id).lean();
         const sym = TelegramAlertService.getTradeCurrencySymbol(targetTrade);
         const pnl = refreshedTrade?.calculated?.netPnL ?? targetTrade.calculated?.netPnL;
         const pnlStr = pnl !== undefined ? ` • Net PnL: ${pnl >= 0 ? '+' : ''}${sym}${pnl.toFixed(2)}` : '';
+        const phaseTag =
+          createdVoiceNote.recordedPhase === 'IN_TRADE'
+            ? '⚡ During Trade (In-Trade)'
+            : createdVoiceNote.recordedPhase === 'PRE_TRADE'
+            ? '🎯 Before Trade (Pre-Trade)'
+            : '✅ After Trade (Post-Trade)';
 
         const replyHtml =
           `🎙️ <b>AI Voice Reflection Attached to Trade!</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
           `📌 <b>Trade:</b> ${targetTrade.symbol} (${targetTrade.direction}${pnlStr})\n` +
+          `🧭 <b>Stage:</b> ${phaseTag}\n` +
           `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
           `🧠 <b>Emotional State:</b> <code>${emotionalState}</code>\n\n` +
           `📝 <b>Transcribed Reflection:</b>\n` +
@@ -11584,6 +11732,7 @@ export class TelegramAlertService {
       `• <b>/cockpit</b> or <b>/trade</b> — Full interactive 1-tap execution grid\n` +
       `• <b>/checklist [on|off]</b> — Live 3-layer Pre-Trade Checklist &amp; toggle 1-tap order gate\n` +
       `• <b>/check &lt;sym&gt; [buy|sell] &lt;entry&gt; &lt;sl&gt; [tp]</b> — AI pre-flight trade validator (edge, R:R, tilt risk)\n` +
+      `• <b>/pre [symbol]</b> — Record a Before-Trade voice thesis (auto-attaches to your next opened trade)\n` +
       `• <b>/eod</b> — Record an End-of-Day Closing Voice Brief (AI transcribes &amp; fills your Daily Journal)\n` +
       `• <b>/ask &lt;query&gt;</b> — AI conversational copilot (or ask directly in plain English)\n` +
       `• <b>/edge</b> or <b>/leaks</b> — Unsupervised AI edge &amp; leak mining across trade history\n` +

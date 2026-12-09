@@ -13,6 +13,7 @@ import { sanitizeTradeFills, deriveSessionFromTime } from '@tradevault/financial
 import { InstrumentService } from '../services/instrument.service.js';
 import { AccountService } from '../services/account.service.js';
 import { TradeAutoJournalService } from '../services/trade-auto-journal.service.js';
+import { VoiceNoteService } from '../services/voice-note.service.js';
 import { config } from '../config.js';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -999,6 +1000,7 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
             },
           });
           if (trade?._id) {
+            VoiceNoteService.attachPreTradeVoiceNotesToTrade(trade).catch(() => {});
             FyersService.computeExcursionForTrade(trade._id, account.userId).catch((err: any) => {
               req.log.warn('Background candle excursion refinement for MT5 trade %s failed: %s', trade._id, err?.message);
             });
@@ -1598,6 +1600,10 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
               outcome: 'OPEN',
             },
           });
+
+          if (trade?._id) {
+            VoiceNoteService.attachPreTradeVoiceNotesToTrade(trade).catch(() => {});
+          }
 
           const userDoc = await User.findById(account.userId).lean();
           if (userDoc) {

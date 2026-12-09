@@ -301,6 +301,76 @@ describe('Telegram Voice Reflections Integration Tests', () => {
     expect(confirmMsg.text).toContain('EOD Closing Voice Brief Saved');
   });
 
+  it('arms /pre voice capture and saves next Telegram voice note as PRE_TRADE with PRE_SYMBOL tag (even after memory clear)', async () => {
+    const sentMessages: any[] = [];
+    vi.spyOn(TelegramAlertService as any, 'sendMessage').mockImplementation(
+      async (botToken: string, chatId: string | number, text: string, replyMarkup?: any) => {
+        sentMessages.push({ botToken, chatId, text, replyMarkup });
+        return { ok: true, result: { message_id: 1125 } };
+      }
+    );
+
+    await TelegramAlertService.sendPreTradeVoicePromptCard(testUser, 'CRUDEOILMINI', testBotToken, testChatId);
+    await new Promise((r) => setTimeout(r, 80));
+    (TelegramAlertService as any).pendingPreTradeVoiceByChatId.clear();
+
+    const fakePreBuffer = Buffer.from('fake ogg pre trade thesis audio');
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/getFile')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            result: {
+              file_id: 'pre_voice_file_001',
+              file_path: 'voice/pre_001.oga',
+              file_size: fakePreBuffer.length,
+            },
+          }),
+        } as any;
+      }
+      if (urlStr.includes('/file/bot') && urlStr.includes('pre_001.oga')) {
+        return {
+          ok: true,
+          arrayBuffer: async () => fakePreBuffer.buffer,
+        } as any;
+      }
+      return { ok: true, json: async () => ({ ok: true }) } as any;
+    });
+
+    const update = {
+      update_id: 991015,
+      message: {
+        message_id: 4015,
+        chat: { id: Number(testChatId) },
+        from: { id: Number(testChatId) },
+        voice: {
+          file_id: 'pre_voice_file_001',
+          duration: 21,
+          mime_type: 'audio/ogg',
+          file_size: fakePreBuffer.length,
+        },
+      },
+    };
+
+    await TelegramAlertService.processWebhookUpdate(update, testBotToken);
+
+    const preAttachment = await Attachment.findOne({
+      userId: testUser._id,
+      category: 'VOICE_NOTE',
+      'voiceMeta.recordedPhase': 'PRE_TRADE',
+    });
+    expect(preAttachment).not.toBeNull();
+    expect(preAttachment?.tradeId).toBeUndefined();
+    expect(preAttachment?.voiceMeta?.tags).toContain('PRE_SYMBOL:CRUDEOILMINI');
+    expect(await testStorage.exists(preAttachment!.storedFilename)).toBe(true);
+
+    const confirmMsg = sentMessages[sentMessages.length - 1];
+    expect(confirmMsg.text).toContain('Pre-Trade Voice Thesis Saved');
+    expect(confirmMsg.text).toContain('CRUDEOILMINI');
+  });
+
   it('notifies unknown telegram user with instructions and their Chat ID', async () => {
     const sentMessages: any[] = [];
     vi.spyOn(TelegramAlertService as any, 'sendMessage').mockImplementation(

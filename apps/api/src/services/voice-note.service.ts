@@ -687,6 +687,17 @@ export class VoiceNoteService {
       (params.journalDate && /^\d{4}-\d{2}-\d{2}$/.test(params.journalDate) ? params.journalDate : undefined) ||
       (linkedTrade?.tradeDate ? new Date(linkedTrade.tradeDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
 
+    const phaseDisplay =
+      recordedPhase === 'EOD_BRIEF'
+        ? '🌙 EOD Voice Brief'
+        : recordedPhase === 'PRE_TRADE'
+        ? '🎯 Pre-Trade Voice Reflection'
+        : recordedPhase === 'IN_TRADE'
+        ? '⚡ In-Trade Voice Reflection'
+        : recordedPhase === 'POST_TRADE'
+        ? '✅ Post-Trade Voice Reflection'
+        : '🎙️ Voice Reflection';
+
     let attachment: IAttachmentDoc;
     try {
       attachment = await Attachment.create({
@@ -698,9 +709,7 @@ export class VoiceNoteService {
         mimeType: params.mimeType,
         sizeBytes: params.audioBuffer.length,
         category: 'VOICE_NOTE',
-        description: isEodBrief
-          ? `🌙 EOD Voice Brief (${durationText}) recorded via ${sourceLabel}`
-          : `🎙️ Voice Reflection (${durationText}) recorded via ${sourceLabel}`,
+        description: `${phaseDisplay} (${durationText}) recorded via ${sourceLabel}`,
         voiceMeta: {
           durationSeconds,
           source: params.source,
@@ -727,7 +736,15 @@ export class VoiceNoteService {
         hour: '2-digit',
         minute: '2-digit',
       });
-      const noteText = `[${timeIST} IST] 🎙️ Voice Note (${durationText}) recorded via ${sourceLabel}.`;
+      const notePrefix =
+        recordedPhase === 'PRE_TRADE'
+          ? '🎯 Pre-Trade'
+          : recordedPhase === 'IN_TRADE'
+          ? '⚡ In-Trade'
+          : recordedPhase === 'POST_TRADE'
+          ? '✅ Post-Trade'
+          : '🎙️';
+      const noteText = `[${timeIST} IST] ${notePrefix} Voice Note (${durationText}) recorded via ${sourceLabel}.`;
       if (!linkedTrade.psychology) linkedTrade.psychology = {} as any;
       const existingNotes = linkedTrade.psychology.notes || '';
       linkedTrade.psychology.notes = existingNotes ? `${existingNotes}\n${noteText}` : noteText;
@@ -737,6 +754,7 @@ export class VoiceNoteService {
         timestamp: new Date(),
         details: {
           attachmentId: attachment._id.toString(),
+          recordedPhase,
           duration: durationSeconds,
           sizeBytes: params.audioBuffer.length,
           source: params.source,
@@ -974,5 +992,162 @@ export class VoiceNoteService {
     }
 
     return true;
+  }
+
+  /**
+   * Auto-attaches any recent unlinked PRE_TRADE voice notes (recorded before trade execution
+   * via Pre-Trade Checklist, Trade Form, Voice Vault, or Telegram `/pre`) to a newly created trade.
+   * Matches explicitly passed `explicitVoiceNoteIds` and/or unlinked PRE_TRADE notes recorded
+   * within `windowMinutes` (default 180m) before the trade's entryTime for the same account/symbol.
+   */
+  static async attachPreTradeVoiceNotesToTrade(
+    trade: {
+      _id: mongoose.Types.ObjectId | string;
+      userId: mongoose.Types.ObjectId | string;
+      accountId?: mongoose.Types.ObjectId | string;
+      symbol?: string;
+      underlying?: string;
+      entryTime?: Date | string;
+    },
+    options?: {
+      explicitVoiceNoteIds?: string[];
+      windowMinutes?: number;
+    }
+  ): Promise<number> {
+    try {
+      const uId = typeof trade.userId === 'string' ? new mongoose.Types.ObjectId(trade.userId) : trade.userId;
+      const tId = typeof trade._id === 'string' ? new mongoose.Types.ObjectId(trade._id) : trade._id;
+      const accId = trade.accountId
+        ? typeof trade.accountId === 'string'
+          ? new mongoose.Types.ObjectId(trade.accountId)
+          : trade.accountId
+        : undefined;
+
+      const explicitIds = (options?.explicitVoiceNoteIds || [])
+        .filter((id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))
+        .map((id) => new mongoose.Types.ObjectId(id));
+
+      const entryTs = trade.entryTime ? new Date(trade.entryTime).getTime() : Date.now();
+      const windowMs = (options?.windowMinutes ?? 180) * 60 * 1000;
+      const windowStart = new Date(entryTs - windowMs);
+      const windowEnd = new Date(Math.max(entryTs, Date.now()) + 5 * 60 * 1000);
+
+      const orConditions: any[] = [
+        {
+          'voiceMeta.recordedPhase': 'PRE_TRADE',
+          $or: [{ tradeId: { $exists: false } }, { tradeId: null }],
+          createdAt: { $gte: windowStart, $lte: windowEnd },
+        },
+      ];
+      if (explicitIds.length > 0) {
+        orConditions.push({ _id: { $in: explicitIds } });
+      }
+
+      const candidates = await Attachment.find({
+        userId: uId,
+        category: 'VOICE_NOTE',
+        $or: orConditions,
+      })
+        .sort({ createdAt: 1 })
+        .lean();
+
+      if (candidates.length === 0) return 0;
+
+      const normSym = (s?: string) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const tradeSyms = new Set([normSym(trade.symbol), normSym(trade.underlying)].filter(Boolean));
+      const explicitSet = new Set(explicitIds.map((id) => id.toString()));
+
+      const matched = candidates.filter((att: any) => {
+        // Explicit IDs from Pre-Trade Checklist / Trade Form always attach
+        if (explicitSet.has(att._id.toString())) return true;
+
+        // Already linked to another trade? Skip.
+        if (att.tradeId) return false;
+
+        // If note was scoped to a specific account, require matching account
+        if (att.accountId && accId && att.accountId.toString() !== accId.toString()) {
+          return false;
+        }
+
+        // If note carries a PRE_SYMBOL:<SYM> tag, require symbol match
+        const tags: string[] = Array.isArray(att.voiceMeta?.tags) ? att.voiceMeta.tags : [];
+        const preSymTag = tags.find((tg) => String(tg).toUpperCase().startsWith('PRE_SYMBOL:'));
+        if (preSymTag && tradeSyms.size > 0) {
+          const taggedSym = normSym(preSymTag.slice('PRE_SYMBOL:'.length));
+          if (taggedSym) {
+            const symMatches = Array.from(tradeSyms).some(
+              (ts) => ts === taggedSym || ts.includes(taggedSym) || taggedSym.includes(ts)
+            );
+            if (!symMatches) return false;
+          }
+        }
+        return true;
+      });
+
+      if (matched.length === 0) return 0;
+
+      const matchedIds = matched.map((m: any) => m._id);
+      await Attachment.updateMany(
+        { _id: { $in: matchedIds }, userId: uId },
+        {
+          $set: {
+            tradeId: tId,
+            ...(accId ? { accountId: accId } : {}),
+          },
+        }
+      );
+
+      // Enrich the newly created trade with emotionBefore, entryRationale (if empty), and screenshotIds
+      const liveTrade = await Trade.findOne({ _id: tId, userId: uId });
+      if (liveTrade) {
+        const latestPre: any = matched[matched.length - 1];
+        const vm = latestPre?.voiceMeta || {};
+        const setFields: Record<string, any> = {};
+        if (vm.emotionalState && !liveTrade.psychology?.emotionBefore) {
+          setFields['psychology.emotionBefore'] = vm.emotionalState;
+        }
+        if (vm.transcript && !liveTrade.thesis?.entryRationale) {
+          setFields['thesis.entryRationale'] = vm.transcript;
+        }
+        const preNotesLines = matched
+          .map((m: any) => {
+            const tr = m.voiceMeta?.transcript;
+            const em = m.voiceMeta?.emotionalState || 'CALM';
+            return tr ? `🎯 **Pre-Trade Voice (Auto-Linked):** "${tr}" (Mindset: ${em})` : null;
+          })
+          .filter(Boolean);
+        if (preNotesLines.length > 0) {
+          const existing = liveTrade.psychology?.notes || '';
+          setFields['psychology.notes'] = existing
+            ? `${existing}\n\n${preNotesLines.join('\n')}`
+            : preNotesLines.join('\n');
+        }
+
+        await Trade.updateOne(
+          { _id: tId, userId: uId },
+          {
+            ...(Object.keys(setFields).length > 0 ? { $set: setFields } : {}),
+            $addToSet: { screenshotIds: { $each: matchedIds } },
+            $push: {
+              auditLog: {
+                action: 'PRE_TRADE_VOICE_AUTO_ATTACHED',
+                timestamp: new Date(),
+                details: {
+                  attachmentIds: matchedIds.map((id: any) => id.toString()),
+                  count: matchedIds.length,
+                },
+                changedBy: 'system',
+              },
+            },
+          }
+        );
+        await this.syncTradeVoiceNoteCount(tId);
+      }
+
+      return matched.length;
+    } catch (err) {
+      console.warn('[VoiceNoteService] attachPreTradeVoiceNotesToTrade failed:', (err as any)?.message || err);
+      return 0;
+    }
   }
 }

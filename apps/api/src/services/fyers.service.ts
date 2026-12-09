@@ -45,6 +45,7 @@ import { formatFyersSymbol } from './fyers-symbol.js';
 import { MarketDataService } from './market-data/index.js';
 import { ChartGeneratorService } from './chart-generator.service.js';
 import { TradeAutoJournalService } from './trade-auto-journal.service.js';
+import { VoiceNoteService } from './voice-note.service.js';
 import { config } from '../config.js';
 
 export interface IFyersExecutionRaw {
@@ -1625,6 +1626,9 @@ export class FyersService {
           });
 
           const createdTrade = await Trade.create(tradePayload);
+
+          // Auto-attach any recent unlinked PRE_TRADE voice notes recorded before this FYERS trade
+          await VoiceNoteService.attachPreTradeVoiceNotesToTrade(createdTrade).catch(() => {});
 
           if (fifoSummary.isFullyClosed) {
             newlyClosedTradeIds.add(createdTrade._id.toString());

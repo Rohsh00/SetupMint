@@ -11,6 +11,12 @@ import CircularProgress from '@mui/material/CircularProgress';
 import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
 import MicRounded from '@mui/icons-material/MicRounded';
 import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
+import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
+import RadioButtonUncheckedRounded from '@mui/icons-material/RadioButtonUncheckedRounded';
+import FlagRounded from '@mui/icons-material/FlagRounded';
+import BoltRounded from '@mui/icons-material/BoltRounded';
+import TaskAltRounded from '@mui/icons-material/TaskAltRounded';
+import type { IVoiceNote, VoiceNotePhase } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
 import { toast } from '../../context/ToastContext.js';
 import { VoiceNoteCard } from './VoiceNoteCard.js';
@@ -24,6 +30,58 @@ interface TradeVoiceReflectionsSectionProps {
   status: string;
   readOnly?: boolean;
 }
+
+interface StageConfig {
+  phase: Extract<VoiceNotePhase, 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE'>;
+  step: number;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  emptyPrompt: string;
+  buttonLabel: string;
+  tone: 'blue' | 'amber' | 'emerald';
+  accent: string;
+  icon: React.ReactNode;
+}
+
+const TRADE_VOICE_STAGES: StageConfig[] = [
+  {
+    phase: 'PRE_TRADE',
+    step: 1,
+    label: 'Before Trade',
+    shortLabel: 'Before',
+    subtitle: 'Setup thesis, entry trigger, stop-loss invalidation & pre-entry mindset',
+    emptyPrompt: 'No Before-Trade thesis recorded yet. Capture your plan before entry (or via Telegram /pre).',
+    buttonLabel: 'Record Before',
+    tone: 'blue',
+    accent: '#2563eb',
+    icon: <FlagRounded sx={{ fontSize: 16 }} />,
+  },
+  {
+    phase: 'IN_TRADE',
+    step: 2,
+    label: 'During Trade',
+    shortLabel: 'During',
+    subtitle: 'Live emotions, urge to move SL/exit early & real-time plan adherence',
+    emptyPrompt: 'No During-Trade live thoughts recorded yet.',
+    buttonLabel: 'Record During',
+    tone: 'amber',
+    accent: '#d97706',
+    icon: <BoltRounded sx={{ fontSize: 16 }} />,
+  },
+  {
+    phase: 'POST_TRADE',
+    step: 3,
+    label: 'After Trade',
+    shortLabel: 'After',
+    subtitle: 'Execution review, rule adherence, mistakes & key lesson learned',
+    emptyPrompt: 'No After-Trade closing review recorded yet.',
+    buttonLabel: 'Record After',
+    tone: 'emerald',
+    accent: '#059669',
+    icon: <TaskAltRounded sx={{ fontSize: 16 }} />,
+  },
+];
 
 export function TradeVoiceReflectionsSection({
   tradeId,
@@ -43,7 +101,23 @@ export function TradeVoiceReflectionsSection({
     enabled: Boolean(tradeId),
   });
 
-  const voiceNotes = data?.voiceNotes || [];
+  const voiceNotes: IVoiceNote[] = data?.voiceNotes || [];
+
+  const notesByPhase: Record<'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE', IVoiceNote[]> = {
+    PRE_TRADE: [],
+    IN_TRADE: [],
+    POST_TRADE: [],
+  };
+  const otherNotes: IVoiceNote[] = [];
+
+  for (const vn of voiceNotes) {
+    if (vn.recordedPhase === 'PRE_TRADE') notesByPhase.PRE_TRADE.push(vn);
+    else if (vn.recordedPhase === 'IN_TRADE') notesByPhase.IN_TRADE.push(vn);
+    else if (vn.recordedPhase === 'POST_TRADE') notesByPhase.POST_TRADE.push(vn);
+    else otherNotes.push(vn);
+  }
+
+  const completedStagesCount = TRADE_VOICE_STAGES.filter((s) => notesByPhase[s.phase].length > 0).length;
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['trade-voice-notes', tradeId] });
@@ -87,6 +161,8 @@ export function TradeVoiceReflectionsSection({
     }
   };
 
+  const tradeLabel = `${symbol} ${direction}`;
+
   return (
     <Card
       variant="outlined"
@@ -97,13 +173,23 @@ export function TradeVoiceReflectionsSection({
       }}
     >
       <CardContent sx={{ p: 2 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+        {/* Header + 3-Stage Completion Indicator */}
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 1.25,
+            mb: 1.75,
+          }}
+        >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Box
               sx={{
-                width: 30,
-                height: 30,
-                borderRadius: 1.5,
+                width: 32,
+                height: 32,
+                borderRadius: 1.75,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -114,84 +200,232 @@ export function TradeVoiceReflectionsSection({
               <MicRounded sx={{ fontSize: 18 }} />
             </Box>
             <Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-                  Voice Reflections
+                  3-Stage Trade Voice Reflections
                 </Typography>
                 <Chip
                   size="small"
-                  label={voiceNotes.length}
+                  label={`${completedStagesCount}/3 Stages`}
                   sx={{
-                    height: 19,
+                    height: 20,
                     fontSize: '0.68rem',
                     fontWeight: 800,
-                    backgroundColor: alpha('#a855f7', 0.16),
-                    color: isDark ? '#d8b4fe' : '#6b21a8',
+                    backgroundColor:
+                      completedStagesCount === 3
+                        ? alpha('#059669', 0.16)
+                        : completedStagesCount > 0
+                        ? alpha('#a855f7', 0.16)
+                        : alpha(muiTheme.palette.text.secondary, 0.1),
+                    color:
+                      completedStagesCount === 3
+                        ? isDark
+                          ? '#6ee7b7'
+                          : '#047857'
+                        : completedStagesCount > 0
+                        ? isDark
+                          ? '#d8b4fe'
+                          : '#6b21a8'
+                        : muiTheme.palette.text.secondary,
                   }}
                 />
               </Box>
               <Typography variant="caption" color="text.secondary">
-                Dedicated audio thoughts, AI transcripts & lessons for this trade
+                Record Before, During &amp; After states on this trade — AI maps each phase to emotionBefore / During / After
               </Typography>
             </Box>
           </Box>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+            {/* Compact 3-pill stage tracker */}
+            {TRADE_VOICE_STAGES.map((stage) => {
+              const count = notesByPhase[stage.phase].length;
+              const done = count > 0;
+              return (
+                <Chip
+                  key={stage.phase}
+                  size="small"
+                  icon={
+                    done ? (
+                      <CheckCircleRounded sx={{ fontSize: 14, color: `${stage.accent} !important` }} />
+                    ) : (
+                      <RadioButtonUncheckedRounded sx={{ fontSize: 14, opacity: 0.5 }} />
+                    )
+                  }
+                  label={done ? `${stage.shortLabel} (${count})` : stage.shortLabel}
+                  sx={{
+                    height: 22,
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    backgroundColor: done ? alpha(stage.accent, isDark ? 0.18 : 0.1) : 'transparent',
+                    border: `1px solid ${done ? alpha(stage.accent, 0.4) : muiTheme.palette.divider}`,
+                    color: done ? (isDark ? '#fff' : stage.accent) : muiTheme.palette.text.secondary,
+                  }}
+                />
+              );
+            })}
+
             <Button
               component={RouterLink}
               to="/voice-notes"
               size="small"
               variant="text"
               endIcon={<OpenInNewRounded sx={{ fontSize: 14 }} />}
-              sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.75rem', color: '#a855f7' }}
+              sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.75rem', color: '#a855f7', ml: 0.5 }}
             >
               Voice Vault
             </Button>
-            {!readOnly && (
-              <VoiceRecorderButton
-                tradeId={tradeId}
-                accountId={accountId}
-                defaultPhase={status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE'}
-                tradeLabel={`${symbol} ${direction}`}
-                variant="compact"
-                buttonLabel="Record Voice"
-                onCreated={invalidateAll}
-              />
-            )}
           </Box>
         </Box>
 
         {isLoading ? (
-          <Box sx={{ py: 2, display: 'flex', justifyContent: 'center' }}>
-            <CircularProgress size={20} sx={{ color: '#a855f7' }} />
-          </Box>
-        ) : voiceNotes.length === 0 ? (
-          <Box
-            sx={{
-              p: 2,
-              borderRadius: 2,
-              textAlign: 'center',
-              border: `1px dashed ${muiTheme.palette.divider}`,
-              backgroundColor: isDark ? 'rgba(255,255,255,0.015)' : 'rgba(0,0,0,0.015)',
-            }}
-          >
-            <Typography variant="caption" color="text.secondary">
-              No voice reflections attached to this trade yet. Record right here or send a voice note via Telegram.
-            </Typography>
+          <Box sx={{ py: 3, display: 'flex', justifyContent: 'center' }}>
+            <CircularProgress size={22} sx={{ color: '#a855f7' }} />
           </Box>
         ) : (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            {voiceNotes.map((vn) => (
-              <VoiceNoteCard
-                key={vn.id}
-                voiceNote={vn}
-                compact
-                hideTradeChip
-                onUpdate={readOnly ? undefined : handleUpdate}
-                onRetryTranscribe={readOnly ? undefined : handleRetryTranscribe}
-                onDelete={readOnly ? undefined : handleDelete}
-              />
-            ))}
+            {TRADE_VOICE_STAGES.map((stage) => {
+              const stageNotes = notesByPhase[stage.phase];
+              const hasNotes = stageNotes.length > 0;
+              const isHighlightedCurrent =
+                (status === 'OPEN' && stage.phase === 'IN_TRADE') ||
+                (status === 'CLOSED' && stage.phase === 'POST_TRADE' && !hasNotes);
+
+              return (
+                <Box
+                  key={stage.phase}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 2,
+                    border: `1px solid ${
+                      hasNotes
+                        ? alpha(stage.accent, 0.35)
+                        : isHighlightedCurrent
+                        ? alpha(stage.accent, 0.28)
+                        : muiTheme.palette.divider
+                    }`,
+                    backgroundColor: hasNotes
+                      ? alpha(stage.accent, isDark ? 0.06 : 0.025)
+                      : isDark
+                      ? 'rgba(255,255,255,0.012)'
+                      : 'rgba(0,0,0,0.012)',
+                  }}
+                >
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 1,
+                      mb: hasNotes ? 1.25 : 0.75,
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <Box
+                        sx={{
+                          width: 26,
+                          height: 26,
+                          borderRadius: 1.25,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: alpha(stage.accent, 0.14),
+                          color: stage.accent,
+                        }}
+                      >
+                        {stage.icon}
+                      </Box>
+                      <Box>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 800, fontSize: '0.84rem' }}>
+                            {stage.step}. {stage.label}
+                          </Typography>
+                          {hasNotes && (
+                            <Chip
+                              size="small"
+                              label={`${stageNotes.length} ${stageNotes.length === 1 ? 'note' : 'notes'}`}
+                              sx={{
+                                height: 18,
+                                fontSize: '0.65rem',
+                                fontWeight: 800,
+                                backgroundColor: alpha(stage.accent, 0.16),
+                                color: stage.accent,
+                              }}
+                            />
+                          )}
+                        </Box>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.3 }}>
+                          {stage.subtitle}
+                        </Typography>
+                      </Box>
+                    </Box>
+
+                    {!readOnly && (
+                      <VoiceRecorderButton
+                        tradeId={tradeId}
+                        accountId={accountId}
+                        defaultPhase={stage.phase}
+                        defaultTitle={`${stage.label} — ${symbol}`}
+                        tradeLabel={tradeLabel}
+                        variant="compact"
+                        buttonVariant={hasNotes ? 'outlined' : 'contained'}
+                        tone={stage.tone}
+                        buttonLabel={hasNotes ? `Add ${stage.shortLabel}` : stage.buttonLabel}
+                        onCreated={invalidateAll}
+                      />
+                    )}
+                  </Box>
+
+                  {hasNotes ? (
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                      {stageNotes.map((vn) => (
+                        <VoiceNoteCard
+                          key={vn.id}
+                          voiceNote={vn}
+                          compact
+                          hideTradeChip
+                          onUpdate={readOnly ? undefined : handleUpdate}
+                          onRetryTranscribe={readOnly ? undefined : handleRetryTranscribe}
+                          onDelete={readOnly ? undefined : handleDelete}
+                        />
+                      ))}
+                    </Box>
+                  ) : (
+                    <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic', pl: 0.5 }}>
+                      {stage.emptyPrompt}
+                    </Typography>
+                  )}
+                </Box>
+              );
+            })}
+
+            {otherNotes.length > 0 && (
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: 2,
+                  border: `1px solid ${muiTheme.palette.divider}`,
+                }}
+              >
+                <Typography variant="caption" sx={{ fontWeight: 800, display: 'block', mb: 1, color: 'text.secondary' }}>
+                  Other Attached Voice Notes ({otherNotes.length})
+                </Typography>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                  {otherNotes.map((vn) => (
+                    <VoiceNoteCard
+                      key={vn.id}
+                      voiceNote={vn}
+                      compact
+                      hideTradeChip
+                      onUpdate={readOnly ? undefined : handleUpdate}
+                      onRetryTranscribe={readOnly ? undefined : handleRetryTranscribe}
+                      onDelete={readOnly ? undefined : handleDelete}
+                    />
+                  ))}
+                </Box>
+              </Box>
+            )}
           </Box>
         )}
       </CardContent>

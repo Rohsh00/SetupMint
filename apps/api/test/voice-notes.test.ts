@@ -1,9 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { Readable } from 'stream';
 import { buildApp } from '../src/server.js';
 import { connectDatabase } from '../src/db/connection.js';
 import { User, TradingAccount, Trade, Attachment, DailyJournal } from '../src/db/models/index.js';
+import { AiVoiceJournalService } from '../src/services/ai-voice-journal.service.js';
+import { VoiceNoteService } from '../src/services/voice-note.service.js';
 import { setStorageForTests } from '../src/storage/index.js';
 import { assertValidKey, type IStorageProvider } from '../src/storage/types.js';
 
@@ -356,5 +358,185 @@ describe('Voice Vault & Trade Voice Reflections API', () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(delRes.statusCode).toBe(200);
+  });
+
+  it('supports all 3 stages (PRE_TRADE, IN_TRADE, POST_TRADE) on the same trade and maps emotionBefore / emotionDuring / emotionAfter', async () => {
+    const spy = vi
+      .spyOn(AiVoiceJournalService, 'transcribeAudioBuffer')
+      .mockImplementation(async (params: any) => {
+        const phase = String(params.recordedPhase || '').toUpperCase();
+        if (phase === 'PRE_TRADE') {
+          return {
+            transcription: 'Waiting for BSL liquidity sweep above 7666 with strict SL at 7677.',
+            emotionalState: 'CALM',
+            disciplineScore: 5,
+            lessonsLearned: 'Wait for confirmation candle and respect initial SL.',
+            identifiedMistakes: [],
+            transcriptionStatus: 'COMPLETED',
+            modelUsed: 'test-mock',
+          };
+        }
+        if (phase === 'IN_TRADE') {
+          return {
+            transcription: 'Price pulling back slightly, feeling tempted to close early, holding plan.',
+            emotionalState: 'FEARFUL',
+            disciplineScore: 4,
+            lessonsLearned: 'Do not micromanage open runner before target.',
+            identifiedMistakes: [],
+            transcriptionStatus: 'COMPLETED',
+            modelUsed: 'test-mock',
+          };
+        }
+        return {
+          transcription: 'Closed at target 7579 cleanly for +7.7R.',
+          emotionalState: 'DISCIPLINED',
+          disciplineScore: 5,
+          lessonsLearned: 'Patience paid off — repeat this setup.',
+          identifiedMistakes: [],
+          transcriptionStatus: 'COMPLETED',
+          modelUsed: 'test-mock',
+        };
+      });
+
+    try {
+      const stages: Array<'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE'> = ['PRE_TRADE', 'IN_TRADE', 'POST_TRADE'];
+      const createdIds: string[] = [];
+
+      for (const phase of stages) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/voice-notes',
+          headers: { Authorization: `Bearer ${token}` },
+          payload: {
+            audioBase64: Buffer.from(`AUDIO_${phase}`).toString('base64'),
+            mimeType: 'audio/webm',
+            durationSeconds: 15,
+            tradeId: tradeAId,
+            recordedPhase: phase,
+            source: 'WEB_MIC',
+          },
+        });
+        expect(res.statusCode).toBe(201);
+        const data = res.json().data;
+        expect(data.recordedPhase).toBe(phase);
+        expect(data.tradeId).toBe(tradeAId);
+        createdIds.push(data.id);
+      }
+
+      // Verify all 3 phases are attached to the same trade
+      const listRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/voice-notes?tradeId=${tradeAId}`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(listRes.statusCode).toBe(200);
+      const phases = listRes.json().data.voiceNotes.map((v: any) => v.recordedPhase);
+      expect(phases).toEqual(expect.arrayContaining(['PRE_TRADE', 'IN_TRADE', 'POST_TRADE']));
+
+      // Verify phase-aware emotion mapping on the Trade document
+      const updatedTrade = await Trade.findById(tradeAId).lean();
+      expect(updatedTrade?.psychology?.emotionBefore).toBe('CALM');
+      expect(updatedTrade?.psychology?.emotionDuring).toBe('FEARFUL');
+      expect(updatedTrade?.psychology?.emotionAfter).toBe('DISCIPLINED');
+      expect(updatedTrade?.thesis?.entryRationale).toContain('7666');
+
+      for (const id of createdIds) {
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/v1/voice-notes/${id}`,
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('auto-attaches recent unlinked PRE_TRADE voice note (matching symbol) to a newly created trade and ignores other symbols', async () => {
+    const spy = vi.spyOn(AiVoiceJournalService, 'transcribeAudioBuffer').mockResolvedValue({
+      transcription: 'Gold liquidity sweep setup, risk 0.5%.',
+      emotionalState: 'CALM',
+      disciplineScore: 5,
+      lessonsLearned: 'Enter only after 5m confirmation.',
+      identifiedMistakes: [],
+      transcriptionStatus: 'COMPLETED',
+      modelUsed: 'test-mock',
+    });
+
+    try {
+      // Create two unlinked PRE_TRADE voice notes: one for XAUUSD, one for ETHUSD
+      const preGoldRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/voice-notes',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          audioBase64: Buffer.from('PRE_GOLD_AUDIO').toString('base64'),
+          mimeType: 'audio/webm',
+          durationSeconds: 18,
+          accountId: accountAId,
+          recordedPhase: 'PRE_TRADE',
+          tags: ['PRE_TRADE', 'PRE_SYMBOL:XAUUSD'],
+          source: 'WEB_MIC',
+        },
+      });
+      expect(preGoldRes.statusCode).toBe(201);
+      const preGoldId = preGoldRes.json().data.id;
+
+      const preEthRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/voice-notes',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          audioBase64: Buffer.from('PRE_ETH_AUDIO').toString('base64'),
+          mimeType: 'audio/webm',
+          durationSeconds: 12,
+          accountId: accountAId,
+          recordedPhase: 'PRE_TRADE',
+          tags: ['PRE_TRADE', 'PRE_SYMBOL:ETHUSD'],
+          source: 'WEB_MIC',
+        },
+      });
+      expect(preEthRes.statusCode).toBe(201);
+      const preEthId = preEthRes.json().data.id;
+
+      // Simulate a new XAUUSD trade being created (e.g. via manual/FYERS/MT5 sync)
+      const newGoldTrade = await Trade.create({
+        userId: new mongoose.Types.ObjectId(userId),
+        accountId: new mongoose.Types.ObjectId(accountAId),
+        symbol: 'XAUUSD',
+        underlying: 'XAUUSD',
+        assetClass: 'FOREX',
+        exchange: 'FOREX',
+        marketSegment: 'FOREX',
+        currency: 'USD',
+        direction: 'LONG',
+        status: 'OPEN',
+        tradeDate: new Date(),
+        entryTime: new Date(),
+        executionMode: 'SIMPLE',
+        simpleExecution: { entryPrice: 4100, quantity: 0.1, contractMultiplier: 100 },
+        calculated: { grossPnL: 0, netPnL: 0, totalCosts: 0, outcome: 'OPEN', openQuantity: 0.1, closedQuantity: 0 },
+      });
+
+      const attachedCount = await VoiceNoteService.attachPreTradeVoiceNotesToTrade(newGoldTrade);
+      expect(attachedCount).toBe(1);
+
+      const goldAtt = await Attachment.findById(preGoldId).lean();
+      const ethAtt = await Attachment.findById(preEthId).lean();
+      expect(goldAtt?.tradeId?.toString()).toBe(newGoldTrade._id.toString());
+      expect(ethAtt?.tradeId).toBeUndefined();
+
+      const refreshedGoldTrade = await Trade.findById(newGoldTrade._id).lean();
+      expect(refreshedGoldTrade?.psychology?.emotionBefore).toBe('CALM');
+      expect(refreshedGoldTrade?.thesis?.entryRationale).toContain('Gold liquidity sweep');
+      expect(refreshedGoldTrade?.voiceNoteCount).toBe(1);
+
+      // Cleanup
+      await Trade.deleteOne({ _id: newGoldTrade._id });
+      await app.inject({ method: 'DELETE', url: `/api/v1/voice-notes/${preGoldId}`, headers: { Authorization: `Bearer ${token}` } });
+      await app.inject({ method: 'DELETE', url: `/api/v1/voice-notes/${preEthId}`, headers: { Authorization: `Bearer ${token}` } });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

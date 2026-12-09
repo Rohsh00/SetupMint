@@ -677,6 +677,7 @@ export const createTradeSchema = z.object({
   ),
   customLadderRules: z.record(z.string(), z.any()).optional(),
   screenshotIds: z.array(z.string()).default([]),
+  preTradeVoiceNoteIds: z.array(z.string()).optional(),
 });
 
 export const updateTradeSchema = createTradeSchema.partial().extend({

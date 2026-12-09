@@ -50,8 +50,11 @@ interface VoiceNoteCardProps {
       transcript?: string;
       lessonsLearned?: string;
       nextDayPlan?: string;
+      marketConditions?: string;
+      marketBias?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
       emotionalState?: string;
       disciplineScore?: number;
+      identifiedMistakes?: string[];
       recordedPhase?: VoiceNotePhase;
       isPinned?: boolean;
       autoRephrase?: boolean;
@@ -80,6 +83,18 @@ const PHASE_LABELS: Record<string, string> = {
   DAILY: 'Daily Note',
 };
 
+const COMMON_MISTAKE_PRESETS = [
+  'EXITED_EARLY',
+  'MOVED_STOP_LOSS',
+  'FOMO_ENTRY',
+  'REVENGE_TRADE',
+  'OVERSIZED',
+  'CHASED_ENTRY',
+  'WIDER_STOP',
+  'NO_STOP_LOSS',
+  'OVERTRADING',
+];
+
 export function VoiceNoteCard({
   voiceNote,
   compact = false,
@@ -99,7 +114,14 @@ export function VoiceNoteCard({
   const [editTranscript, setEditTranscript] = useState(voiceNote.transcript || '');
   const [editLesson, setEditLesson] = useState(voiceNote.lessonsLearned || '');
   const [editNextDayPlan, setEditNextDayPlan] = useState(voiceNote.nextDayPlan || '');
+  const [editMarketConditions, setEditMarketConditions] = useState(voiceNote.marketConditions || '');
+  const [editMarketBias, setEditMarketBias] = useState<'BULLISH' | 'BEARISH' | 'NEUTRAL' | ''>(
+    voiceNote.marketBias || ''
+  );
   const [editEmotion, setEditEmotion] = useState(voiceNote.emotionalState || 'DISCIPLINED');
+  const [editDisciplineScore, setEditDisciplineScore] = useState<number>(voiceNote.disciplineScore || 4);
+  const [editMistakes, setEditMistakes] = useState<string[]>(voiceNote.identifiedMistakes || []);
+  const [customMistakeInput, setCustomMistakeInput] = useState('');
   const [editPhase, setEditPhase] = useState<VoiceNotePhase>(voiceNote.recordedPhase || 'POST_TRADE');
   const [autoRephraseOnSave, setAutoRephraseOnSave] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
@@ -112,6 +134,13 @@ export function VoiceNoteCard({
     voiceNote.transcriptionStatus === 'FAILED' ||
     voiceNote.transcript === 'Voice reflection recorded.';
 
+  const addMistakeTag = (raw: string) => {
+    const clean = raw.trim().toUpperCase().replace(/\s+/g, '_');
+    if (!clean) return;
+    setEditMistakes((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setCustomMistakeInput('');
+  };
+
   const handleSaveEdit = async () => {
     if (!onUpdate) return;
     setIsBusy(true);
@@ -120,8 +149,16 @@ export function VoiceNoteCard({
         title: editTitle,
         transcript: editTranscript,
         lessonsLearned: editLesson,
-        ...(isEodBrief ? { nextDayPlan: editNextDayPlan } : {}),
+        ...(isEodBrief || editPhase === 'EOD_BRIEF'
+          ? {
+              nextDayPlan: editNextDayPlan,
+              marketConditions: editMarketConditions,
+              ...(editMarketBias ? { marketBias: editMarketBias } : {}),
+            }
+          : {}),
         emotionalState: editEmotion,
+        disciplineScore: editDisciplineScore,
+        identifiedMistakes: editMistakes,
         recordedPhase: editPhase,
         autoRephrase: autoRephraseOnSave,
       });
@@ -394,7 +431,12 @@ export function VoiceNoteCard({
                     setEditTranscript(voiceNote.transcript || '');
                     setEditLesson(voiceNote.lessonsLearned || '');
                     setEditNextDayPlan(voiceNote.nextDayPlan || '');
+                    setEditMarketConditions(voiceNote.marketConditions || '');
+                    setEditMarketBias(voiceNote.marketBias || '');
                     setEditEmotion(voiceNote.emotionalState || 'DISCIPLINED');
+                    setEditDisciplineScore(voiceNote.disciplineScore || 4);
+                    setEditMistakes(voiceNote.identifiedMistakes || []);
+                    setCustomMistakeInput('');
                     setEditPhase(voiceNote.recordedPhase || 'POST_TRADE');
                     setAutoRephraseOnSave(true);
                     setIsEditing(true);
@@ -461,15 +503,135 @@ export function VoiceNoteCard({
               onChange={(e) => setEditLesson(e.target.value)}
               fullWidth
             />
-            {isEodBrief && (
-              <TextField
-                label="Tomorrow's Game Plan"
-                size="small"
-                value={editNextDayPlan}
-                onChange={(e) => setEditNextDayPlan(e.target.value)}
-                fullWidth
-              />
+            {(isEodBrief || editPhase === 'EOD_BRIEF') && (
+              <>
+                <TextField
+                  label="Tomorrow's Game Plan"
+                  size="small"
+                  value={editNextDayPlan}
+                  onChange={(e) => setEditNextDayPlan(e.target.value)}
+                  fullWidth
+                />
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                  <TextField
+                    label="Session Market Conditions"
+                    size="small"
+                    value={editMarketConditions}
+                    onChange={(e) => setEditMarketConditions(e.target.value)}
+                    sx={{ flex: 1, minWidth: 200 }}
+                  />
+                  <Select
+                    size="small"
+                    displayEmpty
+                    value={editMarketBias}
+                    onChange={(e) => setEditMarketBias(e.target.value as any)}
+                    sx={{ minWidth: 130 }}
+                  >
+                    <MenuItem value="">Bias (Auto)</MenuItem>
+                    <MenuItem value="BULLISH">BULLISH</MenuItem>
+                    <MenuItem value="BEARISH">BEARISH</MenuItem>
+                    <MenuItem value="NEUTRAL">NEUTRAL</MenuItem>
+                  </Select>
+                </Box>
+              </>
             )}
+
+            {/* Discipline Score + Mistakes Editor */}
+            <Box
+              sx={{
+                p: 1,
+                borderRadius: 1.5,
+                border: `1px solid ${muiTheme.palette.divider}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 1,
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>
+                  Discipline Rating
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <IconButton
+                      key={star}
+                      size="small"
+                      onClick={() => setEditDisciplineScore(star)}
+                      sx={{ p: 0.25 }}
+                    >
+                      {star <= editDisciplineScore ? (
+                        <StarRounded sx={{ fontSize: 18, color: '#f59e0b' }} />
+                      ) : (
+                        <StarBorderRounded sx={{ fontSize: 18, color: 'text.disabled' }} />
+                      )}
+                    </IconButton>
+                  ))}
+                  <Typography variant="caption" sx={{ ml: 0.5, fontWeight: 800, color: '#f59e0b' }}>
+                    {editDisciplineScore}/5
+                  </Typography>
+                </Box>
+              </Box>
+
+              <Box>
+                <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', display: 'block', mb: 0.5 }}>
+                  Identified Mistakes (click × to remove false flags, or add below)
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap', mb: 0.75 }}>
+                  {editMistakes.length === 0 ? (
+                    <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
+                      None — clean execution
+                    </Typography>
+                  ) : (
+                    editMistakes.map((m) => (
+                      <Chip
+                        key={m}
+                        size="small"
+                        label={m.replace(/_/g, ' ')}
+                        onDelete={() => setEditMistakes((prev) => prev.filter((item) => item !== m))}
+                        sx={{
+                          height: 22,
+                          fontSize: '0.67rem',
+                          fontWeight: 700,
+                          backgroundColor: alpha('#ef4444', 0.12),
+                          color: '#ef4444',
+                        }}
+                      />
+                    ))
+                  )}
+                </Box>
+                <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Select
+                    size="small"
+                    displayEmpty
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) addMistakeTag(String(e.target.value));
+                    }}
+                    sx={{ minWidth: 160, fontSize: '0.75rem' }}
+                  >
+                    <MenuItem value="">+ Add preset mistake</MenuItem>
+                    {COMMON_MISTAKE_PRESETS.filter((p) => !editMistakes.includes(p)).map((p) => (
+                      <MenuItem key={p} value={p}>
+                        {p.replace(/_/g, ' ')}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  <TextField
+                    size="small"
+                    placeholder="Custom mistake + Enter"
+                    value={customMistakeInput}
+                    onChange={(e) => setCustomMistakeInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addMistakeTag(customMistakeInput);
+                      }
+                    }}
+                    sx={{ flex: 1, minWidth: 150 }}
+                  />
+                </Box>
+              </Box>
+            </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                 <Select

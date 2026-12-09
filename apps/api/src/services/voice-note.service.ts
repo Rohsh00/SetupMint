@@ -871,6 +871,7 @@ export class VoiceNoteService {
     }
 
     att.category = 'VOICE_NOTE';
+    const prevVm = { ...(att.voiceMeta || {}) };
     const vm = { ...(att.voiceMeta || {}) };
 
     if (params.patch.title !== undefined) vm.title = params.patch.title.trim() || undefined;
@@ -947,8 +948,111 @@ export class VoiceNoteService {
       }
     }
 
+    // Re-sync edited voice fields (emotionBefore/During/After, disciplineScore, mistakes, lesson, thesis) back to linked Trade
+    if (att.tradeId) {
+      await this.syncVoiceNoteEditsToLinkedTrade({
+        userId: uId,
+        tradeId: att.tradeId,
+        prevVm,
+        nextVm: vm,
+        changedFields: {
+          transcript: params.patch.transcript !== undefined,
+          lessonsLearned: params.patch.lessonsLearned !== undefined,
+          emotionalState: params.patch.emotionalState !== undefined || params.patch.recordedPhase !== undefined || oldTradeId !== newTradeId,
+          disciplineScore: params.patch.disciplineScore !== undefined,
+          identifiedMistakes: params.patch.identifiedMistakes !== undefined,
+          recordedPhase: params.patch.recordedPhase !== undefined,
+        },
+      });
+    }
+
     const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
     return hydrated[0];
+  }
+
+  /**
+   * Re-syncs edited or AI-polished voice note fields back to its linked Trade document atomically
+   * so Trade psychology & thesis never go stale after correcting a voice note.
+   */
+  private static async syncVoiceNoteEditsToLinkedTrade(params: {
+    userId: mongoose.Types.ObjectId;
+    tradeId: mongoose.Types.ObjectId;
+    prevVm: Record<string, any>;
+    nextVm: Record<string, any>;
+    changedFields: {
+      transcript?: boolean;
+      lessonsLearned?: boolean;
+      emotionalState?: boolean;
+      disciplineScore?: boolean;
+      identifiedMistakes?: boolean;
+      recordedPhase?: boolean;
+    };
+  }): Promise<void> {
+    try {
+      const { userId, tradeId, prevVm, nextVm, changedFields } = params;
+      const trade = await Trade.findOne({ _id: tradeId, userId }).lean();
+      if (!trade) return;
+
+      const phaseUpper = String(nextVm.recordedPhase || 'POST_TRADE').toUpperCase();
+      const setFields: Record<string, any> = {};
+
+      if (changedFields.emotionalState && nextVm.emotionalState) {
+        if (phaseUpper === 'PRE_TRADE') {
+          setFields['psychology.emotionBefore'] = nextVm.emotionalState;
+        } else if (phaseUpper === 'IN_TRADE') {
+          setFields['psychology.emotionDuring'] = nextVm.emotionalState;
+        } else if (phaseUpper === 'POST_TRADE') {
+          setFields['psychology.emotionAfter'] = nextVm.emotionalState;
+        }
+      }
+
+      if (changedFields.disciplineScore && typeof nextVm.disciplineScore === 'number') {
+        setFields['psychology.disciplineScore'] = nextVm.disciplineScore;
+      }
+
+      if (changedFields.lessonsLearned && nextVm.lessonsLearned !== undefined) {
+        const oldLesson = String(prevVm.lessonsLearned || '').trim();
+        const currentTradeLesson = String((trade.psychology as any)?.lessonsLearned || '').trim();
+        if (phaseUpper === 'POST_TRADE' || !currentTradeLesson || (oldLesson && currentTradeLesson === oldLesson)) {
+          setFields['psychology.lessonsLearned'] = nextVm.lessonsLearned;
+        }
+      }
+
+      if (changedFields.transcript && nextVm.transcript) {
+        const oldTr = String(prevVm.transcript || '').trim();
+        const newTr = String(nextVm.transcript || '').trim();
+        if (phaseUpper === 'PRE_TRADE') {
+          const curRationale = String((trade.thesis as any)?.entryRationale || '').trim();
+          if (!curRationale || (oldTr && curRationale === oldTr)) {
+            setFields['thesis.entryRationale'] = newTr;
+          }
+        }
+        const curNotes = String((trade.psychology as any)?.notes || '');
+        if (oldTr && oldTr !== newTr && curNotes.includes(oldTr)) {
+          setFields['psychology.notes'] = curNotes.split(oldTr).join(newTr);
+        }
+      }
+
+      if (changedFields.identifiedMistakes && Array.isArray(nextVm.identifiedMistakes)) {
+        const oldSet = new Set<string>(Array.isArray(prevVm.identifiedMistakes) ? prevVm.identifiedMistakes : []);
+        const newList: string[] = nextVm.identifiedMistakes
+          .map((m: any) => String(m || '').trim())
+          .filter(Boolean);
+        const newSet = new Set<string>(newList);
+        const existingTradeMistakes: string[] = Array.isArray((trade.psychology as any)?.mistakes)
+          ? (trade.psychology as any).mistakes
+          : [];
+        const kept = existingTradeMistakes.filter((m) => !(oldSet.has(m) && !newSet.has(m)));
+        const merged = Array.from(new Set([...kept, ...newList]));
+        setFields['psychology.mistakes'] = merged;
+      }
+
+      if (Object.keys(setFields).length > 0) {
+        await Trade.updateOne({ _id: tradeId, userId }, { $set: setFields });
+      }
+    } catch (err: any) {
+      console.warn('[VoiceNoteService] syncVoiceNoteEditsToLinkedTrade failed:', err?.message || err);
+    }
   }
 
   /**
@@ -963,6 +1067,7 @@ export class VoiceNoteService {
     const att = await Attachment.findOne({ _id: params.id, userId: uId });
     if (!att) return null;
 
+    const prevVm = { ...(att.voiceMeta || {}) };
     const vm = { ...(att.voiceMeta || {}) };
     const currentTranscript = vm.transcript && vm.transcript !== PLACEHOLDER_TRANSCRIPT ? vm.transcript : undefined;
     if (!currentTranscript && !vm.lessonsLearned && !vm.nextDayPlan) {
@@ -993,6 +1098,19 @@ export class VoiceNoteService {
       att.voiceMeta = vm as any;
       att.markModified('voiceMeta');
       await att.save();
+
+      if (att.tradeId) {
+        await this.syncVoiceNoteEditsToLinkedTrade({
+          userId: uId,
+          tradeId: att.tradeId,
+          prevVm,
+          nextVm: vm,
+          changedFields: {
+            transcript: Boolean(polished.transcript),
+            lessonsLearned: Boolean(polished.lessonsLearned),
+          },
+        });
+      }
     }
 
     const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);

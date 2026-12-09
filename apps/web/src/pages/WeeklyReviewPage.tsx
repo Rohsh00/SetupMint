@@ -1917,10 +1917,21 @@ export function WeeklyReviewPage() {
                         }
                       : undefined
                   }
+                  onUpdate={async (vnId, patch) => {
+                    await api.voiceNotes.update(vnId, patch);
+                    refetch();
+                    toast.success(patch.autoRephrase ? '✨ Voice note polished & saved.' : 'Voice note updated.');
+                  }}
                   onRetryTranscribe={async (vnId) => {
                     await api.voiceNotes.retryTranscribe(vnId);
                     refetch();
                     toast.success('Transcription refreshed.');
+                  }}
+                  onDelete={async (vnId) => {
+                    if (!window.confirm('Delete this voice note permanently?')) return;
+                    await api.voiceNotes.delete(vnId);
+                    refetch();
+                    toast.success('Voice note deleted.');
                   }}
                 />
               ))}

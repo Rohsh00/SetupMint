@@ -622,4 +622,72 @@ describe('Voice Vault & Trade Voice Reflections API', () => {
       rephraseSpy.mockRestore();
     }
   });
+
+  it('re-syncs edited voice note emotion, disciplineScore, lessonsLearned, and mistakes (including removals) back to linked Trade', async () => {
+    const spy = vi.spyOn(AiVoiceJournalService, 'transcribeAudioBuffer').mockResolvedValue({
+      transcription: 'Wrong initial AI transcript.',
+      emotionalState: 'FEARFUL',
+      disciplineScore: 2,
+      lessonsLearned: 'Wrong initial lesson.',
+      identifiedMistakes: ['EXITED_EARLY', 'FOMO_ENTRY'],
+      transcriptionStatus: 'COMPLETED',
+      modelUsed: 'test-mock',
+    });
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/voice-notes',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          audioBase64: Buffer.from('AUDIO_SYNC_TEST').toString('base64'),
+          mimeType: 'audio/webm',
+          durationSeconds: 14,
+          tradeId: tradeAId,
+          recordedPhase: 'POST_TRADE',
+          source: 'WEB_MIC',
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const vnId = createRes.json().data.id;
+
+      // Verify wrong initial values landed on Trade
+      const beforeTrade = await Trade.findById(tradeAId).lean();
+      expect(beforeTrade?.psychology?.emotionAfter).toBe('FEARFUL');
+      expect(beforeTrade?.psychology?.disciplineScore).toBe(2);
+      expect(beforeTrade?.psychology?.mistakes).toEqual(expect.arrayContaining(['EXITED_EARLY', 'FOMO_ENTRY']));
+
+      // User edits voice note to correct emotion, score, lesson, and removes false EXITED_EARLY mistake
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/voice-notes/${vnId}`,
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          transcript: 'Followed the exact exit target cleanly without fear.',
+          emotionalState: 'DISCIPLINED',
+          disciplineScore: 5,
+          lessonsLearned: 'Stick to predefined exit targets.',
+          identifiedMistakes: ['FOMO_ENTRY'],
+          autoRephrase: false,
+        },
+      });
+      expect(patchRes.statusCode).toBe(200);
+
+      const afterTrade = await Trade.findById(tradeAId).lean();
+      expect(afterTrade?.psychology?.emotionAfter).toBe('DISCIPLINED');
+      expect(afterTrade?.psychology?.disciplineScore).toBe(5);
+      expect(afterTrade?.psychology?.lessonsLearned).toBe('Stick to predefined exit targets.');
+      expect(afterTrade?.psychology?.mistakes).not.toContain('EXITED_EARLY');
+      expect(afterTrade?.psychology?.mistakes).toContain('FOMO_ENTRY');
+      expect(afterTrade?.psychology?.notes).toContain('Followed the exact exit target cleanly without fear.');
+
+      await app.inject({
+        method: 'DELETE',
+        url: `/api/v1/voice-notes/${vnId}`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

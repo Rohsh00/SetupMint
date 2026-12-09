@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Box from '@mui/material/Box';
@@ -8,6 +8,14 @@ import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
+import Dialog from '@mui/material/Dialog';
+import DialogTitle from '@mui/material/DialogTitle';
+import DialogContent from '@mui/material/DialogContent';
+import DialogActions from '@mui/material/DialogActions';
+import FormControl from '@mui/material/FormControl';
+import InputLabel from '@mui/material/InputLabel';
+import Select from '@mui/material/Select';
+import MenuItem from '@mui/material/MenuItem';
 import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
 import MicRounded from '@mui/icons-material/MicRounded';
 import OpenInNewRounded from '@mui/icons-material/OpenInNewRounded';
@@ -95,11 +103,22 @@ export function TradeVoiceReflectionsSection({
   const isDark = muiTheme.palette.mode === 'dark';
   const queryClient = useQueryClient();
 
+  const [relinkTarget, setRelinkTarget] = useState<IVoiceNote | null>(null);
+  const [relinkTradeId, setRelinkTradeId] = useState<string>('');
+  const [isRelinking, setIsRelinking] = useState(false);
+
   const { data, isLoading } = useQuery({
     queryKey: ['trade-voice-notes', tradeId],
     queryFn: () => api.voiceNotes.list({ tradeId, limit: 50 }),
     enabled: Boolean(tradeId),
   });
+
+  const { data: recentTradesData } = useQuery({
+    queryKey: ['recent-trades-for-voice-relink', accountId || 'ALL'],
+    queryFn: () => api.trades.list({ limit: 40, sortBy: 'entryTime', sortOrder: 'desc' }),
+    enabled: Boolean(relinkTarget),
+  });
+  const recentTrades: any[] = recentTradesData?.data || [];
 
   const voiceNotes: IVoiceNote[] = data?.voiceNotes || [];
 
@@ -129,10 +148,26 @@ export function TradeVoiceReflectionsSection({
   const handleUpdate = async (id: string, patch: any) => {
     try {
       await api.voiceNotes.update(id, patch);
-      toast.success('Voice reflection updated.');
+      toast.success(patch?.autoRephrase ? '✨ Voice reflection polished & synced to trade.' : 'Voice reflection updated & synced.');
       invalidateAll();
     } catch (err: any) {
       toast.error(err?.message || 'Failed to update voice reflection.');
+    }
+  };
+
+  const handleRelinkSave = async () => {
+    if (!relinkTarget || isRelinking) return;
+    setIsRelinking(true);
+    try {
+      await api.voiceNotes.update(relinkTarget.id, { tradeId: relinkTradeId || null });
+      toast.success(relinkTradeId ? 'Voice note moved to selected trade.' : 'Voice note unlinked to Daily Note.');
+      setRelinkTarget(null);
+      setRelinkTradeId('');
+      invalidateAll();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to reassign voice note.');
+    } finally {
+      setIsRelinking(false);
     }
   };
 
@@ -387,6 +422,14 @@ export function TradeVoiceReflectionsSection({
                           hideTradeChip
                           onUpdate={readOnly ? undefined : handleUpdate}
                           onRetryTranscribe={readOnly ? undefined : handleRetryTranscribe}
+                          onOpenRelink={
+                            readOnly
+                              ? undefined
+                              : (note) => {
+                                  setRelinkTarget(note);
+                                  setRelinkTradeId(note.tradeId || tradeId);
+                                }
+                          }
                           onDelete={readOnly ? undefined : handleDelete}
                         />
                       ))}
@@ -420,6 +463,14 @@ export function TradeVoiceReflectionsSection({
                       hideTradeChip
                       onUpdate={readOnly ? undefined : handleUpdate}
                       onRetryTranscribe={readOnly ? undefined : handleRetryTranscribe}
+                      onOpenRelink={
+                        readOnly
+                          ? undefined
+                          : (note) => {
+                              setRelinkTarget(note);
+                              setRelinkTradeId(note.tradeId || tradeId);
+                            }
+                      }
                       onDelete={readOnly ? undefined : handleDelete}
                     />
                   ))}
@@ -429,6 +480,39 @@ export function TradeVoiceReflectionsSection({
           </Box>
         )}
       </CardContent>
+
+      {/* Re-link / Move Voice Note to Another Trade Dialog */}
+      <Dialog open={Boolean(relinkTarget)} onClose={() => !isRelinking && setRelinkTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 800, fontSize: '1rem' }}>Reassign Voice Note to Trade</DialogTitle>
+        <DialogContent sx={{ pt: '12px !important' }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+            Move this recording to another trade (or unlink it as a standalone daily note) if it attached to the wrong trade.
+          </Typography>
+          <FormControl fullWidth size="small">
+            <InputLabel>Target Trade</InputLabel>
+            <Select
+              label="Target Trade"
+              value={relinkTradeId}
+              onChange={(e) => setRelinkTradeId(String(e.target.value))}
+            >
+              <MenuItem value="">Unlink (Standalone Daily Note)</MenuItem>
+              {recentTrades.map((t: any) => (
+                <MenuItem key={t.id} value={t.id}>
+                  {t.symbol} · {t.direction} {t.tradeDate ? `(${t.tradeDate})` : ''}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRelinkTarget(null)} disabled={isRelinking}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleRelinkSave} disabled={isRelinking}>
+            {isRelinking ? 'Moving...' : 'Save Link'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Card>
   );
 }

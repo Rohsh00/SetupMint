@@ -1422,6 +1422,18 @@ export function JournalCalendarPage() {
                         key={vn.id}
                         voiceNote={vn}
                         compact
+                        onUpdate={
+                          caps.isArchived
+                            ? undefined
+                            : async (vnId, patch) => {
+                                await api.voiceNotes.update(vnId, patch);
+                                queryClient.invalidateQueries({ queryKey: ['journal-day', selectedDate] });
+                                queryClient.invalidateQueries({ queryKey: ['journal-calendar', ymString] });
+                                queryClient.invalidateQueries({ queryKey: ['voice-notes'] });
+                                queryClient.invalidateQueries({ queryKey: ['trades'] });
+                                toast.success(patch.autoRephrase ? '✨ Voice note polished & saved.' : 'Voice note updated.');
+                              }
+                        }
                         onRetryTranscribe={
                           caps.isArchived
                             ? undefined
@@ -1429,6 +1441,19 @@ export function JournalCalendarPage() {
                                 await api.voiceNotes.retryTranscribe(vnId);
                                 queryClient.invalidateQueries({ queryKey: ['journal-day', selectedDate] });
                                 toast.success('Transcription refreshed.');
+                              }
+                        }
+                        onDelete={
+                          caps.isArchived
+                            ? undefined
+                            : async (vnId) => {
+                                if (!window.confirm('Delete this voice note permanently?')) return;
+                                await api.voiceNotes.delete(vnId);
+                                queryClient.invalidateQueries({ queryKey: ['journal-day', selectedDate] });
+                                queryClient.invalidateQueries({ queryKey: ['journal-calendar', ymString] });
+                                queryClient.invalidateQueries({ queryKey: ['voice-notes'] });
+                                queryClient.invalidateQueries({ queryKey: ['trades'] });
+                                toast.success('Voice note deleted.');
                               }
                         }
                       />

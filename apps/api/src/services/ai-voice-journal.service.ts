@@ -160,6 +160,14 @@ For lessonsLearned, write a concise 1-2 sentence live management reminder extrac
         : `The trader is recording an AFTER-TRADE (POST-TRADE) review after closing the trade.
 Focus on execution quality, rule adherence, emotional discipline, what went right or wrong, and the main takeaway to carry forward.`;
 
+    const mistakeRules = `Mistake tagging rules (STRICT — be accurate, do NOT guess or force a wrong tag):
+- Valid mistake tags include:
+  • Profit / Exit management: "DID_NOT_BOOK_PROFIT" (held in profit hoping for more / failed to book profit), "ROUND_TRIP_GIVEBACK" (winning trade reversed into breakeven or loss), "FAILED_TO_TRAIL_SL" (did not lock breakeven or trail stop loss in profit), "HELD_TOO_LONG" (overheld past target or stall), "EXITED_EARLY" (ONLY when trader closed TOO SOON before target out of fear/impatience)
+  • Risk / Stop management: "MOVED_STOP_LOSS", "WIDER_STOP", "NO_STOP_LOSS", "OVERSIZED"
+  • Entry / Psychology: "FOMO_ENTRY", "CHASED_ENTRY", "REVENGE_TRADE", "OVERTRADING", "HESITATED_ENTRY"
+- CRITICAL: NEVER tag "EXITED_EARLY" when the trader held too long, hoped for more, didn't book profits, or let a winning trade turn into a loss — use "DID_NOT_BOOK_PROFIT", "ROUND_TRIP_GIVEBACK", "FAILED_TO_TRAIL_SL", or "HELD_TOO_LONG" instead.
+- If the trader says the trade/execution was good and mentions NO actual mistake, return [].`;
+
     const systemPrompt = isEod
       ? `You are a trader psychology coach and End-of-Day (EOD) audio journal engine.
 The trader is recording their END-OF-DAY spoken review covering ALL trades from today's session.
@@ -167,6 +175,8 @@ Listen carefully and rewrite what the trader said into CLEAR, FLUENT, NATURAL, G
 - Fix broken English, grammar mistakes, stutters, and filler words (e.g., "uh", "umm", "like", "matlab", "actually") automatically.
 - If spoken in Hindi, Hinglish, or mixed language, translate smoothly into crisp, natural trading English.
 - Preserve 100% of the trader's authentic meaning, emotions, and EVERY exact trading detail (tickers like XAUUSD, ETHUSD, NIFTY, CRUDEOILMINI, prices, SL, TP, BE, R-multiples, lot sizes, liquidity sweep). Never invent numbers or facts not spoken.
+
+${mistakeRules}
 
 Extract structured daily journal fields from what the trader said:
 - cleanTranscription: polished, fluent, natural English version of what the trader spoke
@@ -176,7 +186,7 @@ Extract structured daily journal fields from what the trader said:
 - marketBias: "BULLISH" | "BEARISH" | "NEUTRAL"
 - lessonsLearned: 1-2 sentence key takeaway in fluent English from today's trades
 - nextDayPlan: 1-2 sentence actionable rule or game plan in fluent English for tomorrow's session
-- identifiedMistakes: array of strings of any trading errors mentioned (e.g. "EXITED_EARLY", "MOVED_STOP_LOSS", "REVENGE_TRADE", "OVERSIZED", "FOMO_ENTRY", "CHASED_ENTRY", "WIDER_STOP", "NO_STOP_LOSS", "OVERTRADING")
+- identifiedMistakes: array of accurate UPPER_SNAKE_CASE mistake strings strictly following the mistake tagging rules above (or [] if none)
 
 Respond strictly in valid JSON:
 {
@@ -195,11 +205,14 @@ Listen carefully and rewrite what the trader said into CLEAR, FLUENT, NATURAL, G
 - Fix broken English, grammar mistakes, stutters, and filler words (e.g., "uh", "umm", "like", "matlab", "actually") automatically.
 - If spoken in Hindi, Hinglish, or mixed language, translate smoothly into crisp, natural trading English.
 - Preserve 100% of the trader's authentic meaning, emotions, and EVERY exact trading detail (tickers like XAUUSD, NIFTY, CRUDEOILMINI, prices, SL, TP, BE, R-multiples, lot sizes, liquidity sweep). Never invent numbers or facts not spoken.
+
+${mistakeRules}
+
 Analyze their emotional state, sentiment, and execution discipline:
 - emotionalState: "CONFIDENT" | "FRUSTRATED" | "TILTED" | "FEARFUL" | "GREEDY" | "DISCIPLINED" | "CALM"
 - disciplineScore: integer (1 to 5)
 - lessonsLearned: 1-2 sentence key takeaway or operational rule in crisp, fluent English extracted from what they said
-- identifiedMistakes: array of strings of any trading errors mentioned (e.g. "EXITED_EARLY", "MOVED_STOP_LOSS", "REVENGE_TRADE", "OVERSIZED", "FOMO_ENTRY", "CHASED_ENTRY", "WIDER_STOP", "NO_STOP_LOSS")
+- identifiedMistakes: array of accurate UPPER_SNAKE_CASE mistake strings strictly following the mistake tagging rules above (or [] if none)
 - cleanTranscription: polished, fluent, natural English version of what was spoken
 
 Respond strictly in valid JSON:
@@ -288,9 +301,30 @@ Respond strictly in valid JSON:
         const disciplineScore = Number.isFinite(rawScore) ? Math.min(5, Math.max(1, Math.round(rawScore))) : 4;
         const emotionalState = String(parsed.emotionalState || 'DISCIPLINED').toUpperCase().trim();
         const lessonsLearned = String(parsed.lessonsLearned || 'Maintained trade reflection consistency.').trim();
-        const identifiedMistakes = Array.isArray(parsed.identifiedMistakes)
-          ? parsed.identifiedMistakes.filter((m: any) => typeof m === 'string' && m.trim().length > 0)
+        const rawMistakes: string[] = Array.isArray(parsed.identifiedMistakes)
+          ? parsed.identifiedMistakes
+              .filter((m: any) => typeof m === 'string' && m.trim().length > 0)
+              .map((m: string) => m.trim().toUpperCase().replace(/\s+/g, '_'))
           : [];
+
+        // Deterministic sanity guard: prevent mislabeling profit-giveback / overholding as EXITED_EARLY
+        const combinedText = `${transcription} ${lessonsLearned}`;
+        const describesProfitGiveback =
+          /(didn'?t|did not|haven'?t|have not|couldn'?t|could not|failed to|not)\s+(book|lock|take)\s+(in\s+)?(any\s+of\s+the\s+)?profit|hoping for more|holding out for more|held too long|turn(ed|ing)?\s+into\s+a\s+loss|in profit[\s\S]{0,90}(loss|losing)/i.test(
+            combinedText
+          );
+        const explicitlyExitedEarly =
+          /(exited|closed|booked|cut|got out)\s+(too\s+)?(early|soon|premature)/i.test(transcription);
+
+        const identifiedMistakes = Array.from(
+          new Set(
+            rawMistakes.map((m) =>
+              m === 'EXITED_EARLY' && describesProfitGiveback && !explicitlyExitedEarly
+                ? 'DID_NOT_BOOK_PROFIT'
+                : m
+            )
+          )
+        );
 
         const rawBias = String(parsed.marketBias || '').toUpperCase().trim();
         const marketBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | undefined =

@@ -371,6 +371,76 @@ describe('Telegram Voice Reflections Integration Tests', () => {
     expect(confirmMsg.text).toContain('CRUDEOILMINI');
   });
 
+  it('attaches /pre voice note directly to the currently OPEN trade as PRE_TRADE when trade is already open', async () => {
+    const sentMessages: any[] = [];
+    vi.spyOn(TelegramAlertService as any, 'sendMessage').mockImplementation(
+      async (botToken: string, chatId: string | number, text: string, replyMarkup?: any) => {
+        sentMessages.push({ botToken, chatId, text, replyMarkup });
+        return { ok: true, result: { message_id: 1126 } };
+      }
+    );
+
+    // Arm /pre with no symbol while testTrade (XAUUSD, OPEN) is active
+    await TelegramAlertService.sendPreTradeVoicePromptCard(testUser, undefined, testBotToken, testChatId);
+    expect(sentMessages[sentMessages.length - 1].text).toContain('Attaching to Open Trade');
+    expect(sentMessages[sentMessages.length - 1].text).toContain(testTrade.symbol);
+
+    const fakePreOpenBuffer = Buffer.from('fake ogg pre trade audio while already open');
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/getFile')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            result: {
+              file_id: 'pre_open_voice_001',
+              file_path: 'voice/pre_open_001.oga',
+              file_size: fakePreOpenBuffer.length,
+            },
+          }),
+        } as any;
+      }
+      if (urlStr.includes('/file/bot') && urlStr.includes('pre_open_001.oga')) {
+        return {
+          ok: true,
+          arrayBuffer: async () => fakePreOpenBuffer.buffer,
+        } as any;
+      }
+      return { ok: true, json: async () => ({ ok: true }) } as any;
+    });
+
+    const update = {
+      update_id: 991020,
+      message: {
+        message_id: 4020,
+        chat: { id: Number(testChatId) },
+        from: { id: Number(testChatId) },
+        voice: {
+          file_id: 'pre_open_voice_001',
+          duration: 19,
+          mime_type: 'audio/ogg',
+          file_size: fakePreOpenBuffer.length,
+        },
+      },
+    };
+
+    await TelegramAlertService.processWebhookUpdate(update, testBotToken);
+
+    const attachedPre = await Attachment.findOne({
+      userId: testUser._id,
+      tradeId: testTrade._id,
+      category: 'VOICE_NOTE',
+      'voiceMeta.recordedPhase': 'PRE_TRADE',
+    });
+    expect(attachedPre).not.toBeNull();
+    expect(attachedPre?.tradeId?.toString()).toBe(testTrade._id.toString());
+
+    const confirmMsg = sentMessages[sentMessages.length - 1];
+    expect(confirmMsg.text).toContain('AI Voice Reflection Attached to Trade');
+    expect(confirmMsg.text).toContain('Before Trade (Pre-Trade)');
+  });
+
   it('notifies unknown telegram user with instructions and their Chat ID', async () => {
     const sentMessages: any[] = [];
     vi.spyOn(TelegramAlertService as any, 'sendMessage').mockImplementation(

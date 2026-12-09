@@ -230,7 +230,38 @@ export class TelegramAlertService {
     if (!botToken || !chatId) return false;
 
     const cleanSym = this.armPreTradeVoiceCapture(chatId, symbol, user?._id);
-    const symLine = cleanSym ? `📌 <b>Target Symbol:</b> <code>${cleanSym}</code>\n` : '';
+
+    // Check if the trader already has a matching OPEN trade so we clearly show where the recording will attach
+    let matchingOpenTrade: any = null;
+    if (user?._id) {
+      const openTrades = await Trade.find({ userId: user._id, status: 'OPEN' })
+        .sort({ entryTime: -1 })
+        .limit(10)
+        .lean();
+      if (cleanSym) {
+        const normTarget = cleanSym.replace(/[^A-Z0-9]/g, '');
+        matchingOpenTrade = openTrades.find((t: any) => {
+          const s1 = String(t.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const s2 = String(t.underlying || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          return (
+            (s1 && (s1 === normTarget || s1.includes(normTarget) || normTarget.includes(s1))) ||
+            (s2 && (s2 === normTarget || s2.includes(normTarget) || normTarget.includes(s2)))
+          );
+        });
+      } else if (openTrades.length > 0) {
+        matchingOpenTrade = openTrades[0];
+      }
+    }
+
+    const symLine = matchingOpenTrade
+      ? `📌 <b>Attaching to Open Trade:</b> <code>${matchingOpenTrade.symbol}</code> (${matchingOpenTrade.direction}) — Stage 1 (Before Trade)\n`
+      : cleanSym
+      ? `📌 <b>Target Symbol:</b> <code>${cleanSym}</code>\n`
+      : '';
+    const footerHint = matchingOpenTrade
+      ? `<i>🤖 Your next voice note will attach directly to your open ${matchingOpenTrade.symbol} trade as Stage 1 (Before Trade) &amp; fill emotionBefore. (Swipe-reply to a specific trade alert if you have multiple open trades, or send /pre &lt;SYMBOL&gt; for an upcoming trade.)</i>`
+      : `<i>🤖 Once you open the trade (FYERS, MT5, or manual), this recording will auto-attach to it as your Before-Trade reflection &amp; fill emotionBefore.</i>`;
+
     const promptHtml =
       `🎯 <b>Pre-Trade Voice Thesis Armed (60 min)</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -239,7 +270,7 @@ export class TelegramAlertService {
       `• Setup &amp; entry trigger\n` +
       `• Stop-loss invalidation &amp; planned risk\n` +
       `• Pre-entry mindset (calm/patient vs. FOMO)\n\n` +
-      `<i>🤖 Once you open the trade (FYERS, MT5, or manual), this recording will auto-attach to it as your Before-Trade reflection &amp; fill emotionBefore.</i>`;
+      footerHint;
 
     await this.sendMessage(botToken, chatId, promptHtml, [
       [{ text: '🎙️ Open Voice Vault', url: `${config.webAppUrl}/voice-notes?phase=PRE_TRADE` }],
@@ -4018,19 +4049,24 @@ export class TelegramAlertService {
 
     try {
       // 1b. Check if voice note or audio comes with a command caption or transcription
+      // Skip phase-tagging captions (/pre, /mid, /during, /post, /after, /eod) so they tag the voice note instead of firing a duplicate prompt card
       const voiceText = (msg.caption || msg.voice?.transcript || msg.voice?.transcription || '').trim();
       if (voiceText) {
         const lower = voiceText.toLowerCase();
+        const isVoicePhaseCommandCaption = /^\/?(pre|prevoice|prethesis|pre-trade|mid|during|in-trade|post|after|post-trade|eod|eodvoice|eodbrief)(\s|$)/i.test(
+          lower
+        );
         if (
-          lower.startsWith('/') ||
-          lower.includes('buy') ||
-          lower.includes('sell') ||
-          lower.includes('close') ||
-          lower.includes('flatten') ||
-          lower.includes('lock') ||
-          lower.includes('trail') ||
-          lower.includes('limit') ||
-          lower.includes('pyramid')
+          !isVoicePhaseCommandCaption &&
+          (lower.startsWith('/') ||
+            lower.includes('buy') ||
+            lower.includes('sell') ||
+            lower.includes('close') ||
+            lower.includes('flatten') ||
+            lower.includes('lock') ||
+            lower.includes('trail') ||
+            lower.includes('limit') ||
+            lower.includes('pyramid'))
         ) {
           await this.handleTextMessage({ ...msg, text: voiceText }, knownBotToken);
         }
@@ -4074,7 +4110,8 @@ export class TelegramAlertService {
 
       const isEodBriefIntent = isReplyToEodPrompt || isArmedEod || isCaptionEod;
 
-      // 2a. Check Pre-Trade Voice Thesis Intent (Before-Trade recording that auto-attaches to next trade)
+      // 2a. Check Pre-Trade / In-Trade / Post-Trade Voice Phase Intent
+      // Note: allow armed /pre even when swipe-replying to a specific open trade card so traders can target a particular open trade!
       const isReplyToPrePrompt = /Pre-Trade Voice Thesis Armed/i.test(replyText);
       const pendingPre = this.pendingPreTradeVoiceByChatId.get(String(chatId));
       const isMemArmedPre = Boolean(pendingPre && pendingPre.expiresAt > Date.now());
@@ -4082,14 +4119,40 @@ export class TelegramAlertService {
         ? new Date(user.aiSettings.preTradeVoiceArmedUntil).getTime()
         : 0;
       const isDbArmedPre = Number.isFinite(dbPreArmedUntil) && dbPreArmedUntil > Date.now();
-      const isArmedPre = !isEodBriefIntent && !replyHasTradeRef && (isMemArmedPre || isDbArmedPre);
+      const isArmedPre = !isEodBriefIntent && (isMemArmedPre || isDbArmedPre);
       const isCaptionPre =
         !isEodBriefIntent &&
         (captionLower === 'pre' ||
+          captionLower === 'before' ||
           captionLower.startsWith('/pre') ||
           captionLower.includes('#pre') ||
           captionLower.includes('pre-trade') ||
           captionLower.includes('before trade'));
+      const isCaptionMid =
+        !isEodBriefIntent &&
+        !isCaptionPre &&
+        (captionLower === 'mid' ||
+          captionLower === 'during' ||
+          captionLower.startsWith('/mid') ||
+          captionLower.startsWith('/during') ||
+          captionLower.includes('#mid') ||
+          captionLower.includes('#during') ||
+          captionLower.includes('in-trade') ||
+          captionLower.includes('mid-trade'));
+      const isCaptionPost =
+        !isEodBriefIntent &&
+        !isCaptionPre &&
+        !isCaptionMid &&
+        (captionLower === 'post' ||
+          captionLower === 'after' ||
+          captionLower === 'end' ||
+          captionLower.startsWith('/post') ||
+          captionLower.startsWith('/after') ||
+          captionLower.includes('#post') ||
+          captionLower.includes('#after') ||
+          captionLower.includes('post-trade') ||
+          captionLower.includes('after trade'));
+
       const isPreTradeIntent = !isEodBriefIntent && (isReplyToPrePrompt || isArmedPre || isCaptionPre);
       let preTradeSymbol: string | undefined = undefined;
       if (isPreTradeIntent) {
@@ -4113,11 +4176,11 @@ export class TelegramAlertService {
           new Date().toISOString().slice(0, 10);
       }
 
-      // 2b. Resolve Target Trade (SKIPPED when recording an End-of-Day Closing Brief or armed Pre-Trade Thesis)
+      // 2b. Resolve Target Trade (SKIPPED for End-of-Day Closing Briefs)
       let targetTrade: any = null;
 
-      if (!isEodBriefIntent && !isPreTradeIntent) {
-        // Method A: Check if this voice note is a direct reply to a trade alert
+      if (!isEodBriefIntent) {
+        // Method A: Check if this voice note is a direct reply to a trade alert (works for PRE_TRADE, IN_TRADE, POST_TRADE)
         if (replyMsg) {
           // Inspect inline button callback_data: x:<tradeId>:<action>
           const inlineKeyboard = replyMsg.reply_markup?.inline_keyboard || [];
@@ -4136,7 +4199,7 @@ export class TelegramAlertService {
             if (targetTrade) break;
           }
 
-          // If not in buttons, check reply text for 24-character ObjectId or symbol
+          // If not in buttons, check reply text for 24-character ObjectId
           if (!targetTrade && replyMsg.text) {
             const matchId = replyMsg.text.match(/[0-9a-fA-F]{24}/);
             if (matchId && matchId[0]) {
@@ -4145,24 +4208,49 @@ export class TelegramAlertService {
           }
         }
 
-        // Method B: If not a reply, look for currently active OPEN trade
-        if (!targetTrade) {
-          targetTrade = await Trade.findOne({ userId: user._id, status: 'OPEN' }).sort({ entryTime: -1 });
-        }
+        if (isPreTradeIntent) {
+          // For /pre while already in an OPEN trade:
+          // - If a specific symbol was requested (e.g. /pre XAUUSD), attach ONLY if an OPEN trade matches that symbol (otherwise queue for upcoming trade).
+          // - If no symbol was requested (plain /pre), attach directly to the currently OPEN trade if one exists (otherwise queue for next trade).
+          if (!targetTrade) {
+            const openTrades = await Trade.find({ userId: user._id, status: 'OPEN' })
+              .sort({ entryTime: -1 })
+              .limit(10);
+            if (preTradeSymbol) {
+              const normTarget = preTradeSymbol.replace(/[^A-Z0-9]/g, '');
+              targetTrade =
+                openTrades.find((t: any) => {
+                  const s1 = String(t.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                  const s2 = String(t.underlying || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                  return (
+                    (s1 && (s1 === normTarget || s1.includes(normTarget) || normTarget.includes(s1))) ||
+                    (s2 && (s2 === normTarget || s2.includes(normTarget) || normTarget.includes(s2)))
+                  );
+                }) || null;
+            } else if (openTrades.length > 0) {
+              targetTrade = openTrades[0];
+            }
+          }
+        } else {
+          // Method B: If not a reply, look for currently active OPEN trade
+          if (!targetTrade) {
+            targetTrade = await Trade.findOne({ userId: user._id, status: 'OPEN' }).sort({ entryTime: -1 });
+          }
 
-        // Method C: If no OPEN trade, look for trade closed within last 4 hours
-        if (!targetTrade) {
-          const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
-          targetTrade = await Trade.findOne({
-            userId: user._id,
-            status: 'CLOSED',
-            exitTime: { $gte: fourHoursAgo },
-          }).sort({ exitTime: -1 });
-        }
+          // Method C: If no OPEN trade, look for trade closed within last 4 hours
+          if (!targetTrade) {
+            const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
+            targetTrade = await Trade.findOne({
+              userId: user._id,
+              status: 'CLOSED',
+              exitTime: { $gte: fourHoursAgo },
+            }).sort({ exitTime: -1 });
+          }
 
-        // Method D: Fallback to the latest trade overall
-        if (!targetTrade) {
-          targetTrade = await Trade.findOne({ userId: user._id }).sort({ exitTime: -1, entryTime: -1 });
+          // Method D: Fallback to the latest trade overall
+          if (!targetTrade) {
+            targetTrade = await Trade.findOne({ userId: user._id }).sort({ exitTime: -1, entryTime: -1 });
+          }
         }
       }
 
@@ -4201,6 +4289,20 @@ export class TelegramAlertService {
       const duration = voice.duration || 0;
       const durationText = duration > 0 ? `${duration}s` : 'Audio';
 
+      const resolvedPhase = isEodBriefIntent
+        ? 'EOD_BRIEF'
+        : isPreTradeIntent
+        ? 'PRE_TRADE'
+        : isCaptionMid
+        ? 'IN_TRADE'
+        : isCaptionPost
+        ? 'POST_TRADE'
+        : targetTrade
+        ? targetTrade.status === 'OPEN'
+          ? 'IN_TRADE'
+          : 'POST_TRADE'
+        : 'DAILY';
+
       const createdVoiceNote = await VoiceNoteService.createVoiceNote({
         userId: user._id,
         audioBuffer,
@@ -4208,29 +4310,25 @@ export class TelegramAlertService {
         originalName: `${isEodBriefIntent ? 'eod-voice-brief' : isPreTradeIntent ? 'pre-trade-voice' : 'voice-reflection'}-${Date.now()}${ext}`,
         durationSeconds: duration,
         source: 'TELEGRAM',
-        recordedPhase: isEodBriefIntent
-          ? 'EOD_BRIEF'
-          : isPreTradeIntent
-          ? 'PRE_TRADE'
-          : targetTrade
-          ? targetTrade.status === 'OPEN'
-            ? 'IN_TRADE'
-            : 'POST_TRADE'
-          : 'DAILY',
-        tradeId: isEodBriefIntent || isPreTradeIntent ? undefined : targetTrade?._id,
-        accountId: isEodBriefIntent || isPreTradeIntent ? undefined : targetTrade?.accountId,
+        recordedPhase: resolvedPhase,
+        tradeId: isEodBriefIntent ? undefined : targetTrade?._id,
+        accountId: isEodBriefIntent ? undefined : targetTrade?.accountId,
         journalDate: eodDateStr,
         title: isPreTradeIntent
-          ? preTradeSymbol
+          ? targetTrade
+            ? `Before Trade — ${targetTrade.symbol}`
+            : preTradeSymbol
             ? `Pre-Trade Thesis — ${preTradeSymbol}`
             : 'Pre-Trade Thesis'
           : undefined,
         tags: isPreTradeIntent
-          ? preTradeSymbol
+          ? targetTrade
+            ? ['PRE_TRADE']
+            : preTradeSymbol
             ? ['PRE_TRADE', `PRE_SYMBOL:${preTradeSymbol}`]
             : ['PRE_TRADE']
           : undefined,
-        caption: isCaptionEod || isCaptionPre ? undefined : msg.caption,
+        caption: isCaptionEod || isCaptionPre || isCaptionMid || isCaptionPost ? undefined : msg.caption,
       });
 
       // Disarm EOD capture mode only AFTER the EOD voice brief is durably saved
@@ -4306,7 +4404,7 @@ export class TelegramAlertService {
         ];
 
         await this.sendMessage(botToken, chatId, replyHtml, buttons);
-      } else if (isPreTradeIntent) {
+      } else if (isPreTradeIntent && !targetTrade) {
         const symLine = preTradeSymbol ? `📌 <b>Target Symbol:</b> <code>${preTradeSymbol}</code>\n` : '';
         const replyHtml =
           `🎯 <b>Pre-Trade Voice Thesis Saved!</b>\n` +

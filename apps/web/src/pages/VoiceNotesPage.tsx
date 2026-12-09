@@ -32,7 +32,10 @@ import PsychologyRounded from '@mui/icons-material/PsychologyRounded';
 import GraphicEqRounded from '@mui/icons-material/GraphicEqRounded';
 import LinkRounded from '@mui/icons-material/LinkRounded';
 import NightsStayRounded from '@mui/icons-material/NightsStayRounded';
-import type { IVoiceNote } from '@tradevault/shared';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
+import AddTaskRounded from '@mui/icons-material/AddTaskRounded';
+import CloseRounded from '@mui/icons-material/CloseRounded';
+import type { IVoiceNote, IVoiceDigestSummary, IVoiceSuggestedRule } from '@tradevault/shared';
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
 import { useAccountScope, useAccountCapabilities } from '../context/AccountScopeContext.js';
@@ -79,6 +82,52 @@ export function VoiceNotesPage() {
   const [relinkTarget, setRelinkTarget] = useState<IVoiceNote | null>(null);
   const [relinkTradeId, setRelinkTradeId] = useState<string>('');
   const [isRelinking, setIsRelinking] = useState(false);
+
+  // AI Voice Digest state (Feature #3)
+  const [digest, setDigest] = useState<IVoiceDigestSummary | null>(null);
+  const [isSummarizingDigest, setIsSummarizingDigest] = useState(false);
+  const [promotedRuleLabels, setPromotedRuleLabels] = useState<Record<string, boolean>>({});
+
+  const handleSummarizeVoiceScripts = async () => {
+    if (isSummarizingDigest) return;
+    setIsSummarizingDigest(true);
+    try {
+      const res = await api.voiceNotes.summarize({
+        mode: 'VOICE_DIGEST',
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        accountId: selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined,
+        phase: eodOnly ? 'EOD_BRIEF' : phaseFilter || undefined,
+        emotion: emotionFilter || undefined,
+        search: search.trim() || undefined,
+      });
+      setDigest(res as IVoiceDigestSummary);
+      toast.success('✨ Voice Vault AI Digest generated!');
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to summarize voice scripts.');
+    } finally {
+      setIsSummarizingDigest(false);
+    }
+  };
+
+  const handlePromoteRule = async (rule: IVoiceSuggestedRule) => {
+    try {
+      const res = await api.voiceNotes.promoteRule({
+        label: rule.label,
+        category: rule.category,
+        required: true,
+      });
+      setPromotedRuleLabels((prev) => ({ ...prev, [rule.label]: true }));
+      if (res.duplicate) {
+        toast.info('Rule is already in your Pre-Trade Checklist.');
+      } else {
+        toast.success('✅ Added rule to your Pre-Trade Checklist!');
+      }
+      queryClient.invalidateQueries({ queryKey: ['pre-trade-checklist'] });
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add rule to Pre-Trade Checklist.');
+    }
+  };
 
   const listParams = useMemo(
     () => ({
@@ -268,6 +317,22 @@ export function VoiceNotesPage() {
 
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
           <Button
+            variant="contained"
+            startIcon={isSummarizingDigest ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeRounded />}
+            onClick={handleSummarizeVoiceScripts}
+            disabled={isSummarizingDigest || voiceNotes.length === 0}
+            sx={{
+              borderRadius: 2,
+              fontWeight: 800,
+              textTransform: 'none',
+              background: 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)',
+              color: '#fff',
+              '&:hover': { background: 'linear-gradient(135deg, #6d28d9 0%, #4338ca 100%)' },
+            }}
+          >
+            {isSummarizingDigest ? 'Summarizing...' : 'Summarize Voice Scripts'}
+          </Button>
+          <Button
             variant={reelIndex !== null ? 'contained' : 'outlined'}
             color={reelIndex !== null ? 'secondary' : 'inherit'}
             startIcon={reelIndex !== null ? <StopCircleOutlined /> : <PlayCircleOutlineRounded />}
@@ -350,6 +415,155 @@ export function VoiceNotesPage() {
           }}
         />
       </Box>
+
+      {/* AI Voice Vault Digest Panel (Feature #3 & #7) */}
+      {digest && (
+        <Card
+          variant="outlined"
+          sx={{
+            mb: 2.5,
+            borderRadius: 2.5,
+            borderColor: alpha('#8b5cf6', 0.45),
+            background: isDark
+              ? 'linear-gradient(135deg, rgba(76, 29, 149, 0.2) 0%, rgba(15, 23, 42, 0.92) 100%)'
+              : 'linear-gradient(135deg, rgba(245, 243, 255, 0.95) 0%, rgba(238, 242, 255, 0.85) 100%)',
+          }}
+        >
+          <CardContent sx={{ p: 2.25 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                <AutoAwesomeRounded sx={{ fontSize: 20, color: '#a855f7' }} />
+                <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                  AI Voice Vault Digest
+                </Typography>
+                <Chip
+                  size="small"
+                  label={`${digest.voiceCount} Script${digest.voiceCount === 1 ? '' : 's'} Analyzed`}
+                  sx={{ fontWeight: 700, fontSize: '0.7rem', bgcolor: alpha('#a855f7', 0.16), color: isDark ? '#e9d5ff' : '#6b21a8' }}
+                />
+                <Chip
+                  size="small"
+                  label={digest.isAiGenerated ? digest.modelUsed || 'AI Synthesis' : 'Quant Synthesis'}
+                  sx={{ fontWeight: 700, fontSize: '0.68rem', bgcolor: alpha('#10b981', 0.14), color: isDark ? '#6ee7b7' : '#047857' }}
+                />
+              </Box>
+              <Button
+                size="small"
+                color="inherit"
+                startIcon={<CloseRounded sx={{ fontSize: 16 }} />}
+                onClick={() => setDigest(null)}
+                sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.75rem' }}
+              >
+                Dismiss
+              </Button>
+            </Box>
+
+            <Typography variant="body2" sx={{ lineHeight: 1.6, mb: 2, fontWeight: 500 }}>
+              {digest.executiveSummary}
+            </Typography>
+
+            <Grid container spacing={2}>
+              {digest.recurringThemes.length > 0 && (
+                <Grid size={{ xs: 12, md: 6 }}>
+                  <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', display: 'block', mb: 0.75, textTransform: 'uppercase' }}>
+                    Recurring Themes &amp; Quotes
+                  </Typography>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    {digest.recurringThemes.map((t, i) => (
+                      <Box
+                        key={i}
+                        sx={{
+                          p: 1.25,
+                          borderRadius: 1.75,
+                          border: `1px solid ${alpha('#a855f7', 0.25)}`,
+                          bgcolor: isDark ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.75)',
+                        }}
+                      >
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.35 }}>
+                          <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                            {t.theme}
+                          </Typography>
+                          <Chip size="small" label={`${t.count}x`} sx={{ height: 18, fontSize: '0.65rem', fontWeight: 800 }} />
+                        </Box>
+                        {t.quote && (
+                          <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic', display: 'block' }}>
+                            &ldquo;{t.quote}&rdquo;
+                          </Typography>
+                        )}
+                      </Box>
+                    ))}
+                  </Box>
+                </Grid>
+              )}
+
+              <Grid size={{ xs: 12, md: 6 }}>
+                {digest.goldenLessons.length > 0 && (
+                  <Box sx={{ mb: 1.75 }}>
+                    <Typography variant="caption" sx={{ fontWeight: 800, color: '#f59e0b', display: 'block', mb: 0.75, textTransform: 'uppercase' }}>
+                      Golden Lessons Distilled
+                    </Typography>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6 }}>
+                      {digest.goldenLessons.map((lesson, i) => (
+                        <Typography key={i} variant="caption" sx={{ display: 'block', lineHeight: 1.45 }}>
+                          • {lesson}
+                        </Typography>
+                      ))}
+                    </Box>
+                  </Box>
+                )}
+
+                {digest.actionableRules.length > 0 && (
+                  <Box>
+                    <Typography variant="caption" sx={{ fontWeight: 800, color: '#10b981', display: 'block', mb: 0.75, textTransform: 'uppercase' }}>
+                      Promote to Pre-Trade Checklist
+                    </Typography>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      {digest.actionableRules.map((rule, i) => {
+                        const added = Boolean(promotedRuleLabels[rule.label]);
+                        return (
+                          <Box
+                            key={i}
+                            sx={{
+                              p: 1,
+                              borderRadius: 1.5,
+                              border: `1px solid ${alpha('#10b981', 0.3)}`,
+                              bgcolor: isDark ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.06)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 1,
+                            }}
+                          >
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
+                                {rule.label}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.67rem' }}>
+                                {rule.category}{rule.reason ? ` · ${rule.reason}` : ''}
+                              </Typography>
+                            </Box>
+                            <Button
+                              size="small"
+                              variant={added ? 'outlined' : 'contained'}
+                              color="success"
+                              disabled={added}
+                              startIcon={<AddTaskRounded sx={{ fontSize: 14 }} />}
+                              onClick={() => handlePromoteRule(rule)}
+                              sx={{ flexShrink: 0, textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.35 }}
+                            >
+                              {added ? 'Added' : '+ Checklist'}
+                            </Button>
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  </Box>
+                )}
+              </Grid>
+            </Grid>
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI Summary Strip */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>

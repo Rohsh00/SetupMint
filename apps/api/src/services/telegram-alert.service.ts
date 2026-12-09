@@ -4406,13 +4406,17 @@ export class TelegramAlertService {
         await this.sendMessage(botToken, chatId, replyHtml, buttons);
       } else if (isPreTradeIntent && !targetTrade) {
         const symLine = preTradeSymbol ? `📌 <b>Target Symbol:</b> <code>${preTradeSymbol}</code>\n` : '';
+        const mindsetWarningHtml = createdVoiceNote.mindsetWarning
+          ? `\n⚠️ <b>Pre-Entry Mindset Check:</b>\n<i>${createdVoiceNote.mindsetWarning}</i>\n`
+          : '';
         const replyHtml =
           `🎯 <b>Pre-Trade Voice Thesis Saved!</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
           symLine +
           `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
-          `🧠 <b>Pre-Trade Mindset:</b> <code>${emotionalState}</code>\n\n` +
-          `📝 <b>Transcribed Thesis:</b>\n` +
+          `🧠 <b>Pre-Trade Mindset:</b> <code>${emotionalState}</code>\n` +
+          mindsetWarningHtml +
+          `\n📝 <b>Transcribed Thesis:</b>\n` +
           `<i>"${transcription}"</i>\n` +
           retryNote +
           `\n` +
@@ -4435,6 +4439,9 @@ export class TelegramAlertService {
             : createdVoiceNote.recordedPhase === 'PRE_TRADE'
             ? '🎯 Before Trade (Pre-Trade)'
             : '✅ After Trade (Post-Trade)';
+        const mindsetWarningHtml = createdVoiceNote.mindsetWarning
+          ? `\n⚠️ <b>Pre-Entry Mindset Check:</b>\n<i>${createdVoiceNote.mindsetWarning}</i>\n`
+          : '';
 
         const replyHtml =
           `🎙️ <b>AI Voice Reflection Attached to Trade!</b>\n` +
@@ -4442,8 +4449,9 @@ export class TelegramAlertService {
           `📌 <b>Trade:</b> ${targetTrade.symbol} (${targetTrade.direction}${pnlStr})\n` +
           `🧭 <b>Stage:</b> ${phaseTag}\n` +
           `⏱️ <b>Duration:</b> ${durationText} • <b>Discipline:</b> ${stars}\n` +
-          `🧠 <b>Emotional State:</b> <code>${emotionalState}</code>\n\n` +
-          `📝 <b>Transcribed Reflection:</b>\n` +
+          `🧠 <b>Emotional State:</b> <code>${emotionalState}</code>\n` +
+          mindsetWarningHtml +
+          `\n📝 <b>Transcribed Reflection:</b>\n` +
           `<i>"${transcription}"</i>\n` +
           retryNote +
           `\n` +

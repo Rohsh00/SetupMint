@@ -15,6 +15,7 @@ import { config } from '../config.js';
 import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
+import { AiVoiceSynthesisService } from './ai-voice-synthesis.service.js';
 
 interface ISessionAnalysisInput {
   date: string;
@@ -26,6 +27,8 @@ interface ISessionAnalysisInput {
   };
   journalNotes?: string;
   emotionalState?: string;
+  scopeKey?: string;
+  voiceContextText?: string;
 }
 
 export class AiCoachService {
@@ -67,13 +70,14 @@ export class AiCoachService {
     // 3. Load user settings
     const user = await User.findById(userId).lean();
 
-    // 4. Generate Debrief
+    // 4. Generate Debrief (including spoken voice scripts from this date)
     const debrief = await this.generateDebrief({
       date,
       trades,
       userRiskSettings: user?.riskSettings,
       journalNotes: undefined,
       emotionalState: undefined,
+      scopeKey,
       user,
     });
 
@@ -101,11 +105,33 @@ export class AiCoachService {
    * enhanced with Google Gemini Flash LLM if an API key is available.
    */
   static async generateDebrief(input: ISessionAnalysisInput & { user?: any }): Promise<IAiCoachDebrief> {
-    const { date, trades, userRiskSettings, user } = input;
+    const { date, trades, userRiskSettings, user, scopeKey } = input;
     const userId = user?._id || user?.id;
+
+    // Fetch voice transcripts recorded on this date so Coach debriefs reflect why trades were taken/managed
+    let voiceContextText = input.voiceContextText || '';
+    let voiceCount = 0;
+    if (!voiceContextText && userId) {
+      try {
+        const vCtx = await AiVoiceSynthesisService.buildVoiceContextForRange({
+          userId: String(userId),
+          startDate: date,
+          endDate: date,
+          accountId: scopeKey && scopeKey !== 'ALL' ? scopeKey : undefined,
+          limit: 20,
+        });
+        voiceContextText = vCtx.promptText;
+        voiceCount = vCtx.count;
+      } catch {
+        // Non-fatal: continue with quant metrics
+      }
+    }
 
     // Run Deterministic Quantitative Analysis
     const quantAnalysis = this.analyzeQuantitativeMetrics(date, trades, userRiskSettings);
+    if (voiceCount > 0 && quantAnalysis.strengths.length < 3) {
+      quantAnalysis.strengths.push(`Logged ${voiceCount} voice reflection${voiceCount === 1 ? '' : 's'} capturing live session psychology.`);
+    }
 
     // Check for Gemini API key
     const { apiKey: geminiApiKey } = resolveUserGeminiApiKey(user);
@@ -117,7 +143,7 @@ export class AiCoachService {
 
     // Call Gemini API free tier
     try {
-      const llmDebrief = await this.callGeminiSynthesis(geminiApiKey, quantAnalysis, trades, userId);
+      const llmDebrief = await this.callGeminiSynthesis(geminiApiKey, quantAnalysis, trades, userId, voiceContextText);
       if (llmDebrief) {
         return llmDebrief;
       }
@@ -315,7 +341,8 @@ export class AiCoachService {
     apiKey: string,
     quant: IAiCoachDebrief,
     trades: any[],
-    userId?: string | mongoose.Types.ObjectId
+    userId?: string | mongoose.Types.ObjectId,
+    voiceContextText?: string
   ): Promise<IAiCoachDebrief | null> {
     const tradeTelemetry = trades.map((t, idx) => ({
       index: idx + 1,
@@ -328,7 +355,7 @@ export class AiCoachService {
     }));
 
     const systemPrompt = `You are the SetupMint Institutional AI Trading Coach, a seasoned quantitative risk manager and trading psychologist (inspired by Mark Douglas and Jared Tendler).
-Your task is to analyze the day's quantitative trading telemetry and generate a sharp, objective post-session debrief.
+Your task is to analyze the day's quantitative trading telemetry AND the trader's own spoken voice reflections (if provided) to generate a sharp, objective post-session debrief. When voice transcripts are provided, directly reference what the trader said about their entries, emotions, or exits.
 
 Return ONLY a valid JSON object matching this schema:
 {
@@ -349,6 +376,7 @@ Return ONLY a valid JSON object matching this schema:
         observedLeaks: quant.leaks,
       },
       trades: tradeTelemetry,
+      spokenVoiceReflections: voiceContextText || 'None recorded today.',
     });
 
     // Candidate models in preference order

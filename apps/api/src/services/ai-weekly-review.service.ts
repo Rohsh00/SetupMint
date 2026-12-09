@@ -19,6 +19,7 @@ import { config } from '../config.js';
 import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
+import { AiVoiceSynthesisService } from './ai-voice-synthesis.service.js';
 
 export class AiWeeklyReviewService {
   static async getOrGenerateWeeklySummary(params: {
@@ -47,12 +48,19 @@ export class AiWeeklyReviewService {
       tradeFilter.accountId = accountId;
     }
 
-    const [trades, dailyJournals] = await Promise.all([
+    const [trades, dailyJournals, voiceCtx] = await Promise.all([
       Trade.find(tradeFilter).sort({ entryTime: 1 }).lean(),
       DailyJournal.find({
         userId: uId,
         date: { $gte: range.startDate, $lte: range.endDate },
       }).lean(),
+      AiVoiceSynthesisService.buildVoiceContextForRange({
+        userId: uId.toString(),
+        startDate: range.startDate,
+        endDate: range.endDate,
+        accountId,
+        limit: 35,
+      }).catch(() => ({ count: 0, notes: [], promptText: '', byCurrency: {} })),
     ]);
 
     // 3. Compute Weekly Performance Metrics
@@ -109,6 +117,8 @@ export class AiWeeklyReviewService {
       avgDiscipline,
       dailyJournalsCount: dailyJournals.length,
       mostFrequentMistake,
+      voiceCount: voiceCtx.count,
+      voiceLessons: voiceCtx.notes.map((n) => n.lessonsLearned).filter((l): l is string => Boolean(l)),
     });
 
     // 5. Try Gemini Flash if Key is Configured (BYOK for public users)
@@ -125,6 +135,8 @@ export class AiWeeklyReviewService {
           trades,
           dailyJournals,
           mostFrequentMistake,
+          voiceContextText: voiceCtx.promptText,
+          voiceCount: voiceCtx.count,
         });
 
         if (geminiResult) {
@@ -147,6 +159,8 @@ export class AiWeeklyReviewService {
     avgDiscipline: number;
     dailyJournalsCount: number;
     mostFrequentMistake?: string;
+    voiceCount?: number;
+    voiceLessons?: string[];
   }): IAiWeeklySummary {
     let weeklyGrade: 'A+' | 'A' | 'B' | 'C' | 'D' | 'F' = 'B';
 
@@ -166,9 +180,14 @@ export class AiWeeklyReviewService {
       weeklyGrade = 'F';
     }
 
+    const voiceSuffix =
+      params.voiceCount && params.voiceCount > 0
+        ? ` Synthesized with ${params.voiceCount} spoken voice reflection${params.voiceCount === 1 ? '' : 's'}.`
+        : '';
+
     const executiveSummary = params.totalTrades === 0
-      ? `No closed trades recorded in week ${params.week}. Capital was 100% protected.`
-      : `Week ${params.week} concluded with ${params.totalTrades} closed trades, generating a Net P&L of ${params.netPnL >= 0 ? '+' : ''}${params.netPnL.toFixed(2)} (${params.winRate}% win rate, ${params.profitFactor} Profit Factor). Average discipline rating across logged sessions was ${params.avgDiscipline}/5.`;
+      ? `No closed trades recorded in week ${params.week}. Capital was 100% protected.${voiceSuffix}`
+      : `Week ${params.week} concluded with ${params.totalTrades} closed trades, generating a Net P&L of ${params.netPnL >= 0 ? '+' : ''}${params.netPnL.toFixed(2)} (${params.winRate}% win rate, ${params.profitFactor} Profit Factor). Average discipline rating across logged sessions was ${params.avgDiscipline}/5.${voiceSuffix}`;
 
     const capitalDisciplineReview = params.avgDiscipline >= 4
       ? 'Exemplary risk containment. Stop losses were respected and sizing remained consistent across sessions.'
@@ -184,7 +203,9 @@ export class AiWeeklyReviewService {
 
     const recommendedFocusRule = params.mostFrequentMistake
       ? `Zero tolerance for "${params.mostFrequentMistake}" next week. Write it on your desk before Monday's open.`
-      : 'Hold winning trades to planned technical target; avoid early premature exits at 0.5R.';
+      : params.voiceLessons && params.voiceLessons.length > 0
+        ? params.voiceLessons[0]
+        : 'Hold winning trades to planned technical target; avoid early premature exits at 0.5R.';
 
     const coachingAdvice = 'The edge is not in predicting the next candle, but in executing your mathematical plan with complete emotional neutrality. Review your winning trades to reinforce good habits.';
 
@@ -212,12 +233,14 @@ export class AiWeeklyReviewService {
     trades: any[];
     dailyJournals: any[];
     mostFrequentMistake?: string;
+    voiceContextText?: string;
+    voiceCount?: number;
   }): Promise<IAiWeeklySummary | null> {
     const { apiKey, userId, preferredModel, week, quant } = params;
 
     const systemPrompt = `You are SetupMint's Chief Hedge Fund Risk Officer & Trader Performance Director.
 Generate an institutional end-of-week executive performance review for an active discretionary trader.
-Grade the week rigorously based on capital discipline, emotional control, and edge execution.
+Grade the week rigorously based on capital discipline, emotional control, edge execution, AND the trader's spoken voice reflections from this week (when provided). Weave recurring themes and spoken lessons from their voice notes directly into the executive summary, biggest leak, and next-week focus rule.
 Respond strictly in valid JSON matching this schema:
 {
   "weeklyGrade": "A+" | "A" | "B" | "C" | "D" | "F",
@@ -235,6 +258,8 @@ Respond strictly in valid JSON matching this schema:
       quantBaseline: quant,
       mostFrequentMistake: params.mostFrequentMistake,
       dailyJournalsCount: params.dailyJournals.length,
+      voiceNotesCount: params.voiceCount || 0,
+      spokenVoiceReflections: params.voiceContextText || 'None recorded this week.',
     });
 
     const candidateModels = [

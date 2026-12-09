@@ -3,8 +3,9 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { AccountScopeService, resolveAccountContext } from '../services/account-scope.service.js';
 import { VoiceNoteService } from '../services/voice-note.service.js';
+import { AiVoiceSynthesisService } from '../services/ai-voice-synthesis.service.js';
 import { config } from '../config.js';
-import type { VoiceNotePhase, VoiceNoteSource } from '@tradevault/shared';
+import type { VoiceNotePhase, VoiceNoteSource, VoiceSynthesisMode } from '@tradevault/shared';
 
 const ALLOWED_AUDIO_MIMES = [
   'audio/webm',
@@ -202,6 +203,93 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       success: true,
       data: created,
     });
+  });
+
+  // POST /api/v1/voice-notes/summarize — AI synthesis across Daily Journal, Voice Vault Digest, or 3-Stage Trade Story
+  app.post('/summarize', async (req: any, reply) => {
+    const body = req.body || {};
+    const mode = String(body.mode || 'VOICE_DIGEST').toUpperCase() as VoiceSynthesisMode;
+
+    try {
+      if (mode === 'DAILY_JOURNAL') {
+        const date = String(body.date || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          return reply.status(400).send({
+            success: false,
+            error: { code: 'INVALID_DATE', message: 'Valid YYYY-MM-DD date is required for DAILY_JOURNAL synthesis.' },
+          });
+        }
+        const data = await AiVoiceSynthesisService.synthesizeDailyJournal({
+          userId: req.user!.id,
+          date,
+          accountId: body.accountId || undefined,
+          applyToJournal: Boolean(body.applyToJournal),
+        });
+        return reply.send({ success: true, mode, data });
+      }
+
+      if (mode === 'TRADE_STORY') {
+        const tradeId = String(body.tradeId || '').trim();
+        if (!tradeId) {
+          return reply.status(400).send({
+            success: false,
+            error: { code: 'INVALID_TRADE_ID', message: 'tradeId is required for TRADE_STORY synthesis.' },
+          });
+        }
+        const data = await AiVoiceSynthesisService.synthesizeTradeStory({
+          userId: req.user!.id,
+          tradeId,
+          applyToTrade: Boolean(body.applyToTrade),
+        });
+        return reply.send({ success: true, mode, data });
+      }
+
+      // Default: VOICE_DIGEST
+      const data = await AiVoiceSynthesisService.synthesizeVoiceDigest({
+        userId: req.user!.id,
+        startDate: body.startDate || undefined,
+        endDate: body.endDate || undefined,
+        accountId: body.accountId || undefined,
+        symbol: body.symbol || undefined,
+        phase: body.phase || undefined,
+        emotion: body.emotion || undefined,
+        search: body.search || undefined,
+        limit: body.limit ? Number(body.limit) : undefined,
+      });
+      return reply.send({ success: true, mode: 'VOICE_DIGEST', data });
+    } catch (err: any) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'VOICE_SYNTHESIS_ERROR', message: err?.message || 'Unable to synthesize voice notes.' },
+      });
+    }
+  });
+
+  // POST /api/v1/voice-notes/promote-rule — Promote an AI-extracted rule to User Pre-Trade Checklist
+  app.post('/promote-rule', async (req: any, reply) => {
+    const body = req.body || {};
+    const label = typeof body.label === 'string' ? body.label.trim() : '';
+    if (label.length < 4) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'INVALID_RULE', message: 'Rule label must be at least 4 characters.' },
+      });
+    }
+
+    try {
+      const data = await AiVoiceSynthesisService.promoteRuleToPreTradeChecklist({
+        userId: req.user!.id,
+        label,
+        category: body.category,
+        required: body.required,
+      });
+      return reply.send({ success: true, data });
+    } catch (err: any) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'PROMOTE_RULE_ERROR', message: err?.message || 'Failed to add checklist rule.' },
+      });
+    }
   });
 
   // PATCH /api/v1/voice-notes/:id — Edit transcript, title, lesson, pin, emotion, or re-link Trade

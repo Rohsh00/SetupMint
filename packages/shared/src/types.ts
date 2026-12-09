@@ -1190,9 +1190,111 @@ export interface IVoiceNote {
   tags: string[];
   journalDate: string;
   eodSummary?: IVoiceNoteEodDaySummary | null;
+  mindsetWarning?: string;
   modelUsed?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type VoiceSynthesisMode = 'DAILY_JOURNAL' | 'VOICE_DIGEST' | 'TRADE_STORY';
+export type ChecklistRuleCategory = 'STRUCTURE' | 'RISK' | 'PSYCHOLOGY' | 'EXECUTION';
+
+export interface IVoiceSuggestedRule {
+  label: string;
+  category: ChecklistRuleCategory;
+  reason?: string;
+}
+
+export interface IVoiceDigestTheme {
+  theme: string;
+  count: number;
+  quote?: string;
+}
+
+export interface IVoiceDigestSummary {
+  executiveSummary: string;
+  voiceCount: number;
+  dateRange?: { startDate?: string; endDate?: string };
+  byCurrency?: Record<string, number>;
+  dominantEmotions: Array<{ emotion: string; count: number }>;
+  recurringThemes: IVoiceDigestTheme[];
+  topMistakes: Array<{ mistake: string; count: number }>;
+  goldenLessons: string[];
+  actionableRules: IVoiceSuggestedRule[];
+  isAiGenerated: boolean;
+  modelUsed?: string;
+  generatedAt: string;
+}
+
+export interface IDailyVoiceJournalSynthesis {
+  date: string;
+  voiceCount: number;
+  tradesCount: number;
+  byCurrency: Record<string, number>;
+  sessionStory: string;
+  emotionalArc: string;
+  whatWorked: string[];
+  whatLeaked: string[];
+  marketConditions: string;
+  marketBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  recommendedEmotion: string;
+  recommendedDisciplineRating: number;
+  lessonsLearned: string;
+  nextDayPlan: string;
+  mistakes: string[];
+  actionableRules: IVoiceSuggestedRule[];
+  appliedToJournal: boolean;
+  isAiGenerated: boolean;
+  modelUsed?: string;
+  generatedAt: string;
+}
+
+export interface ITradeVoiceStorySynthesis {
+  tradeId: string;
+  symbol: string;
+  voiceCount: number;
+  stagesCovered: VoiceNotePhase[];
+  planVsExecutionDrift: 'ALIGNED' | 'MINOR_DRIFT' | 'MAJOR_DRIFT';
+  driftExplanation: string;
+  emotionalJourney: {
+    before?: string;
+    during?: string;
+    after?: string;
+  };
+  storySummary: string;
+  suggestedEntryRationale?: string;
+  suggestedExitRationale?: string;
+  suggestedStopLossRationale?: string;
+  keyLesson: string;
+  actionableRules: IVoiceSuggestedRule[];
+  appliedToTrade: boolean;
+  isAiGenerated: boolean;
+  modelUsed?: string;
+  generatedAt: string;
+}
+
+export type JournalAiWriteAction = 'POLISH_ENGLISH' | 'EXPAND_BULLETS' | 'EXTRACT_RULE';
+
+export interface IJournalAiWriteResult {
+  action: JournalAiWriteAction;
+  originalText: string;
+  resultText: string;
+  extractedRule?: IVoiceSuggestedRule;
+  isAiGenerated: boolean;
+  modelUsed?: string;
+}
+
+export interface IPromoteChecklistRuleResult {
+  added: boolean;
+  duplicate: boolean;
+  rule: {
+    id: string;
+    label: string;
+    required: boolean;
+    category: ChecklistRuleCategory;
+    active: boolean;
+  };
+  totalRules: number;
 }
 
 export interface IVoiceNotesSummary {

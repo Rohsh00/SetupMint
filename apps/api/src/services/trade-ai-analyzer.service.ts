@@ -21,6 +21,7 @@ import { getStorage } from '../storage/index.js';
 import { detectHtfTrend4h, detectLtfSetup5m } from '@tradevault/financial-engine';
 import { PatternRecognitionService } from './pattern-recognition.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
+import { AiVoiceSynthesisService } from './ai-voice-synthesis.service.js';
 
 async function streamToBuffer(stream: Readable): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -205,8 +206,15 @@ export class TradeAiAnalyzerService {
     const chartImageBase64 = chartImages[0]?.base64 || null;
     const chartImageMime = chartImages[0]?.mime || null;
 
-    // 4. Fetch User's Active Playbook Strategies
-    const availableStrategies = await Strategy.find({ userId: uId, isActive: true }).lean();
+    // 4. Fetch User's Active Playbook Strategies & Linked 3-Stage Voice Notes
+    const [availableStrategies, tradeVoiceCtx] = await Promise.all([
+      Strategy.find({ userId: uId, isActive: true }).lean(),
+      AiVoiceSynthesisService.buildVoiceContextForTrade(uId.toString(), tId.toString()).catch(() => ({
+        count: 0,
+        notes: [],
+        promptText: '',
+      })),
+    ]);
 
     // 5. Build Deterministic Quant Analysis (Guaranteed 100% Free Fallback)
     const quantAnalysis = this.generateQuantAnalysis({
@@ -247,6 +255,7 @@ export class TradeAiAnalyzerService {
           chartImages,
           availableStrategies,
           preferredModel: user?.aiSettings?.model,
+          voiceContextStr: tradeVoiceCtx.promptText,
         });
 
         if (geminiResult) {
@@ -796,8 +805,9 @@ export class TradeAiAnalyzerService {
     chartImages?: Array<{ base64: string; mime: string; filename?: string }>;
     availableStrategies?: any[];
     preferredModel?: string;
+    voiceContextStr?: string;
   }): Promise<ITradeAiAnalysis | null> {
-    const { apiKey, userId, trade, quant, candleContextStr, chartImageBase64, chartImageMime, chartImages, availableStrategies, preferredModel } = params;
+    const { apiKey, userId, trade, quant, candleContextStr, chartImageBase64, chartImageMime, chartImages, availableStrategies, preferredModel, voiceContextStr } = params;
 
     const strategiesSummary =
       availableStrategies && availableStrategies.length > 0
@@ -858,7 +868,11 @@ Stop Moves: Widened=${trade.calculated?.stopMoveSummary?.widenedCount ?? 0}, Tra
 Candle Context: ${candleContextStr || 'No raw snapshot'}
 
 User's Playbook Strategies to Match:
-${strategiesSummary}`;
+${strategiesSummary}${
+      voiceContextStr
+        ? `\n\nTrader's Spoken Voice Reflections (Before / During / After — compare stated plan vs live emotions vs exit execution):\n${voiceContextStr}`
+        : ''
+    }`;
 
     const parts: any[] = [];
     if (chartImages && chartImages.length > 0) {

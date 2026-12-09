@@ -297,6 +297,9 @@ export function VoiceRecorderButton({
           ? '🎙️ Voice reflection saved & transcribed by AI!'
           : '🎙️ Voice reflection saved! (You can retry AI transcription anytime.)'
       );
+      if (created.mindsetWarning) {
+        toast.warning(`⚠️ ${created.mindsetWarning}`);
+      }
       onCreated?.(created);
       resetRecording();
       setTitle('');

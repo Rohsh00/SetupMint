@@ -22,6 +22,7 @@ import type {
 import { Attachment, Trade, TradingAccount, IAttachmentDoc } from '../db/models/index.js';
 import { getStorage } from '../storage/index.js';
 import { AiVoiceJournalService } from './ai-voice-journal.service.js';
+import { AiVoiceSynthesisService } from './ai-voice-synthesis.service.js';
 import { QuotaService } from './quota.service.js';
 
 const PLACEHOLDER_TRANSCRIPT = 'Voice reflection recorded.';
@@ -138,6 +139,14 @@ export class VoiceNoteService {
         ? eodSummaryMap?.get(eodKey) || eodSummaryMap?.get(`${journalDate}:ALL`) || null
         : null;
 
+    const resolvedEmotion = vm.emotionalState || trade?.psychology?.emotionAfter || undefined;
+    const resolvedMistakes = Array.isArray(vm.identifiedMistakes) ? vm.identifiedMistakes : [];
+    const mindsetWarning = AiVoiceSynthesisService.detectPreTradeMindsetWarning({
+      recordedPhase,
+      emotionalState: resolvedEmotion,
+      identifiedMistakes: resolvedMistakes,
+    });
+
     return {
       id,
       userId: att.userId.toString(),
@@ -173,7 +182,7 @@ export class VoiceNoteService {
       transcript: transcript || PLACEHOLDER_TRANSCRIPT,
       transcriptionStatus,
       transcriptionError: vm.transcriptionError,
-      emotionalState: vm.emotionalState || trade?.psychology?.emotionAfter || undefined,
+      emotionalState: resolvedEmotion,
       disciplineScore:
         typeof vm.disciplineScore === 'number'
           ? vm.disciplineScore
@@ -184,12 +193,13 @@ export class VoiceNoteService {
       nextDayPlan: vm.nextDayPlan || undefined,
       marketConditions: vm.marketConditions || undefined,
       marketBias: vm.marketBias || undefined,
-      identifiedMistakes: Array.isArray(vm.identifiedMistakes) ? vm.identifiedMistakes : [],
+      identifiedMistakes: resolvedMistakes,
       isPinned: Boolean(vm.isPinned),
       title: vm.title || undefined,
       tags: Array.isArray(vm.tags) ? vm.tags : [],
       journalDate,
       eodSummary,
+      mindsetWarning,
       modelUsed: vm.modelUsed,
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,

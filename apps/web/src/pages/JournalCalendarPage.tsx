@@ -45,6 +45,10 @@ import PsychologyRoundedIcon from '@mui/icons-material/PsychologyRounded';
 import TipsAndUpdatesRoundedIcon from '@mui/icons-material/TipsAndUpdatesRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import MicRoundedIcon from '@mui/icons-material/MicRounded';
+import AddTaskRoundedIcon from '@mui/icons-material/AddTaskRounded';
+import NotesRoundedIcon from '@mui/icons-material/NotesRounded';
+import GavelRoundedIcon from '@mui/icons-material/GavelRounded';
+import type { IDailyVoiceJournalSynthesis, IVoiceSuggestedRule, JournalAiWriteAction } from '@tradevault/shared';
 
 import { api } from '../lib/api.js';
 import { toast } from '../context/ToastContext.js';
@@ -73,6 +77,13 @@ export function JournalCalendarPage() {
   const [metricMode, setMetricMode] = useState<'MONEY' | 'R'>('MONEY');
   const [selectedAccountId, setSelectedAccountId] = useState<string>(scopeAccountId || 'ALL');
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+
+  // Voice-to-Daily-Journal Synthesis & AI Writing Assistant state (Features #1, #6, #7)
+  const [voiceSynthesis, setVoiceSynthesis] = useState<IDailyVoiceJournalSynthesis | null>(null);
+  const [isSynthesizingVoiceJournal, setIsSynthesizingVoiceJournal] = useState(false);
+  const [aiWriteBusy, setAiWriteBusy] = useState<string | null>(null);
+  const [extractedWriteRule, setExtractedWriteRule] = useState<IVoiceSuggestedRule | null>(null);
+  const [promotedRuleLabels, setPromotedRuleLabels] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setSelectedAccountId(scopeAccountId || 'ALL');
@@ -164,6 +175,93 @@ export function JournalCalendarPage() {
     toast.success('AI Coach insights & session analysis applied to reflection!');
   };
 
+  const handleSynthesizeDailyJournal = async () => {
+    if (!selectedDate || isSynthesizingVoiceJournal) return;
+    setIsSynthesizingVoiceJournal(true);
+    try {
+      const res = (await api.voiceNotes.summarize({
+        mode: 'DAILY_JOURNAL',
+        date: selectedDate,
+        accountId: selectedAccountId && selectedAccountId !== 'ALL' ? selectedAccountId : undefined,
+        applyToJournal: false,
+      })) as IDailyVoiceJournalSynthesis;
+      setVoiceSynthesis(res);
+      toast.success(`✨ Synthesized ${res.voiceCount} voice script(s) for ${selectedDate}!`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to synthesize daily journal from voice scripts.');
+    } finally {
+      setIsSynthesizingVoiceJournal(false);
+    }
+  };
+
+  const handleApplyVoiceSynthesisToForm = () => {
+    if (!voiceSynthesis) return;
+    if (voiceSynthesis.marketConditions) setMarketConditions(voiceSynthesis.marketConditions);
+    if (voiceSynthesis.marketBias) setMarketBias(voiceSynthesis.marketBias);
+    if (voiceSynthesis.recommendedEmotion) setEmotionalState(voiceSynthesis.recommendedEmotion);
+    if (voiceSynthesis.recommendedDisciplineRating) setDisciplineRating(voiceSynthesis.recommendedDisciplineRating);
+    if (voiceSynthesis.mistakes?.length) {
+      setMistakes((prev) => Array.from(new Set([...prev, ...voiceSynthesis.mistakes])));
+    }
+    const combinedLessons = [
+      voiceSynthesis.sessionStory,
+      voiceSynthesis.lessonsLearned ? `\n**Core Lesson:** ${voiceSynthesis.lessonsLearned}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (combinedLessons) setLessonsLearned(combinedLessons);
+    if (voiceSynthesis.nextDayPlan) setNextDayPlan(voiceSynthesis.nextDayPlan);
+    toast.success('✅ Applied voice synthesis to journal fields — click Save Reflection to persist.');
+  };
+
+  const handleAiWriteAssist = async (field: 'lessons' | 'plan', action: JournalAiWriteAction) => {
+    const sourceText = field === 'lessons' ? lessonsLearned : nextDayPlan;
+    if (!sourceText.trim()) {
+      toast.info('Write a few rough notes or bullets first.');
+      return;
+    }
+    const busyKey = `${field}:${action}`;
+    setAiWriteBusy(busyKey);
+    try {
+      const res = await api.journal.aiWrite({
+        text: sourceText,
+        action,
+        context: { date: selectedDate || undefined, field },
+      });
+      if (action === 'EXTRACT_RULE') {
+        if (res.extractedRule) {
+          setExtractedWriteRule(res.extractedRule);
+          toast.success('🎯 Extracted checklist rule! Click "+ Add to Checklist" below to save it.');
+        }
+      } else if (field === 'lessons') {
+        setLessonsLearned(res.resultText);
+        toast.success(action === 'POLISH_ENGLISH' ? '✨ Polished into fluent English!' : '📝 Expanded bullets into full reflection!');
+      } else {
+        setNextDayPlan(res.resultText);
+        toast.success(action === 'POLISH_ENGLISH' ? '✨ Action plan polished!' : '📝 Action plan expanded!');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'AI writing assistant failed.');
+    } finally {
+      setAiWriteBusy(null);
+    }
+  };
+
+  const handlePromoteRuleToChecklist = async (rule: IVoiceSuggestedRule) => {
+    try {
+      const res = await api.voiceNotes.promoteRule({
+        label: rule.label,
+        category: rule.category,
+        required: true,
+      });
+      setPromotedRuleLabels((prev) => ({ ...prev, [rule.label]: true }));
+      toast.success(res.duplicate ? 'Rule is already in your Pre-Trade Checklist.' : '✅ Added rule to Pre-Trade Checklist!');
+      queryClient.invalidateQueries({ queryKey: ['pre-trade-checklist'] });
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add rule to Pre-Trade Checklist.');
+    }
+  };
+
   const handleApplyPrefill = () => {
     if (!dayDetails?.prefill) return;
     const p = dayDetails.prefill;
@@ -215,6 +313,8 @@ export function JournalCalendarPage() {
     }
     setSaveSuccess(false);
     setSaveError(null);
+    setVoiceSynthesis(null);
+    setExtractedWriteRule(null);
   }, [dayDetails]);
 
   const saveJournalMutation = useMutation({
@@ -1469,23 +1569,131 @@ export function JournalCalendarPage() {
 
             {/* Right: Daily Reflection Form */}
             <Grid size={{ xs: 12, md: 7 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: muiTheme.palette.text.secondary, display: 'flex', alignItems: 'center', gap: 1 }}>
                   <AutoAwesomeIcon fontSize="small" sx={{ color: muiTheme.palette.primary.main }} />
                   Daily Session Reflection
                 </Typography>
-                {dayDetails?.prefill && (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
                   <Button
                     size="small"
-                    variant="text"
-                    startIcon={<AutoAwesomeIcon fontSize="small" />}
-                    onClick={handleApplyPrefill}
-                    sx={{ fontSize: '0.75rem', fontWeight: 700 }}
+                    variant="contained"
+                    disabled={isSynthesizingVoiceJournal || !selectedDate}
+                    startIcon={isSynthesizingVoiceJournal ? <CircularProgress size={13} color="inherit" /> : <MicRoundedIcon sx={{ fontSize: 15 }} />}
+                    onClick={handleSynthesizeDailyJournal}
+                    sx={{
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      textTransform: 'none',
+                      borderRadius: 1.5,
+                      background: 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)',
+                      color: '#fff',
+                      '&:hover': { background: 'linear-gradient(135deg, #6d28d9 0%, #4338ca 100%)' },
+                    }}
                   >
-                    Quick-Prefill Trades
+                    {isSynthesizingVoiceJournal ? 'Synthesizing...' : '✨ Synthesize from Voice'}
                   </Button>
-                )}
+                  {dayDetails?.prefill && (
+                    <Button
+                      size="small"
+                      variant="text"
+                      startIcon={<AutoAwesomeIcon fontSize="small" />}
+                      onClick={handleApplyPrefill}
+                      sx={{ fontSize: '0.75rem', fontWeight: 700 }}
+                    >
+                      Quick-Prefill Trades
+                    </Button>
+                  )}
+                </Box>
               </Box>
+
+              {/* Daily Voice Journal Synthesis Preview Card (Feature #1 & #7) */}
+              {voiceSynthesis && (
+                <Card
+                  variant="outlined"
+                  sx={{
+                    mb: 2,
+                    p: 1.75,
+                    borderRadius: 2,
+                    borderColor: 'rgba(139, 92, 246, 0.45)',
+                    background: isDark
+                      ? 'linear-gradient(135deg, rgba(76, 29, 149, 0.2) 0%, rgba(15, 23, 42, 0.88) 100%)'
+                      : 'linear-gradient(135deg, rgba(245, 243, 255, 0.95) 0%, rgba(238, 242, 255, 0.88) 100%)',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                      <AutoAwesomeIcon sx={{ fontSize: 16, color: '#a855f7' }} />
+                      <Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '0.82rem' }}>
+                        Voice-Synthesized Daily Journal ({voiceSynthesis.voiceCount} scripts)
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label={`Arc: ${voiceSynthesis.emotionalArc}`}
+                        sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
+                      />
+                    </Box>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      color="primary"
+                      onClick={handleApplyVoiceSynthesisToForm}
+                      sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.72rem', py: 0.25 }}
+                    >
+                      Apply All to Form
+                    </Button>
+                  </Box>
+                  <Typography variant="body2" sx={{ fontSize: '0.8rem', lineHeight: 1.5, mb: 1 }}>
+                    {voiceSynthesis.sessionStory}
+                  </Typography>
+                  <Grid container spacing={1} sx={{ mb: 1 }}>
+                    {voiceSynthesis.whatWorked.length > 0 && (
+                      <Grid size={{ xs: 12, sm: 6 }}>
+                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#10b981', display: 'block' }}>
+                          What Worked:
+                        </Typography>
+                        {voiceSynthesis.whatWorked.map((item, i) => (
+                          <Typography key={i} variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.73rem' }}>
+                            • {item}
+                          </Typography>
+                        ))}
+                      </Grid>
+                    )}
+                    {voiceSynthesis.whatLeaked.length > 0 && (
+                      <Grid size={{ xs: 12, sm: 6 }}>
+                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#f59e0b', display: 'block' }}>
+                          What Leaked:
+                        </Typography>
+                        {voiceSynthesis.whatLeaked.map((item, i) => (
+                          <Typography key={i} variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.73rem' }}>
+                            • {item}
+                          </Typography>
+                        ))}
+                      </Grid>
+                    )}
+                  </Grid>
+                  {voiceSynthesis.actionableRules.length > 0 && (
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6 }}>
+                      {voiceSynthesis.actionableRules.map((rule, idx) => {
+                        const added = Boolean(promotedRuleLabels[rule.label]);
+                        return (
+                          <Chip
+                            key={idx}
+                            size="small"
+                            icon={<AddTaskRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                            label={added ? `✓ Added: ${rule.label}` : `+ Checklist: ${rule.label}`}
+                            clickable={!added}
+                            onClick={() => !added && handlePromoteRuleToChecklist(rule)}
+                            color={added ? 'success' : 'default'}
+                            variant={added ? 'filled' : 'outlined'}
+                            sx={{ fontSize: '0.68rem', fontWeight: 700, maxWidth: '100%' }}
+                          />
+                        );
+                      })}
+                    </Box>
+                  )}
+                </Card>
+              )}
 
               {dayDetails?.prefill?.dailyLossBreach?.breached && (
                 <Alert severity="error" sx={{ mb: 2, borderRadius: 1.5 }}>
@@ -1836,6 +2044,66 @@ export function JournalCalendarPage() {
                 </Box>
 
                 <Box>
+                  {/* AI Writing Assistant Toolbar (Feature #6 & #7) */}
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.75, mb: 0.75, flexWrap: 'wrap' }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontSize: '0.68rem', mr: 'auto' }}>
+                      AI Writing Assistant:
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={Boolean(aiWriteBusy) || !lessonsLearned.trim()}
+                      startIcon={aiWriteBusy === 'lessons:POLISH_ENGLISH' ? <CircularProgress size={12} /> : <AutoAwesomeIcon sx={{ fontSize: 13 }} />}
+                      onClick={() => handleAiWriteAssist('lessons', 'POLISH_ENGLISH')}
+                      sx={{ textTransform: 'none', fontSize: '0.7rem', fontWeight: 700, py: 0.2, px: 1 }}
+                    >
+                      Polish English
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={Boolean(aiWriteBusy) || !lessonsLearned.trim()}
+                      startIcon={aiWriteBusy === 'lessons:EXPAND_BULLETS' ? <CircularProgress size={12} /> : <NotesRoundedIcon sx={{ fontSize: 13 }} />}
+                      onClick={() => handleAiWriteAssist('lessons', 'EXPAND_BULLETS')}
+                      sx={{ textTransform: 'none', fontSize: '0.7rem', fontWeight: 700, py: 0.2, px: 1 }}
+                    >
+                      Expand Bullets
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="success"
+                      disabled={Boolean(aiWriteBusy) || !lessonsLearned.trim()}
+                      startIcon={aiWriteBusy === 'lessons:EXTRACT_RULE' ? <CircularProgress size={12} /> : <GavelRoundedIcon sx={{ fontSize: 13 }} />}
+                      onClick={() => handleAiWriteAssist('lessons', 'EXTRACT_RULE')}
+                      sx={{ textTransform: 'none', fontSize: '0.7rem', fontWeight: 700, py: 0.2, px: 1 }}
+                    >
+                      Extract Rule
+                    </Button>
+                  </Box>
+                  {extractedWriteRule && (
+                    <Alert
+                      severity="success"
+                      sx={{ mb: 1, py: 0.25, borderRadius: 1.5, alignItems: 'center' }}
+                      action={
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="success"
+                          disabled={Boolean(promotedRuleLabels[extractedWriteRule.label])}
+                          startIcon={<AddTaskRoundedIcon sx={{ fontSize: 14 }} />}
+                          onClick={() => handlePromoteRuleToChecklist(extractedWriteRule)}
+                          sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem' }}
+                        >
+                          {promotedRuleLabels[extractedWriteRule.label] ? 'Added' : '+ Add to Checklist'}
+                        </Button>
+                      }
+                    >
+                      <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                        Extracted Rule ({extractedWriteRule.category}): {extractedWriteRule.label}
+                      </Typography>
+                    </Alert>
+                  )}
                   <RichMarkdownEditor
                     label="Lessons Learned & Psychological Feedback"
                     value={lessonsLearned}
@@ -1846,6 +2114,18 @@ export function JournalCalendarPage() {
                 </Box>
 
                 <Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.75, mb: 0.5 }}>
+                    <Button
+                      size="small"
+                      variant="text"
+                      disabled={Boolean(aiWriteBusy) || !nextDayPlan.trim()}
+                      startIcon={aiWriteBusy === 'plan:POLISH_ENGLISH' ? <CircularProgress size={12} /> : <AutoAwesomeIcon sx={{ fontSize: 13 }} />}
+                      onClick={() => handleAiWriteAssist('plan', 'POLISH_ENGLISH')}
+                      sx={{ textTransform: 'none', fontSize: '0.68rem', fontWeight: 700, py: 0.1 }}
+                    >
+                      Polish Plan
+                    </Button>
+                  </Box>
                   <RichMarkdownEditor
                     label="Next Session Action Plan"
                     value={nextDayPlan}

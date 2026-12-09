@@ -24,7 +24,9 @@ import RadioButtonUncheckedRounded from '@mui/icons-material/RadioButtonUnchecke
 import FlagRounded from '@mui/icons-material/FlagRounded';
 import BoltRounded from '@mui/icons-material/BoltRounded';
 import TaskAltRounded from '@mui/icons-material/TaskAltRounded';
-import type { IVoiceNote, VoiceNotePhase } from '@tradevault/shared';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
+import AddTaskRounded from '@mui/icons-material/AddTaskRounded';
+import type { IVoiceNote, VoiceNotePhase, ITradeVoiceStorySynthesis, IVoiceSuggestedRule } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
 import { toast } from '../../context/ToastContext.js';
 import { VoiceNoteCard } from './VoiceNoteCard.js';
@@ -106,6 +108,51 @@ export function TradeVoiceReflectionsSection({
   const [relinkTarget, setRelinkTarget] = useState<IVoiceNote | null>(null);
   const [relinkTradeId, setRelinkTradeId] = useState<string>('');
   const [isRelinking, setIsRelinking] = useState(false);
+
+  // 3-Stage Trade Story Synthesis state (Feature #2)
+  const [story, setStory] = useState<ITradeVoiceStorySynthesis | null>(null);
+  const [isSynthesizingStory, setIsSynthesizingStory] = useState(false);
+  const [isApplyingStory, setIsApplyingStory] = useState(false);
+  const [promotedRules, setPromotedRules] = useState<Record<string, boolean>>({});
+
+  const handleSynthesizeStory = async (applyToTrade = false) => {
+    if (applyToTrade) setIsApplyingStory(true);
+    else setIsSynthesizingStory(true);
+    try {
+      const res = await api.voiceNotes.summarize({
+        mode: 'TRADE_STORY',
+        tradeId,
+        applyToTrade,
+      });
+      setStory(res as ITradeVoiceStorySynthesis);
+      if (applyToTrade) {
+        toast.success('✅ Applied synthesized Entry/Exit/SL rationale & lesson to this trade!');
+        invalidateAll();
+      } else {
+        toast.success('✨ 3-Stage Trade Story & Plan-vs-Execution Audit ready!');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to synthesize trade voice story.');
+    } finally {
+      setIsSynthesizingStory(false);
+      setIsApplyingStory(false);
+    }
+  };
+
+  const handlePromoteRule = async (rule: IVoiceSuggestedRule) => {
+    try {
+      const res = await api.voiceNotes.promoteRule({
+        label: rule.label,
+        category: rule.category,
+        required: true,
+      });
+      setPromotedRules((prev) => ({ ...prev, [rule.label]: true }));
+      toast.success(res.duplicate ? 'Rule already exists in Pre-Trade Checklist.' : '✅ Added rule to Pre-Trade Checklist!');
+      queryClient.invalidateQueries({ queryKey: ['pre-trade-checklist'] });
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add rule to checklist.');
+    }
+  };
 
   const { data, isLoading } = useQuery({
     queryKey: ['trade-voice-notes', tradeId],
@@ -301,6 +348,25 @@ export function TradeVoiceReflectionsSection({
             })}
 
             <Button
+              size="small"
+              variant="contained"
+              disabled={voiceNotes.length === 0 || isSynthesizingStory}
+              startIcon={isSynthesizingStory ? <CircularProgress size={13} color="inherit" /> : <AutoAwesomeRounded sx={{ fontSize: 14 }} />}
+              onClick={() => handleSynthesizeStory(false)}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 800,
+                fontSize: '0.72rem',
+                borderRadius: 1.5,
+                background: 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)',
+                color: '#fff',
+                '&:hover': { background: 'linear-gradient(135deg, #6d28d9 0%, #4338ca 100%)' },
+              }}
+            >
+              {isSynthesizingStory ? 'Auditing...' : 'Synthesize 3-Stage Story'}
+            </Button>
+
+            <Button
               component={RouterLink}
               to="/voice-notes"
               size="small"
@@ -312,6 +378,109 @@ export function TradeVoiceReflectionsSection({
             </Button>
           </Box>
         </Box>
+
+        {/* 3-Stage Trade Story & Plan-vs-Execution Drift Audit Panel (Feature #2) */}
+        {story && (
+          <Box
+            sx={{
+              mb: 2,
+              p: 1.75,
+              borderRadius: 2,
+              border: `1px solid ${alpha('#8b5cf6', 0.4)}`,
+              background: isDark
+                ? 'linear-gradient(135deg, rgba(76, 29, 149, 0.18) 0%, rgba(15, 23, 42, 0.85) 100%)'
+                : 'linear-gradient(135deg, rgba(245, 243, 255, 0.9) 0%, rgba(238, 242, 255, 0.8) 100%)',
+            }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                <AutoAwesomeRounded sx={{ fontSize: 16, color: '#a855f7' }} />
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '0.82rem' }}>
+                  Before → During → After Execution Audit
+                </Typography>
+                <Chip
+                  size="small"
+                  label={
+                    story.planVsExecutionDrift === 'ALIGNED'
+                      ? 'Plan Aligned'
+                      : story.planVsExecutionDrift === 'MINOR_DRIFT'
+                        ? 'Minor Drift'
+                        : 'Major Drift'
+                  }
+                  sx={{
+                    height: 20,
+                    fontSize: '0.67rem',
+                    fontWeight: 800,
+                    bgcolor:
+                      story.planVsExecutionDrift === 'ALIGNED'
+                        ? alpha('#10b981', 0.16)
+                        : story.planVsExecutionDrift === 'MINOR_DRIFT'
+                          ? alpha('#f59e0b', 0.18)
+                          : alpha('#ef4444', 0.18),
+                    color:
+                      story.planVsExecutionDrift === 'ALIGNED'
+                        ? '#10b981'
+                        : story.planVsExecutionDrift === 'MINOR_DRIFT'
+                          ? '#f59e0b'
+                          : '#ef4444',
+                  }}
+                />
+                {(story.emotionalJourney.before || story.emotionalJourney.during || story.emotionalJourney.after) && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={`Mindset: ${[story.emotionalJourney.before || '—', story.emotionalJourney.during || '—', story.emotionalJourney.after || '—'].join(' → ')}`}
+                    sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
+                  />
+                )}
+              </Box>
+
+              {!readOnly && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="primary"
+                  disabled={isApplyingStory || story.appliedToTrade}
+                  onClick={() => handleSynthesizeStory(true)}
+                  sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.25 }}
+                >
+                  {story.appliedToTrade ? '✓ Applied to Trade' : isApplyingStory ? 'Applying...' : 'Apply to Trade Rationale'}
+                </Button>
+              )}
+            </Box>
+
+            <Typography variant="body2" sx={{ fontSize: '0.8rem', lineHeight: 1.55, mb: 0.75 }}>
+              {story.storySummary}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
+              <strong>Drift Audit:</strong> {story.driftExplanation}
+            </Typography>
+            <Typography variant="caption" sx={{ display: 'block', fontWeight: 700, color: isDark ? '#fde68a' : '#92400e', mb: story.actionableRules.length ? 1 : 0 }}>
+              💡 Key Lesson: {story.keyLesson}
+            </Typography>
+
+            {story.actionableRules.length > 0 && (
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mt: 0.75 }}>
+                {story.actionableRules.map((rule, idx) => {
+                  const added = Boolean(promotedRules[rule.label]);
+                  return (
+                    <Chip
+                      key={idx}
+                      size="small"
+                      icon={<AddTaskRounded sx={{ fontSize: '14px !important' }} />}
+                      label={added ? `✓ Added: ${rule.label}` : `+ Checklist: ${rule.label}`}
+                      clickable={!added}
+                      onClick={() => !added && handlePromoteRule(rule)}
+                      color={added ? 'success' : 'default'}
+                      variant={added ? 'filled' : 'outlined'}
+                      sx={{ fontSize: '0.68rem', fontWeight: 700, maxWidth: '100%' }}
+                    />
+                  );
+                })}
+              </Box>
+            )}
+          </Box>
+        )}
 
         {isLoading ? (
           <Box sx={{ py: 3, display: 'flex', justifyContent: 'center' }}>

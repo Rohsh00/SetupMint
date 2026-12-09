@@ -880,6 +880,15 @@ export const api = {
       const query = params.toString() ? `?${params.toString()}` : '';
       return request<any>(`/journal/${date}${query}`, { method: 'DELETE' });
     },
+    aiWrite: (input: {
+      text: string;
+      action: import('@tradevault/shared').JournalAiWriteAction;
+      context?: { date?: string; field?: string; symbol?: string };
+    }) =>
+      request<import('@tradevault/shared').IJournalAiWriteResult>('/journal/ai-write', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
     generateAiDebrief: (date: string, force = false, paramsObj?: Record<string, any>) => {
       const params = new URLSearchParams();
       if (force) params.set('force', 'true');
@@ -1505,6 +1514,34 @@ export const api = {
     rephrase: (id: string) =>
       request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}/rephrase`, {
         method: 'POST',
+      }),
+    summarize: (input: {
+      mode: import('@tradevault/shared').VoiceSynthesisMode;
+      date?: string;
+      startDate?: string;
+      endDate?: string;
+      accountId?: string;
+      symbol?: string;
+      phase?: string;
+      emotion?: string;
+      search?: string;
+      tradeId?: string;
+      applyToJournal?: boolean;
+      applyToTrade?: boolean;
+      limit?: number;
+    }) =>
+      request<any>('/voice-notes/summarize', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    promoteRule: (input: {
+      label: string;
+      category?: import('@tradevault/shared').ChecklistRuleCategory;
+      required?: boolean;
+    }) =>
+      request<import('@tradevault/shared').IPromoteChecklistRuleResult>('/voice-notes/promote-rule', {
+        method: 'POST',
+        body: JSON.stringify(input),
       }),
     retryTranscribe: (id: string) =>
       request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}/retry-transcribe`, {

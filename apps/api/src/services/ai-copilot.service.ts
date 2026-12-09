@@ -27,6 +27,7 @@ import { config } from '../config.js';
 import { resolveUserGeminiApiKey } from './ai-gateway.service.js';
 import { safeDecryptSecret } from './crypto.service.js';
 import { AiUsageTrackerService } from './ai-usage-tracker.service.js';
+import { AiVoiceSynthesisService } from './ai-voice-synthesis.service.js';
 
 interface IQuantitativeContext {
   totalTrades: number;
@@ -65,6 +66,15 @@ interface IQuantitativeContext {
   };
   recentJournalsCount: number;
   activeCurrency: string;
+  recentVoiceNotes?: Array<{
+    date: string;
+    phase: string;
+    symbol?: string;
+    emotion?: string;
+    mistakes: string[];
+    lesson?: string;
+    transcript: string;
+  }>;
 }
 
 export class AiCopilotService {
@@ -273,6 +283,11 @@ export class AiCopilotService {
       {
         title: 'Post-Loss Reaction',
         prompt: 'How does my average holding time and lot size change immediately following a red trade?',
+        category: 'PSYCHOLOGY',
+      },
+      {
+        title: 'Voice Vault Patterns',
+        prompt: 'What recurring emotions, excuses, or mistakes show up across my recent voice notes?',
         category: 'PSYCHOLOGY',
       },
     ];
@@ -642,6 +657,22 @@ export class AiCopilotService {
 
     const activeCurrency = (account as any)?.baseCurrency || (trades[0]?.currency as string) || 'INR';
 
+    const voiceCtx = await AiVoiceSynthesisService.buildVoiceContextForRange({
+      userId: userId.toString(),
+      accountId: accountId && accountId !== 'ALL' ? accountId : undefined,
+      limit: 25,
+    }).catch(() => ({ count: 0, notes: [], promptText: '', byCurrency: {} }));
+
+    const recentVoiceNotes = voiceCtx.notes.map((n) => ({
+      date: n.journalDate,
+      phase: n.recordedPhase,
+      symbol: n.symbol,
+      emotion: n.emotionalState,
+      mistakes: n.identifiedMistakes,
+      lesson: n.lessonsLearned,
+      transcript: n.transcript.slice(0, 260),
+    }));
+
     return {
       totalTrades,
       winCount,
@@ -663,6 +694,7 @@ export class AiCopilotService {
       propStatus,
       recentJournalsCount: journals.length,
       activeCurrency,
+      recentVoiceNotes,
     };
   }
 
@@ -767,6 +799,71 @@ You currently have **0 open positions** recorded in this account context.
           timestamp: new Date().toISOString(),
         };
       }
+    }
+
+    // INTENT 0B: Voice Notes & Spoken Reflections
+    if (
+      q.includes('voice') ||
+      q.includes('spoken') ||
+      q.includes('transcript') ||
+      q.includes('recording') ||
+      q.includes('what did i say') ||
+      q.includes('audio')
+    ) {
+      const notes = ctx.recentVoiceNotes || [];
+      if (notes.length === 0) {
+        return {
+          id: new mongoose.Types.ObjectId().toString(),
+          role: 'assistant',
+          content: '### 🎙️ Voice Reflections\n\nNo transcribed voice notes were found in this account scope yet. Record a pre-trade, in-trade, post-trade, or EOD voice reflection in **Voice Vault** or via **Telegram**, and I can search and analyze them for you.',
+          suggestedActions: [{ label: 'Open Voice Vault', actionType: 'NAVIGATE', path: '/voice-notes' }],
+          modelUsed: 'Deterministic Quant Engine (Free Tier)',
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      const emotionMap = new Map<string, number>();
+      const mistakeMap = new Map<string, number>();
+      for (const n of notes) {
+        if (n.emotion) emotionMap.set(n.emotion, (emotionMap.get(n.emotion) || 0) + 1);
+        for (const m of n.mistakes) mistakeMap.set(m, (mistakeMap.get(m) || 0) + 1);
+      }
+      const topEmotion = Array.from(emotionMap.entries()).sort((a, b) => b[1] - a[1])[0];
+      const topVoiceMistake = Array.from(mistakeMap.entries()).sort((a, b) => b[1] - a[1])[0];
+      const latestSnippets = notes
+        .slice(-4)
+        .reverse()
+        .map(
+          (n) =>
+            `• **${n.date} (${n.phase}${n.symbol ? ` · ${n.symbol}` : ''})**${n.emotion ? ` [${n.emotion}]` : ''}: "${n.transcript.slice(0, 160)}"`
+        )
+        .join('\n');
+
+      const content = `### 🎙️ Voice Vault Intelligence (${notes.length} Recent Reflections)
+
+${topEmotion ? `• **Most Frequent Spoken Emotion:** **${topEmotion[0]}** (${topEmotion[1]}x)\n` : ''}${topVoiceMistake ? `• **Top Spoken Execution Leak:** **${topVoiceMistake[0].replace(/_/g, ' ')}** (${topVoiceMistake[1]}x)\n` : ''}
+#### Recent Spoken Highlights:
+${latestSnippets}`;
+
+      return {
+        id: new mongoose.Types.ObjectId().toString(),
+        role: 'assistant',
+        content,
+        suggestedActions: [{ label: 'Open Voice Vault Digest', actionType: 'NAVIGATE', path: '/voice-notes' }],
+        dataCards: [
+          {
+            type: 'LEAK_AUDIT',
+            title: 'Voice Reflections Snapshot',
+            metrics: {
+              'Voice Notes Analyzed': notes.length,
+              'Dominant Emotion': topEmotion ? topEmotion[0] : 'N/A',
+              'Top Spoken Leak': topVoiceMistake ? topVoiceMistake[0].replace(/_/g, ' ') : 'None',
+            },
+          },
+        ],
+        modelUsed: 'Deterministic Quant Engine (Free Tier)',
+        timestamp: new Date().toISOString(),
+      };
     }
 
     // INTENT 1: Revenge Trading & Mistakes / Psychology
@@ -1008,9 +1105,10 @@ You have direct access to the trader's verified historical performance telemetry
 RULES:
 1. NEVER guess or invent P&L numbers, win rates, or trade counts. Use STRICTLY the provided quantitative context.
 2. If the trader asks about their current trade, open trade, or active positions, inspect "openPositions" in the provided telemetry and give precise trade-management advice (e.g. trailing stop loss to breakeven after 1R, taking partial profits, avoiding emotional revenge sizing).
-3. Maintain an institutional, concise, direct, and constructive coaching tone (similar to a hedge fund risk desk manager).
-3. Identify psychological leaks (revenge trading, overtrading, moving stop losses) and provide actionable, rule-based remedies.
-4. Respond in valid JSON adhering strictly to this schema:
+3. You ALSO have access to "recentVoiceNotes" — the trader's own spoken Before/During/After/EOD voice transcripts. When asked about what they said, felt, hesitated on, or learned, cite specific dates, symbols, and quotes from "recentVoiceNotes".
+4. Maintain an institutional, concise, direct, and constructive coaching tone (similar to a hedge fund risk desk manager).
+5. Identify psychological leaks (revenge trading, overtrading, moving stop losses, profit givebacks) and provide actionable, rule-based remedies.
+6. Respond in valid JSON adhering strictly to this schema:
 {
   "content": "Rich markdown text answering the trader's query with bullet points, bold highlights, and a final actionable directive",
   "suggestedActions": [

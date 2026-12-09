@@ -867,6 +867,13 @@ export function PreTradeChecklistModal({
               />
             </Box>
 
+            {/* Spoken Pre-Trade Mindset Warning (Feature #8) */}
+            {recordedPreVoice?.mindsetWarning && (
+              <Alert severity="warning" sx={{ mt: 1.25, mb: 1.25, borderRadius: 2, fontSize: '0.8rem' }}>
+                <strong>Spoken Mindset Check:</strong> {recordedPreVoice.mindsetWarning}
+              </Alert>
+            )}
+
             {/* Advisory Warning Banner */}
             {!metrics.passedAllRequired && enforcementMode === 'ADVISORY' && (
               <Alert severity="warning" sx={{ fontSize: '0.8rem' }}>

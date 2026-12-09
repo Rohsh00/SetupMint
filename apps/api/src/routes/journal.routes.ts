@@ -6,11 +6,47 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateDateParam } from '../middleware/validate.js';
 import { AccountScopeService, resolveAccountContext } from '../services/account-scope.service.js';
 import { AiCoachService } from '../services/ai-coach.service.js';
+import { AiVoiceSynthesisService } from '../services/ai-voice-synthesis.service.js';
 import { VoiceNoteService } from '../services/voice-note.service.js';
+import type { JournalAiWriteAction } from '@tradevault/shared';
 import Decimal from 'decimal.js';
 
 export const journalRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.addHook('preHandler', requireAuth);
+
+  // POST /api/v1/journal/ai-write — AI Journal Writing Assistant (Polish English, Expand Bullets, Extract Rule)
+  app.post('/ai-write', async (req: any, reply) => {
+    const body = req.body || {};
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const action = String(body.action || 'POLISH_ENGLISH').toUpperCase() as JournalAiWriteAction;
+    if (!text) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'INVALID_TEXT', message: 'Please enter some journal text first.' },
+      });
+    }
+    if (!['POLISH_ENGLISH', 'EXPAND_BULLETS', 'EXTRACT_RULE'].includes(action)) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'INVALID_ACTION', message: 'Unsupported AI writing action.' },
+      });
+    }
+
+    try {
+      const data = await AiVoiceSynthesisService.assistJournalWriting({
+        userId: req.user!.id,
+        text,
+        action,
+        context: body.context,
+      });
+      return reply.send({ success: true, data });
+    } catch (err: any) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'AI_WRITE_ERROR', message: err?.message || 'AI writing assistant failed.' },
+      });
+    }
+  });
 
   // Get calendar summary for a month
   app.get('/calendar', async (req: any, reply) => {

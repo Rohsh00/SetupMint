@@ -12,6 +12,7 @@ import { MarketSessionsService } from './market-sessions.service.js';
  */
 export class GoldNewsAlertWorker {
   private static isRunning = false;
+  private static cycleInFlight = false;
   private static timer: NodeJS.Timeout | null = null;
   private static sentAlertKeys = new Map<string, number>();
   private static readonly KEY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -57,6 +58,18 @@ export class GoldNewsAlertWorker {
    * dispatching alerts for matching users.
    */
   static async runCycle(now: Date = new Date()): Promise<{ checkedUsers: number; alertsDispatched: number }> {
+    if (this.cycleInFlight) {
+      return { checkedUsers: 0, alertsDispatched: 0 };
+    }
+    this.cycleInFlight = true;
+    try {
+      return await this.runCycleInternal(now);
+    } finally {
+      this.cycleInFlight = false;
+    }
+  }
+
+  private static async runCycleInternal(now: Date): Promise<{ checkedUsers: number; alertsDispatched: number }> {
     this.pruneOldKeys(now.getTime());
 
     // 1. Find all active users with Telegram alerts enabled
@@ -93,6 +106,18 @@ export class GoldNewsAlertWorker {
       return { checkedUsers: activeUsers.length, alertsDispatched };
     }
 
+    // Group simultaneous releases (same minute timestamp) so a 4-release CPI or 3-release FOMC cluster
+    // sends ONE consolidated alert per lead-time instead of 3-4 duplicate messages back-to-back.
+    const eventsBySlot = new Map<number, IEconomicCalendarEvent[]>();
+    for (const event of goldEvents) {
+      const evMs = new Date(event.timestamp).getTime();
+      if (!Number.isFinite(evMs)) continue;
+      const slotMs = Math.floor(evMs / 60000) * 60000;
+      const list = eventsBySlot.get(slotMs) || [];
+      list.push(event);
+      eventsBySlot.set(slotMs, list);
+    }
+
     for (const user of activeUsers) {
       const watcherSettings = user.liveWatcherSettings;
       // Skip if user explicitly disabled gold news reminders
@@ -100,67 +125,95 @@ export class GoldNewsAlertWorker {
         continue;
       }
 
-      // Determine configured reminder lead times (in minutes)
-      const leadTimes: number[] =
+      // Determine configured reminder lead times (deduplicated, descending)
+      const rawLeadTimes: number[] =
         Array.isArray(watcherSettings?.goldNewsLeadTimesMinutes) &&
         watcherSettings.goldNewsLeadTimesMinutes.length > 0
           ? watcherSettings.goldNewsLeadTimesMinutes
           : [watcherSettings?.goldNewsReminderMinutes || 15];
+      const leadTimes = Array.from(
+        new Set(rawLeadTimes.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0))
+      ).sort((a, b) => b - a);
+      const hasImminentLeadConfigured = leadTimes.some((n) => n <= 5);
 
-      for (const event of goldEvents) {
-        const evDate = new Date(event.timestamp);
-        const minutesUntil = Math.round((evDate.getTime() - nowMs) / 60000);
+      for (const [slotMs, slotEvents] of eventsBySlot.entries()) {
+        const eligibleSlotEvents =
+          watcherSettings?.goldNewsImpactFilter === 'HIGH_IMPACT_ONLY'
+            ? slotEvents.filter((e) => e.impact === 'HIGH')
+            : slotEvents;
+        if (eligibleSlotEvents.length === 0) continue;
 
-        // Check each user-configured reminder offset
+        const primaryEvent =
+          eligibleSlotEvents.find((e) => e.impact === 'HIGH') || eligibleSlotEvents[0];
+        const minutesUntil = Math.round((slotMs - nowMs) / 60000);
+
+        // Check each user-configured reminder offset (1 consolidated alert per release slot per lead time)
         for (const targetLead of leadTimes) {
-          // Trigger when event is within [targetLead - 2, targetLead] minutes away
+          // Trigger when release slot is within [targetLead - 2, targetLead] minutes away
           if (minutesUntil <= targetLead && minutesUntil >= Math.max(targetLead - 2, 0)) {
-            const alertKey = `gold_lead:${user._id}:${event.id}:${targetLead}`;
+            const alertKey = `gold_lead:${user._id}:${slotMs}:${targetLead}`;
             if (!this.sentAlertKeys.has(alertKey)) {
               this.sentAlertKeys.set(alertKey, nowMs);
-              const sent = await TelegramAlertService.sendGoldNewsReminder(user, event, targetLead);
+              // Prevent the dedicated 5m blackout alert from double-firing if this lead time is already <= 5m
+              if (targetLead <= 5) {
+                this.sentAlertKeys.set(`gold_blackout:${user._id}:${slotMs}`, nowMs);
+              }
+              const sent = await TelegramAlertService.sendGoldNewsReminder(
+                user,
+                primaryEvent,
+                targetLead,
+                eligibleSlotEvents
+              );
               if (sent) alertsDispatched++;
             }
           }
         }
 
-        // Dedicated Blackout Warning (at 5 minutes before release)
-        if (minutesUntil <= 5 && minutesUntil >= 0) {
-          const blackoutKey = `gold_blackout:${user._id}:${event.id}`;
+        // Dedicated Blackout Warning (at 5 minutes before release) — ONLY if user did not already configure a <=5m lead time
+        if (!hasImminentLeadConfigured && minutesUntil <= 5 && minutesUntil >= 0) {
+          const blackoutKey = `gold_blackout:${user._id}:${slotMs}`;
           if (!this.sentAlertKeys.has(blackoutKey)) {
             this.sentAlertKeys.set(blackoutKey, nowMs);
             const sent = await TelegramAlertService.sendGoldNewsReminder(
               user,
-              event,
-              Math.max(minutesUntil, 1)
+              primaryEvent,
+              Math.max(minutesUntil, 1),
+              eligibleSlotEvents
             );
             if (sent) alertsDispatched++;
           }
         }
 
-        // Dedicated 2-Minute Emergency Shield Warning (High Impact Releases)
-        if (minutesUntil <= 2 && minutesUntil >= 0 && event.impact === 'HIGH') {
-          const urgentKey = `gold_urgent_2m:${user._id}:${event.id}`;
+        // Dedicated 2-Minute Emergency Shield Warning (1 consolidated alert per High Impact release slot)
+        const highImpactSlotEvents = eligibleSlotEvents.filter((e) => e.impact === 'HIGH');
+        if (minutesUntil <= 2 && minutesUntil >= 0 && highImpactSlotEvents.length > 0) {
+          const urgentKey = `gold_urgent_2m:${user._id}:${slotMs}`;
           if (!this.sentAlertKeys.has(urgentKey)) {
             this.sentAlertKeys.set(urgentKey, nowMs);
-            const sent = await TelegramAlertService.sendGoldNewsUrgentShield(user, event);
+            const sent = await TelegramAlertService.sendGoldNewsUrgentShield(
+              user,
+              highImpactSlotEvents[0],
+              highImpactSlotEvents
+            );
             if (sent) alertsDispatched++;
           }
         }
 
-        // Post-Release Actual News Flash (when actual data is published)
-        if (
-          minutesUntil <= 0 &&
-          minutesUntil >= -60 &&
-          event.actual &&
-          event.actual !== '—' &&
-          watcherSettings?.telegramAlertEvents?.goldNewsResultAlert !== false
-        ) {
-          const resultKey = `gold_result:${user._id}:${event.id}`;
-          if (!this.sentAlertKeys.has(resultKey)) {
-            this.sentAlertKeys.set(resultKey, nowMs);
-            const sent = await TelegramAlertService.sendGoldNewsResultAlert(user, event);
-            if (sent) alertsDispatched++;
+        // Post-Release Actual News Flash (per individual event as each actual number publishes)
+        for (const event of eligibleSlotEvents) {
+          if (
+            minutesUntil <= 0 &&
+            minutesUntil >= -60 &&
+            event.actual &&
+            event.actual !== '—' &&
+            watcherSettings?.telegramAlertEvents?.goldNewsResultAlert !== false
+          ) {
+            const resultKey = `gold_result:${user._id}:${event.id}`;
+            if (!this.sentAlertKeys.has(resultKey)) {
+              this.sentAlertKeys.set(resultKey, nowMs);
+              const sent = await TelegramAlertService.sendGoldNewsResultAlert(user, event);
+              if (sent) alertsDispatched++;
+            }
           }
         }
       }

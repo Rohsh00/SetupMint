@@ -601,8 +601,14 @@ export class EconomicCalendarService {
           ? `${matchedBq.previous}`
           : '—';
 
+      const titleSlug = String(ev.title || 'event')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '')
+        .slice(0, 48);
+
       relevant.push({
-        id: `${ev.country}_${evDate.getTime()}_${i}`,
+        id: `${ev.country}_${evDate.getTime()}_${titleSlug}`,
         title: ev.title,
         country: ev.country,
         impact: ev.impact === 'High' || goldMover ? 'HIGH' : 'MEDIUM',
@@ -715,30 +721,50 @@ export class EconomicCalendarService {
 
   /**
    * Formats a Telegram alert card for a Gold (XAUUSD) catalyst reminder.
+   * When multiple catalysts release at the exact same timestamp (e.g. CPI m/m + y/y + Core CPI,
+   * or FOMC Rate + Projections + Statement), bundles them cleanly into ONE consolidated alert.
    */
   static formatGoldNewsTelegramAlert(
     event: IEconomicCalendarEvent,
-    leadTimeMinutes: number
+    leadTimeMinutes: number,
+    bundledEvents?: IEconomicCalendarEvent[]
   ): { text: string; buttons: any[][] } {
+    const events = bundledEvents && bundledEvents.length > 0 ? bundledEvents : [event];
+    const primary = events[0] || event;
     const isImminent = leadTimeMinutes <= 5;
     const urgencyEmoji = isImminent ? '🚨' : leadTimeMinutes <= 15 ? '⚠️' : '⏰';
-    const impactEmoji = event.impact === 'HIGH' ? '🔴 HIGH (Red-Folder)' : '🟠 MEDIUM (Orange-Folder)';
+    const hasHighImpact = events.some((e) => e.impact === 'HIGH');
+    const impactEmoji = hasHighImpact ? '🔴 HIGH (Red-Folder)' : '🟠 MEDIUM (Orange-Folder)';
 
     const timeTitle = isImminent
       ? `<b>LIVE BLACKOUT WINDOW (Releases in ${leadTimeMinutes} mins)</b>`
-      : `<b>Releases in ${leadTimeMinutes} mins</b> (${event.istTimeStr})`;
+      : `<b>Releases in ${leadTimeMinutes} mins</b> (${primary.istTimeStr})`;
+
+    let eventBlock: string;
+    if (events.length > 1) {
+      const eventLines = events
+        .map((e) => `• <b>${e.title}</b> (Fcst: <code>${e.forecast}</code> | Prev: <code>${e.previous}</code>)`)
+        .join('\n');
+      eventBlock =
+        `📊 <b>Events (${events.length} simultaneous releases):</b>\n` +
+        `${eventLines}\n` +
+        `🌍 <b>Currency:</b> ${primary.country} | <b>Impact:</b> ${impactEmoji}\n\n`;
+    } else {
+      eventBlock =
+        `📊 <b>Event:</b> ${primary.title}\n` +
+        `🌍 <b>Currency:</b> ${primary.country} | <b>Impact:</b> ${impactEmoji}\n` +
+        `📈 <b>Forecast:</b> <code>${primary.forecast}</code> | <b>Previous:</b> <code>${primary.previous}</code>\n\n`;
+    }
 
     const text =
       `${urgencyEmoji} <b>GOLD (XAUUSD) CATALYST ALERT</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `⏰ ${timeTitle}\n\n` +
-      `📊 <b>Event:</b> ${event.title}\n` +
-      `🌍 <b>Currency:</b> ${event.country} | <b>Impact:</b> ${impactEmoji}\n` +
-      `📈 <b>Forecast:</b> <code>${event.forecast}</code> | <b>Previous:</b> <code>${event.previous}</code>\n\n` +
+      eventBlock +
       `💡 <b>XAUUSD Market Impact:</b>\n` +
-      `${event.goldImpactNote || 'High volatility expected on Gold (XAUUSD). Watch USD reactions.'}\n\n` +
+      `${primary.goldImpactNote || 'High volatility expected on Gold (XAUUSD). Watch USD reactions.'}\n\n` +
       `🛡️ <b>Trading Safety Guidance:</b>\n` +
-      `${event.recommendedAction || 'Consider locking Breakeven (BE) or tightening stops on open positions.'}\n` +
+      `${primary.recommendedAction || 'Consider locking Breakeven (BE) or tightening stops on open positions.'}\n` +
       `<i>Prop Challenge rule guard: Observe ±5m news blackout.</i>`;
 
     const buttons = [

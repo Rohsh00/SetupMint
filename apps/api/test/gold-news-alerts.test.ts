@@ -500,4 +500,68 @@ describe('Gold (XAUUSD) Economic News & Telegram Custom Reminders Integration Te
     expect(sentTelegramMessages[0].body.text).toContain('Market Session Transition');
     expect(sentTelegramMessages[0].body.text).toContain('London Open');
   });
+
+  it('14. GoldNewsAlertWorker bundles 4 simultaneous releases into ONE alert per lead time and avoids 5m blackout double-fire', async () => {
+    GoldNewsAlertWorker.resetState();
+    sentTelegramMessages.length = 0;
+
+    await User.findByIdAndUpdate(testUser._id, {
+      $set: {
+        'liveWatcherSettings.telegramAlertEvents.goldNewsReminder': true,
+        'liveWatcherSettings.goldNewsLeadTimesMinutes': [60, 30, 5],
+        'liveWatcherSettings.goldNewsReminderMinutes': 60,
+      },
+    });
+
+    const releaseIso = '2026-12-10T13:30:00.000Z';
+    const makeEv = (id: string, title: string, minutesUntil: number): IEconomicCalendarEvent => ({
+      id,
+      title,
+      country: 'USD',
+      impact: 'HIGH',
+      isGoldMover: true,
+      timestamp: releaseIso,
+      istTimeStr: 'Today 19:00 IST',
+      countdownStr: `in ${minutesUntil}m`,
+      minutesUntil,
+      forecast: '0.3%',
+      previous: '0.3%',
+      status: minutesUntil <= 5 ? 'BLACKOUT_NOW' : 'IMMINENT',
+      goldImpactNote: 'Major inflation catalyst for XAUUSD.',
+      goldBias: 'VOLATILE',
+      recommendedAction: 'Observe ±5m news blackout.',
+    });
+
+    // At T-60m: 4 simultaneous CPI events must send EXACTLY 1 consolidated alert (not 4!)
+    const at60m = new Date('2026-12-10T12:30:00.000Z');
+    vi.spyOn(EconomicCalendarService, 'getUpcomingGoldNews').mockResolvedValue([
+      makeEv('USD_CPI_1', 'Core CPI m/m', 60),
+      makeEv('USD_CPI_2', 'Core CPI y/y', 60),
+      makeEv('USD_CPI_3', 'CPI m/m', 60),
+      makeEv('USD_CPI_4', 'CPI y/y', 60),
+    ]);
+
+    await GoldNewsAlertWorker.runCycle(at60m);
+    const msgs60 = sentTelegramMessages.filter((m) => m.body.chat_id === '88776655');
+    expect(msgs60.length).toBe(1);
+    expect(msgs60[0].body.text).toContain('4 simultaneous releases');
+    expect(msgs60[0].body.text).toContain('Core CPI m/m');
+    expect(msgs60[0].body.text).toContain('CPI y/y');
+
+    // At T-5m: must send EXACTLY 1 consolidated alert (not 4 lead + 4 blackout = 8!)
+    sentTelegramMessages.length = 0;
+    const at5m = new Date('2026-12-10T13:25:00.000Z');
+    vi.spyOn(EconomicCalendarService, 'getUpcomingGoldNews').mockResolvedValue([
+      makeEv('USD_CPI_1', 'Core CPI m/m', 5),
+      makeEv('USD_CPI_2', 'Core CPI y/y', 5),
+      makeEv('USD_CPI_3', 'CPI m/m', 5),
+      makeEv('USD_CPI_4', 'CPI y/y', 5),
+    ]);
+
+    await GoldNewsAlertWorker.runCycle(at5m);
+    const msgs5 = sentTelegramMessages.filter((m) => m.body.chat_id === '88776655');
+    expect(msgs5.length).toBe(1);
+    expect(msgs5[0].body.text).toContain('4 simultaneous releases');
+    expect(msgs5[0].body.text).toContain('LIVE BLACKOUT WINDOW');
+  });
 });

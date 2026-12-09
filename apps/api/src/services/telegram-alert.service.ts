@@ -11551,7 +11551,8 @@ export class TelegramAlertService {
   static async sendGoldNewsReminder(
     user: any,
     event: IEconomicCalendarEvent,
-    leadTimeMinutes: number
+    leadTimeMinutes: number,
+    bundledEvents?: IEconomicCalendarEvent[]
   ): Promise<boolean> {
     const settings = user.liveWatcherSettings;
     if (!settings?.telegramAlertsEnabled || !settings.telegramBotToken || !settings.telegramChatId) {
@@ -11561,7 +11562,12 @@ export class TelegramAlertService {
       return false;
     }
 
-    if (settings.goldNewsImpactFilter === 'HIGH_IMPACT_ONLY' && event.impact !== 'HIGH') {
+    const events = bundledEvents && bundledEvents.length > 0 ? bundledEvents : [event];
+    const eligibleEvents =
+      settings.goldNewsImpactFilter === 'HIGH_IMPACT_ONLY'
+        ? events.filter((e) => e.impact === 'HIGH')
+        : events;
+    if (eligibleEvents.length === 0) {
       return false;
     }
 
@@ -11584,7 +11590,11 @@ export class TelegramAlertService {
       }
     }
 
-    const { text, buttons } = EconomicCalendarService.formatGoldNewsTelegramAlert(event, leadTimeMinutes);
+    const { text, buttons } = EconomicCalendarService.formatGoldNewsTelegramAlert(
+      eligibleEvents[0],
+      leadTimeMinutes,
+      eligibleEvents
+    );
 
     // Check if user has open Gold positions exposed to this news release
     const allActiveAccountIds = await AccountScopeService.resolveAccountScope(user._id, { mode: 'ALL' });
@@ -11631,7 +11641,8 @@ export class TelegramAlertService {
    */
   static async sendGoldNewsUrgentShield(
     user: any,
-    event: IEconomicCalendarEvent
+    event: IEconomicCalendarEvent,
+    bundledEvents?: IEconomicCalendarEvent[]
   ): Promise<boolean> {
     const settings = user.liveWatcherSettings;
     if (!settings?.telegramAlertsEnabled || !settings.telegramBotToken || !settings.telegramChatId) {
@@ -11658,11 +11669,17 @@ export class TelegramAlertService {
       totLots += Number(t.simpleExecution?.quantity ?? t.calculated?.openQuantity ?? 1);
     }
 
+    const events = bundledEvents && bundledEvents.length > 0 ? bundledEvents : [event];
+    const eventTitleSummary =
+      events.length > 1
+        ? `${events.map((e) => e.title).join(', ')} (${event.country})`
+        : `${event.title} (${event.country})`;
+
     const text =
       `🚨 <b>URGENT NEWS SHIELD: 2 MINUTES UNTIL RELEASE!</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `<pre>\n` +
-      `Event    : ${event.title} (${event.country})\n` +
+      `Event    : ${eventTitleSummary}\n` +
       `Impact   : 🔴 HIGH VOLATILITY CATALYST\n` +
       `Release  : ${event.istTimeStr || event.countdownStr || '2 Minutes'}\n` +
       `Exposure : ${openGoldTrades.length} position(s) · ${totLots.toFixed(2)} Lots\n` +

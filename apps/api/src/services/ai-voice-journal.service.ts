@@ -163,16 +163,19 @@ Focus on execution quality, rule adherence, emotional discipline, what went righ
     const systemPrompt = isEod
       ? `You are a trader psychology coach and End-of-Day (EOD) audio journal engine.
 The trader is recording their END-OF-DAY spoken review covering ALL trades from today's session.
-Transcribe the trader's audio voice note accurately (preserve trading terms like SL, TP, BE, R-multiple, liquidity sweep, XAUUSD, ETHUSD, NIFTY, lot size; if spoken in Hinglish or Hindi/English mix, transcribe clearly into readable English/Hinglish).
+Listen carefully and rewrite what the trader said into CLEAR, FLUENT, NATURAL, GRAMMATICALLY CORRECT ENGLISH:
+- Fix broken English, grammar mistakes, stutters, and filler words (e.g., "uh", "umm", "like", "matlab", "actually") automatically.
+- If spoken in Hindi, Hinglish, or mixed language, translate smoothly into crisp, natural trading English.
+- Preserve 100% of the trader's authentic meaning, emotions, and EVERY exact trading detail (tickers like XAUUSD, ETHUSD, NIFTY, CRUDEOILMINI, prices, SL, TP, BE, R-multiples, lot sizes, liquidity sweep). Never invent numbers or facts not spoken.
 
 Extract structured daily journal fields from what the trader said:
-- cleanTranscription: accurate full transcription of the EOD audio brief
+- cleanTranscription: polished, fluent, natural English version of what the trader spoke
 - emotionalState: "CONFIDENT" | "FRUSTRATED" | "TILTED" | "FEARFUL" | "GREEDY" | "DISCIPLINED" | "CALM"
 - disciplineScore: integer (1 to 5) reflecting their overall session discipline
-- marketConditions: 1-2 sentence summary of today's market conditions/price action mentioned (or concise summary)
+- marketConditions: 1-2 sentence summary in fluent English of today's market conditions/price action mentioned
 - marketBias: "BULLISH" | "BEARISH" | "NEUTRAL"
-- lessonsLearned: 1-2 sentence key takeaway from today's trades
-- nextDayPlan: 1-2 sentence actionable rule or game plan for tomorrow's session
+- lessonsLearned: 1-2 sentence key takeaway in fluent English from today's trades
+- nextDayPlan: 1-2 sentence actionable rule or game plan in fluent English for tomorrow's session
 - identifiedMistakes: array of strings of any trading errors mentioned (e.g. "EXITED_EARLY", "MOVED_STOP_LOSS", "REVENGE_TRADE", "OVERSIZED", "FOMO_ENTRY", "CHASED_ENTRY", "WIDER_STOP", "NO_STOP_LOSS", "OVERTRADING")
 
 Respond strictly in valid JSON:
@@ -188,13 +191,16 @@ Respond strictly in valid JSON:
 }`
       : `You are a trader psychology coach and voice transcription engine.
 ${phaseGuidance}
-Transcribe the trader's audio voice note accurately (preserve trading terms like SL, TP, BE, R-multiple, liquidity sweep, XAUUSD, NIFTY, lot size, etc.; if spoken in Hinglish or Hindi/English mix, transcribe clearly into readable English/Hinglish).
+Listen carefully and rewrite what the trader said into CLEAR, FLUENT, NATURAL, GRAMMATICALLY CORRECT ENGLISH:
+- Fix broken English, grammar mistakes, stutters, and filler words (e.g., "uh", "umm", "like", "matlab", "actually") automatically.
+- If spoken in Hindi, Hinglish, or mixed language, translate smoothly into crisp, natural trading English.
+- Preserve 100% of the trader's authentic meaning, emotions, and EVERY exact trading detail (tickers like XAUUSD, NIFTY, CRUDEOILMINI, prices, SL, TP, BE, R-multiples, lot sizes, liquidity sweep). Never invent numbers or facts not spoken.
 Analyze their emotional state, sentiment, and execution discipline:
 - emotionalState: "CONFIDENT" | "FRUSTRATED" | "TILTED" | "FEARFUL" | "GREEDY" | "DISCIPLINED" | "CALM"
 - disciplineScore: integer (1 to 5)
-- lessonsLearned: 1-2 sentence key takeaway or operational rule extracted from what they said
+- lessonsLearned: 1-2 sentence key takeaway or operational rule in crisp, fluent English extracted from what they said
 - identifiedMistakes: array of strings of any trading errors mentioned (e.g. "EXITED_EARLY", "MOVED_STOP_LOSS", "REVENGE_TRADE", "OVERSIZED", "FOMO_ENTRY", "CHASED_ENTRY", "WIDER_STOP", "NO_STOP_LOSS")
-- cleanTranscription: accurate text of what was spoken
+- cleanTranscription: polished, fluent, natural English version of what was spoken
 
 Respond strictly in valid JSON:
 {
@@ -318,6 +324,169 @@ Respond strictly in valid JSON:
       identifiedMistakes: [],
       transcriptionStatus: 'FAILED',
       transcriptionError: lastError,
+    };
+  }
+
+  /**
+   * Rephrases a voice note transcript (and optional lesson / next-day plan) into clear, fluent,
+   * natural trading English while preserving all exact prices, symbols, quantities, and real meaning.
+   * Gracefully falls back to the original text if AI is unavailable so saving never fails.
+   */
+  static async rephraseTranscript(params: {
+    userId: string | mongoose.Types.ObjectId;
+    transcript?: string;
+    lessonsLearned?: string;
+    nextDayPlan?: string;
+    recordedPhase?: string;
+    symbol?: string;
+  }): Promise<{
+    transcript?: string;
+    lessonsLearned?: string;
+    nextDayPlan?: string;
+    rephrased: boolean;
+    modelUsed?: string;
+  }> {
+    const rawTranscript = params.transcript?.trim();
+    const rawLesson = params.lessonsLearned?.trim();
+    const rawPlan = params.nextDayPlan?.trim();
+
+    if (!rawTranscript && !rawLesson && !rawPlan) {
+      return {
+        transcript: params.transcript,
+        lessonsLearned: params.lessonsLearned,
+        nextDayPlan: params.nextDayPlan,
+        rephrased: false,
+      };
+    }
+
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const user = await User.findById(uId).lean();
+    const geminiApiKey = this.resolveGeminiApiKey(user);
+
+    if (!geminiApiKey) {
+      return {
+        transcript: rawTranscript,
+        lessonsLearned: rawLesson,
+        nextDayPlan: rawPlan,
+        rephrased: false,
+      };
+    }
+
+    const preferredModel = (user as any)?.aiSettings?.model;
+    const candidateModels = Array.from(
+      new Set(
+        [
+          preferredModel,
+          'gemini-2.5-flash',
+          'gemini-2.0-flash',
+          'gemini-1.5-flash',
+          'gemini-flash-latest',
+        ].filter((m): m is string => Boolean(m && typeof m === 'string'))
+      )
+    );
+
+    const systemPrompt = `You are a trading journal editor who polishes spoken or typed trade notes into clear, fluent, natural, grammatically correct English.
+Rules:
+- Keep 100% of the trader's authentic meaning, first-person voice, emotions, and intent.
+- Fix broken grammar, awkward phrasing, stutters, and filler words ("uh", "umm", "matlab", "like").
+- Translate any Hindi/Hinglish phrases smoothly into crisp, natural trading English.
+- Preserve EVERY exact symbol, ticker, price level, stop loss, target, lot size, R-multiple, and timeframe mentioned. NEVER invent facts, prices, or outcomes that were not stated.
+- Keep it concise and natural (do not bloat short notes into long essays).
+
+Respond strictly in valid JSON matching the fields provided:
+{
+  "transcript": string | null,
+  "lessonsLearned": string | null,
+  "nextDayPlan": string | null
+}`;
+
+    const contextHeader = [
+      params.recordedPhase ? `Phase: ${params.recordedPhase}` : null,
+      params.symbol ? `Symbol: ${params.symbol}` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const payloadObj = {
+      transcript: rawTranscript || null,
+      lessonsLearned: rawLesson || null,
+      nextDayPlan: rawPlan || null,
+    };
+
+    for (const model of candidateModels) {
+      try {
+        AiUsageTrackerService.recordRequest(uId, 'VOICE_JOURNAL', model).catch(() => {});
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemPrompt }] },
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `${contextHeader ? `${contextHeader}\n` : ''}Polish these trade voice note fields into fluent English:\n${JSON.stringify(payloadObj)}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.15,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+
+        clearTimeout(timeout);
+        if (!res.ok) continue;
+
+        const resJson: any = await res.json();
+        const rawText = resJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) continue;
+
+        const cleanedJson = String(rawText)
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/```\s*$/i, '')
+          .trim();
+        const parsed = JSON.parse(cleanedJson);
+
+        const polishedTranscript =
+          rawTranscript && typeof parsed.transcript === 'string' && parsed.transcript.trim()
+            ? parsed.transcript.trim()
+            : rawTranscript;
+        const polishedLesson =
+          rawLesson && typeof parsed.lessonsLearned === 'string' && parsed.lessonsLearned.trim()
+            ? parsed.lessonsLearned.trim()
+            : rawLesson;
+        const polishedPlan =
+          rawPlan && typeof parsed.nextDayPlan === 'string' && parsed.nextDayPlan.trim()
+            ? parsed.nextDayPlan.trim()
+            : rawPlan;
+
+        return {
+          transcript: polishedTranscript,
+          lessonsLearned: polishedLesson,
+          nextDayPlan: polishedPlan,
+          rephrased: true,
+          modelUsed: model,
+        };
+      } catch (err: any) {
+        console.warn(`[AiVoiceJournalService] rephraseTranscript model ${model} failed:`, err?.message || err);
+      }
+    }
+
+    return {
+      transcript: rawTranscript,
+      lessonsLearned: rawLesson,
+      nextDayPlan: rawPlan,
+      rephrased: false,
     };
   }
 

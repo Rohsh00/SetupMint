@@ -837,6 +837,7 @@ export class VoiceNoteService {
       isPinned?: boolean;
       tags?: string[];
       tradeId?: string | null;
+      autoRephrase?: boolean;
     };
   }): Promise<IVoiceNote | null> {
     const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
@@ -894,6 +895,43 @@ export class VoiceNoteService {
     if (params.patch.isPinned !== undefined) vm.isPinned = Boolean(params.patch.isPinned);
     if (params.patch.tags !== undefined) vm.tags = params.patch.tags;
 
+    // Optional automatic AI English polishing on save/edit (graceful fallback if AI unavailable)
+    const shouldRephrase =
+      params.patch.autoRephrase === true &&
+      (Boolean(vm.transcript && vm.transcript !== PLACEHOLDER_TRANSCRIPT) ||
+        Boolean(vm.lessonsLearned) ||
+        Boolean(vm.nextDayPlan));
+
+    if (shouldRephrase) {
+      let tradeSymbol: string | undefined;
+      if (att.tradeId) {
+        const linked = await Trade.findById(att.tradeId).select('symbol').lean();
+        tradeSymbol = linked?.symbol;
+      }
+      const polished = await AiVoiceJournalService.rephraseTranscript({
+        userId: uId,
+        transcript: params.patch.transcript !== undefined ? vm.transcript : undefined,
+        lessonsLearned: params.patch.lessonsLearned !== undefined ? vm.lessonsLearned : undefined,
+        nextDayPlan: params.patch.nextDayPlan !== undefined ? vm.nextDayPlan : undefined,
+        recordedPhase: vm.recordedPhase,
+        symbol: tradeSymbol,
+      });
+      if (polished.rephrased) {
+        if (params.patch.transcript !== undefined && polished.transcript) {
+          vm.transcript = polished.transcript;
+        }
+        if (params.patch.lessonsLearned !== undefined && polished.lessonsLearned) {
+          vm.lessonsLearned = polished.lessonsLearned;
+        }
+        if (params.patch.nextDayPlan !== undefined && polished.nextDayPlan) {
+          vm.nextDayPlan = polished.nextDayPlan;
+        }
+        if (polished.modelUsed) {
+          vm.modelUsed = polished.modelUsed;
+        }
+      }
+    }
+
     att.voiceMeta = vm as any;
     att.markModified('voiceMeta');
     await att.save();
@@ -907,6 +945,54 @@ export class VoiceNoteService {
         await Trade.updateOne({ _id: newTradeId, userId: uId }, { $addToSet: { screenshotIds: att._id } });
         await this.syncTradeVoiceNoteCount(newTradeId);
       }
+    }
+
+    const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
+    return hydrated[0];
+  }
+
+  /**
+   * One-click AI English polishing for an existing voice note (rephrases transcript, lesson & plan
+   * into clear, fluent English while preserving exact trading details).
+   */
+  static async rephraseVoiceNote(params: {
+    userId: string | mongoose.Types.ObjectId;
+    id: string;
+  }): Promise<IVoiceNote | null> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const att = await Attachment.findOne({ _id: params.id, userId: uId });
+    if (!att) return null;
+
+    const vm = { ...(att.voiceMeta || {}) };
+    const currentTranscript = vm.transcript && vm.transcript !== PLACEHOLDER_TRANSCRIPT ? vm.transcript : undefined;
+    if (!currentTranscript && !vm.lessonsLearned && !vm.nextDayPlan) {
+      const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
+      return hydrated[0];
+    }
+
+    let tradeSymbol: string | undefined;
+    if (att.tradeId) {
+      const linked = await Trade.findById(att.tradeId).select('symbol').lean();
+      tradeSymbol = linked?.symbol;
+    }
+
+    const polished = await AiVoiceJournalService.rephraseTranscript({
+      userId: uId,
+      transcript: currentTranscript,
+      lessonsLearned: vm.lessonsLearned,
+      nextDayPlan: vm.nextDayPlan,
+      recordedPhase: vm.recordedPhase,
+      symbol: tradeSymbol,
+    });
+
+    if (polished.rephrased) {
+      if (polished.transcript) vm.transcript = polished.transcript;
+      if (polished.lessonsLearned) vm.lessonsLearned = polished.lessonsLearned;
+      if (polished.nextDayPlan) vm.nextDayPlan = polished.nextDayPlan;
+      if (polished.modelUsed) vm.modelUsed = polished.modelUsed;
+      att.voiceMeta = vm as any;
+      att.markModified('voiceMeta');
+      await att.save();
     }
 
     const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);

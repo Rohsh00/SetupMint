@@ -235,6 +235,24 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     }
   });
 
+  // POST /api/v1/voice-notes/:id/rephrase — One-click AI English polishing on existing transcript/lesson
+  app.post('/:id/rephrase', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    const updated = await VoiceNoteService.rephraseVoiceNote({
+      userId: req.user!.id,
+      id: req.params.id,
+    });
+    if (!updated) {
+      return reply.status(404).send({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Voice note not found.' },
+      });
+    }
+    return reply.send({
+      success: true,
+      data: updated,
+    });
+  });
+
   // POST /api/v1/voice-notes/:id/retry-transcribe — Re-run AI transcription on stored R2 audio
   app.post('/:id/retry-transcribe', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
     try {

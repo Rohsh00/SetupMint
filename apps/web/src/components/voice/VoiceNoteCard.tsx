@@ -13,7 +13,10 @@ import MenuItem from '@mui/material/MenuItem';
 import Tooltip from '@mui/material/Tooltip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Divider from '@mui/material/Divider';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import Checkbox from '@mui/material/Checkbox';
 import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import StarRounded from '@mui/icons-material/StarRounded';
 import StarBorderRounded from '@mui/icons-material/StarBorderRounded';
 import EditRounded from '@mui/icons-material/EditRounded';
@@ -30,7 +33,7 @@ import TipsAndUpdatesRounded from '@mui/icons-material/TipsAndUpdatesRounded';
 import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded';
 import NightsStayRounded from '@mui/icons-material/NightsStayRounded';
 import FlagRounded from '@mui/icons-material/FlagRounded';
-import type { IVoiceNote } from '@tradevault/shared';
+import type { IVoiceNote, VoiceNotePhase } from '@tradevault/shared';
 import { VoiceAudioPlayer } from './VoiceAudioPlayer.js';
 import { formatCurrency } from '../../lib/utils.js';
 
@@ -49,7 +52,9 @@ interface VoiceNoteCardProps {
       nextDayPlan?: string;
       emotionalState?: string;
       disciplineScore?: number;
+      recordedPhase?: VoiceNotePhase;
       isPinned?: boolean;
+      autoRephrase?: boolean;
     }
   ) => Promise<void>;
   onRetryTranscribe?: (id: string) => Promise<void>;
@@ -95,7 +100,10 @@ export function VoiceNoteCard({
   const [editLesson, setEditLesson] = useState(voiceNote.lessonsLearned || '');
   const [editNextDayPlan, setEditNextDayPlan] = useState(voiceNote.nextDayPlan || '');
   const [editEmotion, setEditEmotion] = useState(voiceNote.emotionalState || 'DISCIPLINED');
+  const [editPhase, setEditPhase] = useState<VoiceNotePhase>(voiceNote.recordedPhase || 'POST_TRADE');
+  const [autoRephraseOnSave, setAutoRephraseOnSave] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
+  const [isPolishing, setIsPolishing] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
 
   const isEodBrief = voiceNote.recordedPhase === 'EOD_BRIEF';
@@ -114,10 +122,27 @@ export function VoiceNoteCard({
         lessonsLearned: editLesson,
         ...(isEodBrief ? { nextDayPlan: editNextDayPlan } : {}),
         emotionalState: editEmotion,
+        recordedPhase: editPhase,
+        autoRephrase: autoRephraseOnSave,
       });
       setIsEditing(false);
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const handleQuickPolish = async () => {
+    if (!onUpdate || isPolishing || needsRetry) return;
+    setIsPolishing(true);
+    try {
+      await onUpdate(voiceNote.id, {
+        transcript: voiceNote.transcript,
+        lessonsLearned: voiceNote.lessonsLearned,
+        ...(isEodBrief ? { nextDayPlan: voiceNote.nextDayPlan } : {}),
+        autoRephrase: true,
+      });
+    } finally {
+      setIsPolishing(false);
     }
   };
 
@@ -348,8 +373,20 @@ export function VoiceNoteCard({
                 </IconButton>
               </Tooltip>
             )}
+            {onUpdate && !isEditing && !needsRetry && voiceNote.transcript && (
+              <Tooltip title="Polish English with AI (keep exact trade details)">
+                <IconButton
+                  size="small"
+                  onClick={handleQuickPolish}
+                  disabled={isPolishing || isBusy}
+                  sx={{ color: '#a855f7' }}
+                >
+                  {isPolishing ? <CircularProgress size={14} sx={{ color: '#a855f7' }} /> : <AutoAwesomeRounded sx={{ fontSize: 17 }} />}
+                </IconButton>
+              </Tooltip>
+            )}
             {onUpdate && !isEditing && (
-              <Tooltip title="Edit transcript & lesson">
+              <Tooltip title="Edit transcript, stage & lesson">
                 <IconButton
                   size="small"
                   onClick={() => {
@@ -358,6 +395,8 @@ export function VoiceNoteCard({
                     setEditLesson(voiceNote.lessonsLearned || '');
                     setEditNextDayPlan(voiceNote.nextDayPlan || '');
                     setEditEmotion(voiceNote.emotionalState || 'DISCIPLINED');
+                    setEditPhase(voiceNote.recordedPhase || 'POST_TRADE');
+                    setAutoRephraseOnSave(true);
                     setIsEditing(true);
                   }}
                   sx={{ color: 'text.secondary' }}
@@ -431,31 +470,61 @@ export function VoiceNoteCard({
                 fullWidth
               />
             )}
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-              <Select
-                size="small"
-                value={editEmotion}
-                onChange={(e) => setEditEmotion(e.target.value)}
-                sx={{ minWidth: 160 }}
-              >
-                {Object.keys(EMOTION_COLORS).map((emo) => (
-                  <MenuItem key={emo} value={emo}>
-                    {emo}
-                  </MenuItem>
-                ))}
-              </Select>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                <Select
+                  size="small"
+                  value={editPhase}
+                  onChange={(e) => setEditPhase(e.target.value as VoiceNotePhase)}
+                  sx={{ minWidth: 135 }}
+                >
+                  <MenuItem value="PRE_TRADE">Before Trade</MenuItem>
+                  <MenuItem value="IN_TRADE">During Trade</MenuItem>
+                  <MenuItem value="POST_TRADE">After Trade</MenuItem>
+                  <MenuItem value="DAILY">Daily Note</MenuItem>
+                  <MenuItem value="EOD_BRIEF">🌙 EOD Brief</MenuItem>
+                </Select>
+                <Select
+                  size="small"
+                  value={editEmotion}
+                  onChange={(e) => setEditEmotion(e.target.value)}
+                  sx={{ minWidth: 145 }}
+                >
+                  {Object.keys(EMOTION_COLORS).map((emo) => (
+                    <MenuItem key={emo} value={emo}>
+                      {emo}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </Box>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={autoRephraseOnSave}
+                    onChange={(e) => setAutoRephraseOnSave(e.target.checked)}
+                    sx={{ p: 0.5, color: '#a855f7', '&.Mui-checked': { color: '#a855f7' } }}
+                  />
+                }
+                label={
+                  <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>
+                    ✨ Auto-polish English on save
+                  </Typography>
+                }
+                sx={{ m: 0 }}
+              />
               <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button size="small" startIcon={<CloseRounded />} onClick={() => setIsEditing(false)}>
+                <Button size="small" startIcon={<CloseRounded />} onClick={() => setIsEditing(false)} disabled={isBusy}>
                   Cancel
                 </Button>
                 <Button
                   size="small"
                   variant="contained"
-                  startIcon={<CheckRounded />}
+                  startIcon={isBusy ? <CircularProgress size={14} color="inherit" /> : <CheckRounded />}
                   onClick={handleSaveEdit}
                   disabled={isBusy}
                 >
-                  Save
+                  {isBusy ? (autoRephraseOnSave ? 'Polishing...' : 'Saving...') : 'Save'}
                 </Button>
               </Box>
             </Box>

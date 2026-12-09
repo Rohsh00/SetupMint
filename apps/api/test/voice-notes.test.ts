@@ -539,4 +539,87 @@ describe('Voice Vault & Trade Voice Reflections API', () => {
       spy.mockRestore();
     }
   });
+
+  it('auto-rephrases broken English/Hinglish on edit when autoRephrase is true, preserves verbatim when false, and supports 1-click POST /rephrase', async () => {
+    const rephraseSpy = vi
+      .spyOn(AiVoiceJournalService, 'rephraseTranscript')
+      .mockImplementation(async (params: any) => ({
+        transcript: params.transcript
+          ? 'I entered short on CRUDEOILMINI at 7666 after the liquidity sweep, kept my stop loss at 7677, and stayed patient.'
+          : undefined,
+        lessonsLearned: params.lessonsLearned
+          ? 'Stay patient and let the setup play out to target.'
+          : undefined,
+        nextDayPlan: params.nextDayPlan,
+        rephrased: true,
+        modelUsed: 'test-mock',
+      }));
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/voice-notes',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          audioBase64: Buffer.from('AUDIO_BROKEN_ENG').toString('base64'),
+          mimeType: 'audio/webm',
+          durationSeconds: 10,
+          tradeId: tradeAId,
+          recordedPhase: 'PRE_TRADE',
+          caption: 'i enter short crudeoilmini 7666 after sweep sl 7677 matlab wait kiya',
+          source: 'WEB_MIC',
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const vnId = createRes.json().data.id;
+
+      // 1. Edit with autoRephrase: false -> preserves verbatim text without calling AI
+      const verbatimRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/voice-notes/${vnId}`,
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          transcript: 'raw text keep exact',
+          autoRephrase: false,
+        },
+      });
+      expect(verbatimRes.statusCode).toBe(200);
+      expect(verbatimRes.json().data.transcript).toBe('raw text keep exact');
+      expect(rephraseSpy).not.toHaveBeenCalled();
+
+      // 2. Edit with autoRephrase: true -> automatically polishes into fluent English
+      const polishedRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/voice-notes/${vnId}`,
+        headers: { Authorization: `Bearer ${token}` },
+        payload: {
+          transcript: 'i enter short crudeoilmini 7666 after sweep sl 7677 matlab wait kiya',
+          lessonsLearned: 'patient rehna target tak',
+          autoRephrase: true,
+        },
+      });
+      expect(polishedRes.statusCode).toBe(200);
+      expect(rephraseSpy).toHaveBeenCalledTimes(1);
+      expect(polishedRes.json().data.transcript).toContain('I entered short on CRUDEOILMINI at 7666');
+      expect(polishedRes.json().data.lessonsLearned).toContain('Stay patient');
+
+      // 3. One-click POST /:id/rephrase works on existing voice note
+      const oneClickRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/voice-notes/${vnId}/rephrase`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(oneClickRes.statusCode).toBe(200);
+      expect(rephraseSpy).toHaveBeenCalledTimes(2);
+      expect(oneClickRes.json().data.transcript).toContain('7666');
+
+      await app.inject({
+        method: 'DELETE',
+        url: `/api/v1/voice-notes/${vnId}`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } finally {
+      rephraseSpy.mockRestore();
+    }
+  });
 });

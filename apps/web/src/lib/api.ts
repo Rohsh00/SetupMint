@@ -1495,11 +1495,16 @@ export const api = {
         isPinned?: boolean;
         tags?: string[];
         tradeId?: string | null;
+        autoRephrase?: boolean;
       }
     ) =>
       request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
+      }),
+    rephrase: (id: string) =>
+      request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}/rephrase`, {
+        method: 'POST',
       }),
     retryTranscribe: (id: string) =>
       request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}/retry-transcribe`, {

@@ -526,7 +526,7 @@ export function DashboardPage() {
 
       {/* Quick-Start Onboarding Checklist (auto-hides once complete or dismissed) */}
       <QuickStartOnboardingCard
-        totalTrades={Number(stats?.totalTrades || 0)}
+        totalTrades={Number(stats?.closedTradesCount || 0) + Number(stats?.openTradesCount || 0)}
         onOpenTradeModal={outletCtx?.openTradeModal}
         onOpenFeatureGuide={outletCtx?.openFeatureGuide}
         onOpenWelcomeWizard={outletCtx?.openWelcomeWizard}

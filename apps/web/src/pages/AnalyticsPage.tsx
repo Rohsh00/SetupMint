@@ -743,7 +743,7 @@ export function AnalyticsPage() {
       </Box>
 
       {/* Guided Empty-State Banner when no trades exist in selected scope/range */}
-      {Number(stats?.totalTrades || 0) === 0 && (
+      {!isStatsLoading && Number(stats?.closedTradesCount || 0) + Number(stats?.openTradesCount || 0) === 0 && (
         <Card
           variant="outlined"
           sx={{

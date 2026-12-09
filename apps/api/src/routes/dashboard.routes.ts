@@ -332,6 +332,7 @@ export const dashboardRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       success: true,
       data: {
         ...stats,
+        totalTrades: (stats.closedTradesCount || 0) + (stats.openTradesCount || 0),
         availableSymbols,
         selectedSymbol: symbol || 'ALL',
         currency: accountCtx.isSingleCurrency ? accountCtx.primaryCurrency : undefined,

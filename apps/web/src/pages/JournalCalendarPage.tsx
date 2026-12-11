@@ -279,7 +279,14 @@ export function JournalCalendarPage() {
   React.useEffect(() => {
     if (dayDetails?.journal) {
       const j = dayDetails.journal;
-      setAiDebrief(j.aiDebrief || null);
+      const validDebrief =
+        j.aiDebrief &&
+        typeof j.aiDebrief.summary === 'string' &&
+        j.aiDebrief.summary.trim().length > 0 &&
+        typeof j.aiDebrief.disciplineScore === 'number'
+          ? j.aiDebrief
+          : null;
+      setAiDebrief(validDebrief);
       setMarketConditions(j.marketConditions || '');
       setMarketBias(j.marketBias || 'NEUTRAL');
       setEmotionalState(j.emotionalState || 'CALM');

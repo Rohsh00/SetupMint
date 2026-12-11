@@ -51,8 +51,20 @@ export class AiCoachService {
         $or: [{ scopeKey }, { scopeKey: 'ALL' }],
       }).lean();
 
-      if (existingJournal?.aiDebrief) {
-        return existingJournal.aiDebrief;
+      const cached = existingJournal?.aiDebrief;
+      if (
+        cached &&
+        typeof cached.summary === 'string' &&
+        cached.summary.trim().length > 0 &&
+        typeof cached.verdict === 'string' &&
+        cached.verdict.trim().length > 0 &&
+        typeof cached.disciplineScore === 'number' &&
+        Number.isFinite(cached.disciplineScore)
+      ) {
+        return {
+          ...cached,
+          date: cached.date || date,
+        };
       }
     }
 

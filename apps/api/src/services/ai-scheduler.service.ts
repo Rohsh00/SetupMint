@@ -175,6 +175,7 @@ export class AiSchedulerWorker {
       const debrief = await AiCoachService.getOrGenerateDebrief({
         userId: user._id,
         date: localDate,
+        forceRegenerate: true,
       });
 
       const rawToken = user.liveWatcherSettings?.telegramBotToken;
@@ -184,17 +185,23 @@ export class AiSchedulerWorker {
 
       if (!botToken || !chatId || !alertsEnabled) return;
 
-      const scoreStars = '⭐'.repeat(debrief.disciplineScore) + '☆'.repeat(5 - debrief.disciplineScore);
+      const safeScore = Math.min(5, Math.max(1, Math.round(Number(debrief.disciplineScore) || 3)));
+      const safeDate = debrief.date || localDate;
+      const safeVerdict = debrief.verdict || 'SESSION_REVIEW';
+      const safeSummary = debrief.summary || 'Session telemetry recorded.';
+      const safeRule = debrief.ruleForTomorrow || 'Follow your pre-trade checklist strictly on every setup.';
+
+      const scoreStars = '⭐'.repeat(safeScore) + '☆'.repeat(5 - safeScore);
       const isAi = debrief.isAiGenerated;
       const modelTag = isAi ? `🤖 ${debrief.modelUsed || 'Gemini Flash'}` : `⚡ Deterministic Quant Engine`;
 
       let text =
         `🧠 <b>End-of-Day AI Coach Debrief</b>\n` +
-        `📅 <b>Date:</b> <code>${debrief.date}</code> | <b>Discipline:</b> ${scoreStars} (${debrief.disciplineScore}/5)\n` +
+        `📅 <b>Date:</b> <code>${safeDate}</code> | <b>Discipline:</b> ${scoreStars} (${safeScore}/5)\n` +
         `Engine: <i>${modelTag}</i>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `🎯 <b>Verdict:</b> <code>${debrief.verdict}</code>\n\n` +
-        `📋 <b>Session Summary:</b>\n${debrief.summary}\n\n`;
+        `🎯 <b>Verdict:</b> <code>${safeVerdict}</code>\n\n` +
+        `📋 <b>Session Summary:</b>\n${safeSummary}\n\n`;
 
       if (debrief.strengths?.length) {
         text += `💪 <b>Observed Strengths:</b>\n` +
@@ -208,11 +215,11 @@ export class AiSchedulerWorker {
 
       text +=
         `🎯 <b>Rule for Tomorrow's Session:</b>\n` +
-        `<i>"${debrief.ruleForTomorrow}"</i>`;
+        `<i>"${safeRule}"</i>`;
 
       await TelegramAlertService.sendMessage(botToken, chatId, text, [
         [
-          { text: '🎙️ Record EOD Voice Brief', callback_data: `cmd_eod_voice:${debrief.date}` },
+          { text: '🎙️ Record EOD Voice Brief', callback_data: `cmd_eod_voice:${safeDate}` },
         ],
         [
           { text: '📊 Daily Summary', callback_data: 'cmd_summary' },

@@ -203,6 +203,13 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'macroNewsLockoutEnabled',
         'scaleInEnabled',
         'telegramNotifyOnAutoExecution',
+        'autoBreakevenEnabled',
+        'equityKillSwitchEnabled',
+        'dailyProfitTargetLockEnabled',
+        'nakedSlAutoRescueEnabled',
+        'weekendGapShieldEnabled',
+        'stagnationAutoExitEnabled',
+        'webhookAutoEntryEnabled',
       ] as const;
 
       for (const k of booleanKeys) {
@@ -239,6 +246,20 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'openingBellFreezeMinutes',
         'scaleInTriggerR',
         'scaleInSizePercent',
+        'autoBreakevenTriggerR',
+        'dailyLossAutoFlattenPercent',
+        'dailyProfitTargetAmount',
+        'dailyProfitTargetR',
+        'nakedSlGraceSeconds',
+        'nakedSlRiskPercent',
+        'nakedSlDefaultPoints',
+        'newsBlackoutMinutesBefore',
+        'weekendFlattenMinutesBeforeClose',
+        'stagnationMinutes',
+        'stagnationMaxMoveR',
+        'countdownAbortSeconds',
+        'limitFallbackToMarketSeconds',
+        'webhookDefaultRiskPercent',
       ] as const;
 
       for (const k of numberKeys) {
@@ -264,6 +285,10 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'activePresetId',
         'telegramChartTimeframe',
         'goldNewsImpactFilter',
+        'dailyProfitTargetAction',
+        'newsBlackoutPolicy',
+        'executionConfirmationMode',
+        'webhookDefaultAccountId',
       ] as const;
 
       for (const k of stringKeys) {

@@ -1,0 +1,660 @@
+import Decimal from './decimal.js';
+import type {
+  IAutoExecutionSimulationCurrencyBreakdown,
+  IAutoExecutionSimulationInput,
+  IAutoExecutionSimulationResult,
+  IAutoExecutionSimulationTradeRow,
+} from '@tradevault/shared';
+
+function roundToTick(price: Decimal, tickSize: number, direction: 'LONG' | 'SHORT'): number {
+  const tick = new Decimal(tickSize > 0 ? tickSize : 0.01);
+  // For LONG SL, floor to tick so we never overshoot above LTP; for SHORT SL, ceil to tick
+  const steps =
+    direction === 'LONG'
+      ? price.dividedBy(tick).floor()
+      : price.dividedBy(tick).ceil();
+  return Number(steps.times(tick).toFixed(6));
+}
+
+export interface DynamicTrailingInput {
+  direction: 'LONG' | 'SHORT';
+  entryPrice: number;
+  currentLtp: number;
+  peakPrice?: number;
+  initialStopLoss?: number;
+  currentStopLoss?: number;
+  currentR: number;
+  peakR?: number;
+  tickSize?: number;
+  beCushionTicks?: number;
+  autoBreakevenEnabled?: boolean;
+  autoBreakevenTriggerR?: number;
+  dynamicTrailingEnabled?: boolean;
+  dynamicTriggerR?: number;
+  dynamicTrailType?: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
+  dynamicStepR?: number;
+  dynamicTrailPoints?: number;
+  recentSwingPrice?: number;
+}
+
+export interface DynamicTrailingEvaluation {
+  shouldModifySl: boolean;
+  newStopLoss?: number;
+  triggerType?: 'AUTO_BREAKEVEN' | 'DYNAMIC_STEP_R' | 'DYNAMIC_POINTS' | 'DYNAMIC_SWING';
+  reason?: string;
+}
+
+/**
+ * Pure Decimal.js evaluator for standalone Auto-Breakeven + Continuous Dynamic Trailing SL.
+ * Enforces the strict favorable-only invariant (NEVER widens stop loss, NEVER crosses current LTP).
+ */
+export function evaluateDynamicTrailingStop(input: DynamicTrailingInput): DynamicTrailingEvaluation {
+  const {
+    direction,
+    entryPrice,
+    currentLtp,
+    initialStopLoss,
+    currentStopLoss,
+    currentR,
+    tickSize = 0.05,
+    beCushionTicks = 2,
+  } = input;
+
+  if (!entryPrice || entryPrice <= 0 || !currentLtp || currentLtp <= 0) {
+    return { shouldModifySl: false };
+  }
+
+  const entryD = new Decimal(entryPrice);
+  const ltpD = new Decimal(currentLtp);
+  const tickD = new Decimal(tickSize > 0 ? tickSize : 0.05);
+  const cushionD = tickD.times(Math.max(0, beCushionTicks));
+  const riskDistD =
+    initialStopLoss && initialStopLoss > 0
+      ? entryD.minus(initialStopLoss).abs()
+      : new Decimal(0);
+
+  const candidates: Array<{
+    sl: Decimal;
+    type: 'AUTO_BREAKEVEN' | 'DYNAMIC_STEP_R' | 'DYNAMIC_POINTS' | 'DYNAMIC_SWING';
+    reason: string;
+  }> = [];
+
+  // 1. Standalone Auto-Breakeven trigger
+  const beTriggerR = input.autoBreakevenTriggerR ?? 1.0;
+  if (input.autoBreakevenEnabled && currentR >= beTriggerR) {
+    const beSl = direction === 'LONG' ? entryD.plus(cushionD) : entryD.minus(cushionD);
+    candidates.push({
+      sl: beSl,
+      type: 'AUTO_BREAKEVEN',
+      reason: `Auto-BE triggered at +${currentR.toFixed(2)}R (threshold +${beTriggerR}R)`,
+    });
+  }
+
+  // 2. Continuous Dynamic Trailing SL
+  const dynTriggerR = input.dynamicTriggerR ?? 1.5;
+  const effectivePeakR = Math.max(currentR, input.peakR ?? currentR);
+  if (input.dynamicTrailingEnabled && effectivePeakR >= dynTriggerR) {
+    const mode = input.dynamicTrailType || 'STEP_R';
+
+    if (mode === 'STEP_R' && riskDistD.gt(0)) {
+      const stepR = Math.max(0.25, input.dynamicStepR ?? 0.5);
+      // Lock in R one full step behind current R floor (e.g., at +2.1R with 0.5R step -> lock +1.5R)
+      const steppedR = new Decimal(currentR).dividedBy(stepR).floor().times(stepR).minus(stepR);
+      if (steppedR.gte(0)) {
+        const offset = riskDistD.times(steppedR);
+        const stepSl =
+          direction === 'LONG'
+            ? entryD.plus(offset).plus(steppedR.eq(0) ? cushionD : 0)
+            : entryD.minus(offset).minus(steppedR.eq(0) ? cushionD : 0);
+        candidates.push({
+          sl: stepSl,
+          type: 'DYNAMIC_STEP_R',
+          reason: `Step-R trail locked +${steppedR.toFixed(2)}R at +${currentR.toFixed(2)}R`,
+        });
+      }
+    } else if (mode === 'HIGH_WATER_POINTS') {
+      const trailPts = new Decimal(Math.max(tickSize, input.dynamicTrailPoints ?? 15));
+      const anchor =
+        input.peakPrice && input.peakPrice > 0
+          ? direction === 'LONG'
+            ? Decimal.max(ltpD, input.peakPrice)
+            : Decimal.min(ltpD, input.peakPrice)
+          : ltpD;
+      const ptsSl = direction === 'LONG' ? anchor.minus(trailPts) : anchor.plus(trailPts);
+      candidates.push({
+        sl: ptsSl,
+        type: 'DYNAMIC_POINTS',
+        reason: `High-water trail (${trailPts.toFixed(2)} pts behind ${anchor.toFixed(2)})`,
+      });
+    } else if (mode === 'SWING_CANDLE' && input.recentSwingPrice && input.recentSwingPrice > 0) {
+      const swingD = new Decimal(input.recentSwingPrice);
+      const swingSl = direction === 'LONG' ? swingD.minus(cushionD) : swingD.plus(cushionD);
+      candidates.push({
+        sl: swingSl,
+        type: 'DYNAMIC_SWING',
+        reason: `Swing-candle trail behind ${swingD.toFixed(2)}`,
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return { shouldModifySl: false };
+  }
+
+  // Pick the most protective valid candidate (strictly on the safe side of LTP and tighter than current SL)
+  const minBufferFromLtp = tickD.times(2);
+  let best: (typeof candidates)[0] | null = null;
+
+  for (const c of candidates) {
+    // Must stay safely behind current LTP so we don't immediately stop out due to crossing price
+    if (direction === 'LONG' && c.sl.gte(ltpD.minus(minBufferFromLtp))) continue;
+    if (direction === 'SHORT' && c.sl.lte(ltpD.plus(minBufferFromLtp))) continue;
+
+    if (!best) {
+      best = c;
+    } else if (direction === 'LONG' ? c.sl.gt(best.sl) : c.sl.lt(best.sl)) {
+      best = c;
+    }
+  }
+
+  if (!best) {
+    return { shouldModifySl: false };
+  }
+
+  const snapped = roundToTick(best.sl, tickSize, direction);
+  const currentSlNum = currentStopLoss && currentStopLoss > 0 ? currentStopLoss : undefined;
+
+  // Strict favorable-only invariant (must improve by at least 1 tick)
+  if (currentSlNum !== undefined) {
+    const diff =
+      direction === 'LONG'
+        ? new Decimal(snapped).minus(currentSlNum)
+        : new Decimal(currentSlNum).minus(snapped);
+    if (diff.lt(tickD)) {
+      return { shouldModifySl: false };
+    }
+  }
+
+  return {
+    shouldModifySl: true,
+    newStopLoss: snapped,
+    triggerType: best.type,
+    reason: best.reason,
+  };
+}
+
+export interface EquityKillSwitchInput {
+  currency: string;
+  todayRealizedPnL: number;
+  todayFloatingPnL: number;
+  todayTotalR?: number;
+  dailyLossLimit?: number; // positive number, e.g. 5000 INR or 250 USD
+  equityKillSwitchEnabled?: boolean;
+  dailyLossAutoFlattenPercent?: number; // e.g. 90
+  dailyProfitTargetLockEnabled?: boolean;
+  dailyProfitTargetAmount?: number; // positive number in account currency
+  dailyProfitTargetR?: number; // positive R target
+  dailyProfitTargetAction?: 'LOCK_BE' | 'FLATTEN_AND_LOCK';
+}
+
+export interface EquityKillSwitchEvaluation {
+  triggered: boolean;
+  action?: 'FLATTEN_DAILY_LOSS' | 'LOCK_BE_PROFIT_TARGET' | 'FLATTEN_PROFIT_TARGET';
+  totalDailyPnL: number;
+  reason?: string;
+}
+
+/**
+ * Pure per-account (single-currency) evaluator for Hard Daily Loss Auto-Flatten
+ * and Green-Day Profit Target Lock.
+ */
+export function evaluateEquityKillSwitch(input: EquityKillSwitchInput): EquityKillSwitchEvaluation {
+  const totalDailyPnL = new Decimal(input.todayRealizedPnL || 0)
+    .plus(input.todayFloatingPnL || 0)
+    .toDecimalPlaces(2)
+    .toNumber();
+
+  // 1. Hard Daily Loss / Prop Drawdown Kill-Switch (highest priority)
+  if (input.equityKillSwitchEnabled && input.dailyLossLimit && input.dailyLossLimit > 0) {
+    const thresholdPct = Math.min(100, Math.max(50, input.dailyLossAutoFlattenPercent ?? 90));
+    const triggerLoss = new Decimal(input.dailyLossLimit).times(thresholdPct).dividedBy(100);
+    if (new Decimal(totalDailyPnL).lte(triggerLoss.negated())) {
+      return {
+        triggered: true,
+        action: 'FLATTEN_DAILY_LOSS',
+        totalDailyPnL,
+        reason: `Daily equity loss (${totalDailyPnL.toFixed(2)} ${input.currency}) hit ${thresholdPct}% of ${input.dailyLossLimit.toFixed(2)} ${input.currency} limit.`,
+      };
+    }
+  }
+
+  // 2. Green-Day Profit Target Lock
+  if (input.dailyProfitTargetLockEnabled) {
+    const hitAmount =
+      input.dailyProfitTargetAmount &&
+      input.dailyProfitTargetAmount > 0 &&
+      totalDailyPnL >= input.dailyProfitTargetAmount;
+    const hitR =
+      input.dailyProfitTargetR &&
+      input.dailyProfitTargetR > 0 &&
+      typeof input.todayTotalR === 'number' &&
+      input.todayTotalR >= input.dailyProfitTargetR;
+
+    if (hitAmount || hitR) {
+      const action =
+        input.dailyProfitTargetAction === 'FLATTEN_AND_LOCK'
+          ? 'FLATTEN_PROFIT_TARGET'
+          : 'LOCK_BE_PROFIT_TARGET';
+      const detail = hitAmount
+        ? `daily P&L +${totalDailyPnL.toFixed(2)} ${input.currency} >= +${input.dailyProfitTargetAmount} ${input.currency}`
+        : `daily R +${(input.todayTotalR || 0).toFixed(2)}R >= +${input.dailyProfitTargetR}R`;
+      return {
+        triggered: true,
+        action,
+        totalDailyPnL,
+        reason: `Green-Day Profit Target reached (${detail}).`,
+      };
+    }
+  }
+
+  return { triggered: false, totalDailyPnL };
+}
+
+export interface NakedSlRescueInput {
+  direction: 'LONG' | 'SHORT';
+  entryPrice: number;
+  currentLtp: number;
+  quantity: number;
+  contractMultiplier?: number;
+  accountBalance?: number;
+  tickSize?: number;
+  ageSeconds: number;
+  graceSeconds?: number;
+  riskPercent?: number; // e.g. 1.0%
+  defaultPoints?: number; // fallback stop distance
+}
+
+export interface NakedSlRescueEvaluation {
+  shouldAttachSl: boolean;
+  rescueStopLoss?: number;
+  reason?: string;
+}
+
+/**
+ * Computes an emergency broker Stop-Loss for open positions missing an active SL order.
+ */
+export function evaluateNakedPositionRescueSL(input: NakedSlRescueInput): NakedSlRescueEvaluation {
+  const grace = Math.max(10, input.graceSeconds ?? 45);
+  if (input.ageSeconds < grace) {
+    return { shouldAttachSl: false };
+  }
+  if (!input.entryPrice || input.entryPrice <= 0 || !input.currentLtp || input.currentLtp <= 0 || input.quantity <= 0) {
+    return { shouldAttachSl: false };
+  }
+
+  const tick = input.tickSize && input.tickSize > 0 ? input.tickSize : 0.05;
+  const mult = input.contractMultiplier && input.contractMultiplier > 0 ? input.contractMultiplier : 1;
+
+  let stopDist = new Decimal(Math.max(tick * 5, input.defaultPoints ?? 25));
+
+  if (input.accountBalance && input.accountBalance > 0 && input.riskPercent && input.riskPercent > 0) {
+    const maxRiskMoney = new Decimal(input.accountBalance).times(input.riskPercent).dividedBy(100);
+    const derivedDist = maxRiskMoney.dividedBy(new Decimal(input.quantity).times(mult));
+    if (derivedDist.gt(tick * 3)) {
+      stopDist = derivedDist;
+    }
+  }
+
+  // Anchor from the worse of entryPrice and currentLtp so the stop is ALWAYS valid on the broker
+  const entryD = new Decimal(input.entryPrice);
+  const ltpD = new Decimal(input.currentLtp);
+  const rawSl =
+    input.direction === 'LONG'
+      ? Decimal.min(entryD.minus(stopDist), ltpD.minus(new Decimal(tick).times(5)))
+      : Decimal.max(entryD.plus(stopDist), ltpD.plus(new Decimal(tick).times(5)));
+
+  if (rawSl.lte(0)) {
+    return { shouldAttachSl: false };
+  }
+
+  const rescueStopLoss = roundToTick(rawSl, tick, input.direction);
+  return {
+    shouldAttachSl: true,
+    rescueStopLoss,
+    reason: `Naked position open for ${Math.round(input.ageSeconds)}s (>${grace}s grace) — emergency SL attached at ${rescueStopLoss}.`,
+  };
+}
+
+export interface RiskFreeScaleInInput {
+  direction: 'LONG' | 'SHORT';
+  entryPrice: number;
+  currentLtp: number;
+  currentStopLoss?: number;
+  existingQuantity: number;
+  lotSize?: number;
+  tickSize?: number;
+  currentR: number;
+  scaleInTriggerR?: number;
+  scaleInSizePercent?: number; // e.g. 25
+  scaleInCondition?: 'AFTER_TRUE_BE' | 'AFTER_T1' | 'ALWAYS';
+  t1Executed?: boolean;
+}
+
+export interface RiskFreeScaleInEvaluation {
+  shouldScaleIn: boolean;
+  addQuantity?: number;
+  combinedBreakevenSl?: number;
+  reason?: string;
+}
+
+/**
+ * Evaluates risk-free pyramiding: verifies trigger R and risk-free condition (SL >= Entry),
+ * calculates add quantity snapped to lotSize, and calculates the new combined SL so total net risk stays <= 0R.
+ */
+export function evaluateRiskFreeScaleIn(input: RiskFreeScaleInInput): RiskFreeScaleInEvaluation {
+  const triggerR = input.scaleInTriggerR ?? 1.5;
+  if (input.currentR < triggerR) {
+    return { shouldScaleIn: false };
+  }
+
+  const cond = input.scaleInCondition || 'AFTER_TRUE_BE';
+  if (cond === 'AFTER_TRUE_BE') {
+    if (!input.currentStopLoss || input.currentStopLoss <= 0) {
+      return { shouldScaleIn: false };
+    }
+    const isAtBe =
+      input.direction === 'LONG'
+        ? input.currentStopLoss >= input.entryPrice
+        : input.currentStopLoss <= input.entryPrice;
+    if (!isAtBe) {
+      return { shouldScaleIn: false };
+    }
+  } else if (cond === 'AFTER_T1' && !input.t1Executed) {
+    return { shouldScaleIn: false };
+  }
+
+  const pct = Math.min(100, Math.max(5, input.scaleInSizePercent ?? 25));
+  const lot = input.lotSize && input.lotSize > 0 ? input.lotSize : 1;
+  const rawAdd = new Decimal(input.existingQuantity).times(pct).dividedBy(100);
+  const addQty = rawAdd.dividedBy(lot).floor().times(lot).toNumber();
+
+  if (addQty <= 0) {
+    return { shouldScaleIn: false };
+  }
+
+  // Weighted average entry of combined position = (existingQty * entry + addQty * ltp) / (existingQty + addQty)
+  // Setting combined SL to weighted avg entry (+1 tick cushion) keeps net combined trade risk <= 0R!
+  const q1 = new Decimal(input.existingQuantity);
+  const q2 = new Decimal(addQty);
+  const avgEntry = q1.times(input.entryPrice).plus(q2.times(input.currentLtp)).dividedBy(q1.plus(q2));
+  const tick = input.tickSize && input.tickSize > 0 ? input.tickSize : 0.05;
+  const cushion = new Decimal(tick).times(2);
+  const targetSl = input.direction === 'LONG' ? avgEntry.plus(cushion) : avgEntry.minus(cushion);
+
+  // Ensure new SL does not cross current LTP
+  const ltpD = new Decimal(input.currentLtp);
+  if (input.direction === 'LONG' && targetSl.gte(ltpD.minus(cushion))) {
+    return { shouldScaleIn: false };
+  }
+  if (input.direction === 'SHORT' && targetSl.lte(ltpD.plus(cushion))) {
+    return { shouldScaleIn: false };
+  }
+
+  const combinedBreakevenSl = roundToTick(targetSl, tick, input.direction);
+  return {
+    shouldScaleIn: true,
+    addQuantity: addQty,
+    combinedBreakevenSl,
+    reason: `Risk-free scale-in (+${addQty} units at +${input.currentR.toFixed(2)}R) with combined breakeven SL at ${combinedBreakevenSl}.`,
+  };
+}
+
+export interface StagnationTimeStopInput {
+  ageMinutes: number;
+  currentR: number;
+  peakR?: number;
+  stagnationMinutes?: number;
+  stagnationMaxMoveR?: number;
+}
+
+export function evaluateStagnationTimeStop(input: StagnationTimeStopInput): { shouldExit: boolean; reason?: string } {
+  const maxMins = Math.max(5, input.stagnationMinutes ?? 45);
+  const maxMoveR = Math.max(0.05, input.stagnationMaxMoveR ?? 0.3);
+  const peak = input.peakR ?? Math.max(0, input.currentR);
+
+  if (input.ageMinutes >= maxMins && Math.abs(input.currentR) <= maxMoveR && peak <= maxMoveR + 0.15) {
+    return {
+      shouldExit: true,
+      reason: `Trade stagnated for ${Math.round(input.ageMinutes)}m (≥${maxMins}m) within ±${maxMoveR}R (current ${input.currentR.toFixed(2)}R).`,
+    };
+  }
+  return { shouldExit: false };
+}
+
+/**
+ * Checks if `now` is within `minutesBeforeClose` of Friday Forex/Gold weekly close (21:00 UTC).
+ */
+export function evaluateWeekendGapShield(
+  now: Date,
+  minutesBeforeClose = 15
+): { shouldFlatten: boolean; reason?: string } {
+  const utcDay = now.getUTCDay(); // 5 = Friday
+  if (utcDay !== 5) return { shouldFlatten: false };
+
+  const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const closeMins = 21 * 60; // 21:00 UTC (5:00 PM EDT / 4:00 PM EST conservative close window)
+  const windowStart = closeMins - Math.max(5, Math.min(120, minutesBeforeClose));
+
+  if (utcMins >= windowStart && utcMins <= closeMins + 15) {
+    return {
+      shouldFlatten: true,
+      reason: `Friday Weekend Gap Shield active (${closeMins - utcMins}m to weekly market close).`,
+    };
+  }
+  return { shouldFlatten: false };
+}
+
+export interface SimulationHistoricalTrade {
+  id: string;
+  symbol: string;
+  date: string;
+  currency: string;
+  netPnL: number;
+  realizedR?: number;
+  initialRiskAmount?: number;
+  peakMfeR?: number;
+  maeR?: number;
+}
+
+/**
+ * Pure What-If Auto-Execution Simulator (Feature #8).
+ * Replays Auto-BE, T1/T2 partial ladders, Dynamic Step-R Trailing, and Giveback Auto-Exit
+ * across closed historical trades using Decimal.js precision & strict per-currency isolation.
+ */
+export function simulateAutoExecutionRules(
+  trades: SimulationHistoricalTrade[],
+  rules: IAutoExecutionSimulationInput
+): IAutoExecutionSimulationResult {
+  const autoBe = Boolean(rules.autoBreakevenEnabled);
+  const beTriggerR = rules.autoBreakevenTriggerR ?? 1.0;
+  const t1R = rules.t1MultipleR ?? 1.0;
+  const t1Ratio = Math.min(1, Math.max(0, rules.t1ExitRatio ?? 0.5));
+  const t2Enabled = Boolean(rules.t2Enabled);
+  const t2R = rules.t2MultipleR ?? 2.0;
+  const t2Ratio = Math.min(1 - t1Ratio, Math.max(0, rules.t2ExitRatio ?? 0.25));
+  const dynTrail = Boolean(rules.dynamicTrailingEnabled);
+  const dynTriggerR = rules.dynamicTriggerR ?? 1.5;
+  const dynStepR = Math.max(0.25, rules.dynamicStepR ?? 0.5);
+  const gbEnabled = Boolean(rules.givebackAutoExitEnabled);
+  const gbMinPeakR = rules.givebackMinPeakR ?? 1.5;
+  const gbMaxPct = Math.min(90, Math.max(10, rules.givebackMaxPercent ?? 35));
+
+  const rows: IAutoExecutionSimulationTradeRow[] = [];
+  const currencyMap = new Map<
+    string,
+    {
+      tradesCount: number;
+      actualPnL: Decimal;
+      simPnL: Decimal;
+      actualR: Decimal;
+      simR: Decimal;
+    }
+  >();
+
+  let tradesImproved = 0;
+  let tradesHurt = 0;
+  let tradesUnchanged = 0;
+  let totalActualR = new Decimal(0);
+  let totalSimR = new Decimal(0);
+
+  for (const t of trades) {
+    const actualPnLD = new Decimal(t.netPnL || 0);
+    // Derive 1R monetary unit cleanly
+    let riskUnitD: Decimal;
+    let actualRD: Decimal;
+
+    if (t.initialRiskAmount && t.initialRiskAmount > 0) {
+      riskUnitD = new Decimal(t.initialRiskAmount);
+      actualRD =
+        typeof t.realizedR === 'number' && Number.isFinite(t.realizedR)
+          ? new Decimal(t.realizedR)
+          : actualPnLD.dividedBy(riskUnitD);
+    } else if (typeof t.realizedR === 'number' && Number.isFinite(t.realizedR) && Math.abs(t.realizedR) > 0.01) {
+      actualRD = new Decimal(t.realizedR);
+      riskUnitD = actualPnLD.dividedBy(actualRD).abs();
+    } else {
+      // Skip trades without risk telemetry so simulation stays mathematically grounded
+      continue;
+    }
+
+    const peakMfeR = Math.max(
+      typeof t.peakMfeR === 'number' && Number.isFinite(t.peakMfeR) ? t.peakMfeR : 0,
+      actualRD.gt(0) ? actualRD.toNumber() : 0
+    );
+
+    const triggeredRules: string[] = [];
+    let remainingWeight = new Decimal(1);
+    let bankedR = new Decimal(0);
+
+    // 1. T1 Partial Profit Booking
+    if (t1Ratio > 0 && peakMfeR >= t1R) {
+      const w = Decimal.min(remainingWeight, new Decimal(t1Ratio));
+      bankedR = bankedR.plus(w.times(t1R));
+      remainingWeight = remainingWeight.minus(w);
+      triggeredRules.push(`T1 ${(w.times(100)).toFixed(0)}% @ +${t1R}R`);
+    }
+
+    // 2. T2 Partial Profit Booking
+    if (t2Enabled && t2Ratio > 0 && remainingWeight.gt(0) && peakMfeR >= t2R) {
+      const w = Decimal.min(remainingWeight, new Decimal(t2Ratio));
+      bankedR = bankedR.plus(w.times(t2R));
+      remainingWeight = remainingWeight.minus(w);
+      triggeredRules.push(`T2 ${(w.times(100)).toFixed(0)}% @ +${t2R}R`);
+    }
+
+    // 3. Determine floor R for remaining runner (from Auto-BE, Dynamic Step-R Trail, and Giveback Radar)
+    let runnerExitR = actualRD;
+
+    if (remainingWeight.gt(0)) {
+      let protectedFloorR: Decimal | null = null;
+
+      if (autoBe && peakMfeR >= beTriggerR) {
+        protectedFloorR = new Decimal(0.05); // BE + small cushion
+        triggeredRules.push(`Auto-BE @ +${beTriggerR}R`);
+      }
+
+      if (dynTrail && peakMfeR >= dynTriggerR) {
+        const trailFloor = new Decimal(peakMfeR)
+          .dividedBy(dynStepR)
+          .floor()
+          .times(dynStepR)
+          .minus(dynStepR);
+        if (trailFloor.gt(protectedFloorR ?? new Decimal(-999))) {
+          protectedFloorR = trailFloor;
+          triggeredRules.push(`Trail Floor +${trailFloor.toFixed(2)}R`);
+        }
+      }
+
+      if (gbEnabled && peakMfeR >= gbMinPeakR) {
+        const gbFloor = new Decimal(peakMfeR).times(new Decimal(100 - gbMaxPct).dividedBy(100));
+        if (gbFloor.gt(protectedFloorR ?? new Decimal(-999))) {
+          protectedFloorR = gbFloor;
+          triggeredRules.push(`Giveback Shield +${gbFloor.toFixed(2)}R`);
+        }
+      }
+
+      if (protectedFloorR !== null && runnerExitR.lt(protectedFloorR)) {
+        runnerExitR = protectedFloorR;
+      }
+    }
+
+    const simRD = bankedR.plus(remainingWeight.times(runnerExitR));
+    const simPnLD = simRD.times(riskUnitD);
+    const deltaRD = simRD.minus(actualRD);
+    const deltaPnLD = simPnLD.minus(actualPnLD);
+
+    totalActualR = totalActualR.plus(actualRD);
+    totalSimR = totalSimR.plus(simRD);
+
+    if (deltaRD.gt(0.02)) tradesImproved++;
+    else if (deltaRD.lt(-0.02)) tradesHurt++;
+    else tradesUnchanged++;
+
+    const cur = (t.currency || 'USD').toUpperCase();
+    const bucket = currencyMap.get(cur) || {
+      tradesCount: 0,
+      actualPnL: new Decimal(0),
+      simPnL: new Decimal(0),
+      actualR: new Decimal(0),
+      simR: new Decimal(0),
+    };
+    bucket.tradesCount++;
+    bucket.actualPnL = bucket.actualPnL.plus(actualPnLD);
+    bucket.simPnL = bucket.simPnL.plus(simPnLD);
+    bucket.actualR = bucket.actualR.plus(actualRD);
+    bucket.simR = bucket.simR.plus(simRD);
+    currencyMap.set(cur, bucket);
+
+    rows.push({
+      tradeId: t.id,
+      symbol: t.symbol,
+      date: t.date,
+      currency: cur,
+      actualR: Number(actualRD.toFixed(2)),
+      simulatedR: Number(simRD.toFixed(2)),
+      deltaR: Number(deltaRD.toFixed(2)),
+      actualPnL: Number(actualPnLD.toFixed(2)),
+      simulatedPnL: Number(simPnLD.toFixed(2)),
+      deltaPnL: Number(deltaPnLD.toFixed(2)),
+      peakMfeR: Number(peakMfeR.toFixed(2)),
+      triggeredRules,
+    });
+  }
+
+  const byCurrency: IAutoExecutionSimulationCurrencyBreakdown[] = Array.from(currencyMap.entries()).map(
+    ([currency, b]) => ({
+      currency,
+      tradesCount: b.tradesCount,
+      actualNetPnL: Number(b.actualPnL.toFixed(2)),
+      simulatedNetPnL: Number(b.simPnL.toFixed(2)),
+      deltaPnL: Number(b.simPnL.minus(b.actualPnL).toFixed(2)),
+      actualTotalR: Number(b.actualR.toFixed(2)),
+      simulatedTotalR: Number(b.simR.toFixed(2)),
+      deltaR: Number(b.simR.minus(b.actualR).toFixed(2)),
+    })
+  );
+
+  rows.sort((a, b) => Math.abs(b.deltaR) - Math.abs(a.deltaR));
+
+  return {
+    tradesEvaluated: rows.length,
+    tradesImproved,
+    tradesHurt,
+    tradesUnchanged,
+    actualTotalR: Number(totalActualR.toFixed(2)),
+    simulatedTotalR: Number(totalSimR.toFixed(2)),
+    deltaR: Number(totalSimR.minus(totalActualR).toFixed(2)),
+    byCurrency,
+    topImpactedTrades: rows.slice(0, 15),
+  };
+}

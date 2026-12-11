@@ -39,6 +39,8 @@ import ShowChartRounded from '@mui/icons-material/ShowChartRounded';
 import NotificationsActiveRounded from '@mui/icons-material/NotificationsActiveRounded';
 import AddCircleOutlineRounded from '@mui/icons-material/AddCircleOutlineRounded';
 import { formatCurrency } from '../../lib/utils.js';
+import { AutoExecutionAdvancedControls } from './AutoExecutionAdvancedControls.js';
+import { AutoExecutionSimAndAuditPanel } from './AutoExecutionSimAndAuditPanel.js';
 
 export interface ExecutionSettingsTabProps {
   settingsCurrency: string;
@@ -253,6 +255,7 @@ export function ExecutionSettingsTab({
   const runnerPercent = Math.max(0, 100 - t1ExitPercent - (t2Enabled ? t2ExitPercent : 0));
 
   return (
+    <>
     <form onSubmit={onSave} style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       {/* ── TOP COCKPIT HEADER ── */}
       <Box
@@ -1634,5 +1637,10 @@ export function ExecutionSettingsTab({
         </Button>
       </Box>
     </form>
+
+    {/* Institutional Auto-Execution Suite (All 9 Upgrades) */}
+    <AutoExecutionAdvancedControls />
+    <AutoExecutionSimAndAuditPanel />
+    </>
   );
 }

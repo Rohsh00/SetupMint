@@ -1,0 +1,225 @@
+import { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { requireAuth } from '../middleware/auth.js';
+import { validateObjectIdParam } from '../middleware/validate.js';
+import { TradingAccount } from '../db/models/index.js';
+import { AutoExecutionAuditService } from '../services/auto-execution-audit.service.js';
+import { SemiAutoApprovalService } from '../services/semi-auto-approval.service.js';
+import { WebhookAutoEntryService } from '../services/webhook-auto-entry.service.js';
+import { config } from '../config.js';
+
+export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
+  // Public secret-authenticated TradingView Guarded Auto-Entry Webhook (no JWT required)
+  app.post('/webhook/:secret', async (req: any, reply) => {
+    try {
+      const result = await WebhookAutoEntryService.handleIncomingWebhook(
+        req.params.secret,
+        req.body || {}
+      );
+      return reply.status(result.blocked ? 422 : 200).send({
+        success: result.accepted,
+        data: result,
+      });
+    } catch (err: any) {
+      if (err?.message === 'INVALID_WEBHOOK_SECRET') {
+        return reply.status(401).send({
+          success: false,
+          error: { code: 'INVALID_WEBHOOK_SECRET', message: 'Invalid TradingView webhook secret.' },
+        });
+      }
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'WEBHOOK_EXECUTION_ERROR', message: err?.message || 'Webhook execution failed.' },
+      });
+    }
+  });
+
+  // Authenticated management routes
+  app.register(async (authed) => {
+    authed.addHook('preHandler', requireAuth);
+
+    // Feature #4: Get per-account auto-execution profile override
+    authed.get(
+      '/account-profile/:accountId',
+      { preHandler: [validateObjectIdParam('accountId')] },
+      async (req: any, reply) => {
+        const account = await TradingAccount.findOne({
+          _id: req.params.accountId,
+          userId: req.user!.id,
+        })
+          .select('name broker baseCurrency accountType autoExecutionProfile')
+          .lean();
+
+        if (!account) {
+          return reply.status(404).send({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Account not found.' },
+          });
+        }
+
+        return reply.send({
+          success: true,
+          data: {
+            accountId: account._id.toString(),
+            accountName: account.name,
+            baseCurrency: account.baseCurrency,
+            profile: account.autoExecutionProfile || { enabled: false },
+          },
+        });
+      }
+    );
+
+    // Feature #4: Update per-account auto-execution profile override
+    authed.put(
+      '/account-profile/:accountId',
+      { preHandler: [validateObjectIdParam('accountId')] },
+      async (req: any, reply) => {
+        const body = req.body || {};
+        const allowedKeys = [
+          'enabled',
+          'defaultAutoExecute',
+          't1MultipleR',
+          't1ExitRatio',
+          't2Enabled',
+          't2MultipleR',
+          't2ExitRatio',
+          'autoBreakevenEnabled',
+          'autoBreakevenTriggerR',
+          'dynamicTrailingEnabled',
+          'dynamicTriggerR',
+          'dynamicTrailType',
+          'dynamicStepR',
+          'dynamicTrailPoints',
+          'givebackAutoExitEnabled',
+          'givebackMinPeakR',
+          'givebackMaxPercent',
+          'equityKillSwitchEnabled',
+          'dailyLossAutoFlattenPercent',
+          'dailyProfitTargetLockEnabled',
+          'dailyProfitTargetAmount',
+          'dailyProfitTargetR',
+          'dailyProfitTargetAction',
+          'nakedSlAutoRescueEnabled',
+          'nakedSlGraceSeconds',
+          'nakedSlRiskPercent',
+          'nakedSlDefaultPoints',
+          'newsBlackoutPolicy',
+          'newsBlackoutMinutesBefore',
+          'weekendGapShieldEnabled',
+          'stagnationAutoExitEnabled',
+          'stagnationMinutes',
+          'stagnationMaxMoveR',
+          'scaleInEnabled',
+          'scaleInTriggerR',
+          'scaleInSizePercent',
+          'scaleInCondition',
+          'executionConfirmationMode',
+          'countdownAbortSeconds',
+          'misSquareOffEnabled',
+          'misSquareOffTime',
+        ];
+
+        const sanitized: Record<string, any> = { enabled: Boolean(body.enabled) };
+        for (const k of allowedKeys) {
+          if (k === 'enabled') continue;
+          if (body[k] !== undefined && body[k] !== null && body[k] !== '') {
+            sanitized[k] = body[k];
+          }
+        }
+
+        const updated = await TradingAccount.findOneAndUpdate(
+          { _id: req.params.accountId, userId: req.user!.id },
+          { $set: { autoExecutionProfile: sanitized } },
+          { new: true }
+        )
+          .select('name baseCurrency autoExecutionProfile')
+          .lean();
+
+        if (!updated) {
+          return reply.status(404).send({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Account not found.' },
+          });
+        }
+
+        return reply.send({
+          success: true,
+          data: {
+            accountId: updated._id.toString(),
+            accountName: updated.name,
+            baseCurrency: updated.baseCurrency,
+            profile: updated.autoExecutionProfile,
+          },
+        });
+      }
+    );
+
+    // Feature #8: Paginated Execution Audit Log
+    authed.get('/audit-logs', async (req: any, reply) => {
+      const { accountId, category, status, page, limit } = req.query || {};
+      const data = await AutoExecutionAuditService.listLogs({
+        userId: req.user!.id,
+        accountId,
+        category,
+        status,
+        page: page ? Number(page) : 1,
+        limit: limit ? Number(limit) : 30,
+      });
+      return reply.send({ success: true, data });
+    });
+
+    // Feature #7: List Pending Semi-Auto Approvals
+    authed.get('/pending-approvals', async (req: any, reply) => {
+      const approvals = await SemiAutoApprovalService.listPending(req.user!.id);
+      return reply.send({ success: true, data: { approvals } });
+    });
+
+    // Feature #7: Resolve a Pending Semi-Auto Approval (APPROVE | SKIP | CANCEL)
+    authed.post(
+      '/pending-approvals/:id/resolve',
+      { preHandler: [validateObjectIdParam('id')] },
+      async (req: any, reply) => {
+        const decision = String(req.body?.decision || '').toUpperCase();
+        if (!['APPROVE', 'SKIP', 'CANCEL'].includes(decision)) {
+          return reply.status(400).send({
+            success: false,
+            error: { code: 'INVALID_DECISION', message: 'Decision must be APPROVE, SKIP, or CANCEL.' },
+          });
+        }
+
+        try {
+          const result = await SemiAutoApprovalService.resolveApproval({
+            userId: req.user!.id,
+            approvalId: req.params.id,
+            decision: decision as 'APPROVE' | 'SKIP' | 'CANCEL',
+          });
+          return reply.send({ success: true, data: result });
+        } catch (err: any) {
+          return reply.status(400).send({
+            success: false,
+            error: { code: 'RESOLVE_ERROR', message: err?.message || 'Unable to resolve approval.' },
+          });
+        }
+      }
+    );
+
+    // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades
+    authed.post('/simulate', async (req: any, reply) => {
+      const result = await AutoExecutionAuditService.simulateForUser(req.user!.id, req.body || {});
+      return reply.send({ success: true, data: result });
+    });
+
+    // Feature #9: Generate / Rotate TradingView Guarded Webhook Secret
+    authed.post('/webhook-secret/rotate', async (req: any, reply) => {
+      const { secret, enabled } = await WebhookAutoEntryService.rotateSecret(req.user!.id);
+      const baseUrl = (config.webAppUrl || '').replace(/\/$/, '');
+      return reply.send({
+        success: true,
+        data: {
+          secret,
+          enabled,
+          webhookUrl: `${baseUrl}/api/v1/auto-execution/webhook/${secret}`,
+        },
+      });
+    });
+  });
+};

@@ -2879,7 +2879,7 @@ export interface IDynamicTrailingRule {
   triggerR: number; // e.g. 1.5R (starts trailing after reaching this R)
   trailStepR?: number; // e.g. 0.5R step
   trailPoints?: number; // e.g. 15 points
-  trailType: 'STEP_R' | 'HIGH_WATER_POINTS';
+  trailType: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
 }
 
 export interface IGivebackAutoExitRule {
@@ -2971,9 +2971,41 @@ export interface ILiveWatcherSettings {
   t3MultipleR: number; // e.g. 3.0
   dynamicTrailingEnabled: boolean;
   dynamicTriggerR: number; // e.g. 1.5
-  dynamicTrailType: 'STEP_R' | 'HIGH_WATER_POINTS';
+  dynamicTrailType: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
   dynamicStepR?: number; // e.g. 0.5
   dynamicTrailPoints?: number; // e.g. 15
+  autoBreakevenEnabled?: boolean; // Standalone Auto-BE trigger before T1
+  autoBreakevenTriggerR?: number; // e.g. 0.8 or 1.0
+  // Feature #2: Equity Kill-Switch & Green-Day Profit Lock
+  equityKillSwitchEnabled?: boolean;
+  dailyLossAutoFlattenPercent?: number; // e.g. 90% of daily loss limit triggers auto-flatten
+  dailyProfitTargetLockEnabled?: boolean;
+  dailyProfitTargetAmount?: number; // per-account currency amount (e.g. 10000 INR or 500 USD)
+  dailyProfitTargetR?: number; // e.g. 3.0R
+  dailyProfitTargetAction?: 'LOCK_BE' | 'FLATTEN_AND_LOCK';
+  // Feature #3: Naked Position Auto-SL Rescue
+  nakedSlAutoRescueEnabled?: boolean;
+  nakedSlGraceSeconds?: number; // e.g. 45s
+  nakedSlRiskPercent?: number; // e.g. 1.0% of account balance
+  nakedSlDefaultPoints?: number; // fallback stop distance in points
+  // Feature #5: Pre-News Blackout, Weekend Gap & Stagnation Policies
+  newsBlackoutPolicy?: 'LOCK_BE_IF_GREEN' | 'PARTIAL_50_AND_BE' | 'AUTO_FLATTEN_BEFORE_NEWS';
+  newsBlackoutMinutesBefore?: number; // e.g. 3
+  weekendGapShieldEnabled?: boolean;
+  weekendFlattenMinutesBeforeClose?: number; // e.g. 15 mins before Friday NY close (21:00 UTC)
+  stagnationAutoExitEnabled?: boolean;
+  stagnationMinutes?: number; // e.g. 45
+  stagnationMaxMoveR?: number; // e.g. 0.3R
+  // Feature #7: Semi-Auto Confirmation / Countdown-Abort Mode
+  executionConfirmationMode?: 'FULL_AUTO' | 'CONFIRM_TELEGRAM' | 'COUNTDOWN_ABORT';
+  countdownAbortSeconds?: number; // e.g. 25s
+  // Feature #8: Execution Resilience (Limit -> Market Fallback)
+  limitFallbackToMarketSeconds?: number; // e.g. 15s (0 = disabled)
+  // Feature #9: Guarded TradingView Webhook Auto-Entry
+  webhookAutoEntryEnabled?: boolean;
+  webhookExecutionSecret?: string;
+  webhookDefaultAccountId?: string;
+  webhookDefaultRiskPercent?: number; // e.g. 0.5% or 1.0%
   givebackAutoExitEnabled: boolean;
   givebackMinPeakR: number; // e.g. 1.5
   givebackMaxPercent: number; // e.g. 35
@@ -3150,6 +3182,30 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
   dynamicTrailType: 'STEP_R',
   dynamicStepR: 0.5,
   dynamicTrailPoints: 15,
+  autoBreakevenEnabled: false,
+  autoBreakevenTriggerR: 1.0,
+  equityKillSwitchEnabled: false,
+  dailyLossAutoFlattenPercent: 90,
+  dailyProfitTargetLockEnabled: false,
+  dailyProfitTargetAmount: 0,
+  dailyProfitTargetR: 3.0,
+  dailyProfitTargetAction: 'LOCK_BE',
+  nakedSlAutoRescueEnabled: false,
+  nakedSlGraceSeconds: 45,
+  nakedSlRiskPercent: 1.0,
+  nakedSlDefaultPoints: 25,
+  newsBlackoutPolicy: 'LOCK_BE_IF_GREEN',
+  newsBlackoutMinutesBefore: 3,
+  weekendGapShieldEnabled: false,
+  weekendFlattenMinutesBeforeClose: 15,
+  stagnationAutoExitEnabled: false,
+  stagnationMinutes: 45,
+  stagnationMaxMoveR: 0.3,
+  executionConfirmationMode: 'FULL_AUTO',
+  countdownAbortSeconds: 25,
+  limitFallbackToMarketSeconds: 15,
+  webhookAutoEntryEnabled: false,
+  webhookDefaultRiskPercent: 1.0,
   givebackAutoExitEnabled: true,
   givebackMinPeakR: 1.5,
   givebackMaxPercent: 35,
@@ -3221,6 +3277,188 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
   enforceTelegramOrderGuardrails: true,
   enforceAdaptiveDayRiskGuardrails: true,
 };
+
+// Feature #4: Per-Account Auto-Execution Profile Overrides
+export interface IAccountAutoExecutionProfile {
+  enabled: boolean; // When true, overrides user global liveWatcherSettings for this account
+  defaultAutoExecute?: boolean;
+  t1MultipleR?: number;
+  t1ExitRatio?: number;
+  t2Enabled?: boolean;
+  t2MultipleR?: number;
+  t2ExitRatio?: number;
+  autoBreakevenEnabled?: boolean;
+  autoBreakevenTriggerR?: number;
+  dynamicTrailingEnabled?: boolean;
+  dynamicTriggerR?: number;
+  dynamicTrailType?: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
+  dynamicStepR?: number;
+  dynamicTrailPoints?: number;
+  givebackAutoExitEnabled?: boolean;
+  givebackMinPeakR?: number;
+  givebackMaxPercent?: number;
+  equityKillSwitchEnabled?: boolean;
+  dailyLossAutoFlattenPercent?: number;
+  dailyProfitTargetLockEnabled?: boolean;
+  dailyProfitTargetAmount?: number;
+  dailyProfitTargetR?: number;
+  dailyProfitTargetAction?: 'LOCK_BE' | 'FLATTEN_AND_LOCK';
+  nakedSlAutoRescueEnabled?: boolean;
+  nakedSlGraceSeconds?: number;
+  nakedSlRiskPercent?: number;
+  nakedSlDefaultPoints?: number;
+  newsBlackoutPolicy?: 'LOCK_BE_IF_GREEN' | 'PARTIAL_50_AND_BE' | 'AUTO_FLATTEN_BEFORE_NEWS';
+  newsBlackoutMinutesBefore?: number;
+  weekendGapShieldEnabled?: boolean;
+  stagnationAutoExitEnabled?: boolean;
+  stagnationMinutes?: number;
+  stagnationMaxMoveR?: number;
+  scaleInEnabled?: boolean;
+  scaleInTriggerR?: number;
+  scaleInSizePercent?: number;
+  scaleInCondition?: 'AFTER_TRUE_BE' | 'AFTER_T1' | 'ALWAYS';
+  executionConfirmationMode?: 'FULL_AUTO' | 'CONFIRM_TELEGRAM' | 'COUNTDOWN_ABORT';
+  countdownAbortSeconds?: number;
+  misSquareOffEnabled?: boolean;
+  misSquareOffTime?: string;
+}
+
+export type AutoExecutionAuditCategory =
+  | 'DYNAMIC_TRAIL'
+  | 'AUTO_BREAKEVEN'
+  | 'LADDER_PARTIAL'
+  | 'GIVEBACK_EXIT'
+  | 'EQUITY_KILL_SWITCH'
+  | 'DAILY_PROFIT_LOCK'
+  | 'NAKED_SL_RESCUE'
+  | 'NEWS_BLACKOUT'
+  | 'WEEKEND_SHIELD'
+  | 'STAGNATION_EXIT'
+  | 'RISK_FREE_SCALE_IN'
+  | 'SEMI_AUTO_APPROVAL'
+  | 'WEBHOOK_AUTO_ENTRY'
+  | 'LIMIT_MARKET_FALLBACK';
+
+export type AutoExecutionAuditStatus =
+  | 'EXECUTED'
+  | 'PENDING_APPROVAL'
+  | 'COUNTDOWN_ARMED'
+  | 'APPROVED'
+  | 'SKIPPED'
+  | 'CANCELLED'
+  | 'BLOCKED'
+  | 'FAILED'
+  | 'RETRIED_MARKET';
+
+export interface IAutoExecutionAuditLog {
+  id: string;
+  userId: string;
+  accountId?: string;
+  accountName?: string;
+  tradeId?: string;
+  symbol?: string;
+  category: AutoExecutionAuditCategory;
+  action: string;
+  status: AutoExecutionAuditStatus;
+  reason: string;
+  ltp?: number;
+  quantity?: number;
+  oldStopLoss?: number;
+  newStopLoss?: number;
+  orderId?: string;
+  metadata?: Record<string, any>;
+  createdAt: string;
+}
+
+export interface IPendingExecutionApproval {
+  id: string;
+  userId: string;
+  accountId: string;
+  tradeId?: string;
+  symbol: string;
+  direction?: 'LONG' | 'SHORT';
+  category: AutoExecutionAuditCategory;
+  pipelineAction: 'MODIFY_STOP_LOSS' | 'EXIT_POSITION' | 'PLACE_ORDER';
+  mode: 'CONFIRM_TELEGRAM' | 'COUNTDOWN_ABORT';
+  status: 'PENDING' | 'APPROVED' | 'AUTO_EXECUTED' | 'SKIPPED' | 'CANCELLED' | 'EXPIRED' | 'FAILED';
+  summary: string;
+  reason: string;
+  payload: Record<string, any>;
+  expiresAt: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
+  createdAt: string;
+}
+
+export interface IAutoExecutionSimulationInput {
+  accountId?: string;
+  startDate?: string;
+  endDate?: string;
+  autoBreakevenEnabled?: boolean;
+  autoBreakevenTriggerR?: number;
+  t1MultipleR?: number;
+  t1ExitRatio?: number;
+  t2Enabled?: boolean;
+  t2MultipleR?: number;
+  t2ExitRatio?: number;
+  dynamicTrailingEnabled?: boolean;
+  dynamicTriggerR?: number;
+  dynamicStepR?: number;
+  givebackAutoExitEnabled?: boolean;
+  givebackMinPeakR?: number;
+  givebackMaxPercent?: number;
+}
+
+export interface IAutoExecutionSimulationCurrencyBreakdown {
+  currency: string;
+  tradesCount: number;
+  actualNetPnL: number;
+  simulatedNetPnL: number;
+  deltaPnL: number;
+  actualTotalR: number;
+  simulatedTotalR: number;
+  deltaR: number;
+}
+
+export interface IAutoExecutionSimulationTradeRow {
+  tradeId: string;
+  symbol: string;
+  date: string;
+  currency: string;
+  actualR: number;
+  simulatedR: number;
+  deltaR: number;
+  actualPnL: number;
+  simulatedPnL: number;
+  deltaPnL: number;
+  peakMfeR: number;
+  triggeredRules: string[];
+}
+
+export interface IAutoExecutionSimulationResult {
+  tradesEvaluated: number;
+  tradesImproved: number;
+  tradesHurt: number;
+  tradesUnchanged: number;
+  actualTotalR: number;
+  simulatedTotalR: number;
+  deltaR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  topImpactedTrades: IAutoExecutionSimulationTradeRow[];
+}
+
+export interface IWebhookAutoEntryPayload {
+  symbol: string;
+  direction: 'LONG' | 'SHORT' | 'BUY' | 'SELL';
+  entryPrice?: number;
+  stopLoss: number;
+  takeProfit?: number;
+  riskPercent?: number;
+  quantity?: number;
+  accountId?: string;
+  strategyName?: string;
+  comment?: string;
+}
 
 export function createLadderRulesFromSettings(
   settings?: Partial<ILiveWatcherSettings>,

@@ -14,6 +14,7 @@ import { IdempotencyService } from './idempotency.service.js';
 import { AccountService } from './account.service.js';
 import { AccountScopeService } from './account-scope.service.js';
 import { TelegramAlertService } from './telegram-alert.service.js';
+import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
 
 export interface ExecutionPipelineRequest {
   userId: string | mongoose.Types.ObjectId;
@@ -291,14 +292,43 @@ export class ExecutionPipelineService {
             });
           }
         } else if (req.action === 'EXIT_POSITION') {
-          brokerResult = await adapter.exitPosition({
-            userId: userOid,
-            account,
-            trade,
-            exitPrice: req.payload.exitPrice,
-            quantity: req.payload.quantity,
-            exitReason: req.payload.exitReason,
-          });
+          try {
+            brokerResult = await adapter.exitPosition({
+              userId: userOid,
+              account,
+              trade,
+              exitPrice: req.payload.exitPrice,
+              quantity: req.payload.quantity,
+              exitReason: req.payload.exitReason,
+            });
+          } catch (exitErr: any) {
+            // Feature #8: Automatic Limit -> Market fallback when a pegged/limit automated exit fails
+            if (req.isAutomated && req.payload.exitPrice) {
+              brokerResult = await adapter.exitPosition({
+                userId: userOid,
+                account,
+                trade,
+                exitPrice: undefined,
+                quantity: req.payload.quantity,
+                exitReason: `${req.payload.exitReason || 'Auto Exit'} (Market Fallback)`,
+              });
+              AutoExecutionAuditService.record({
+                userId: userOid,
+                accountId: accountOid,
+                accountName: account.name,
+                tradeId: trade?._id,
+                symbol: trade?.symbol || req.payload.symbol,
+                category: 'LIMIT_MARKET_FALLBACK',
+                action: 'EXIT_POSITION',
+                status: 'RETRIED_MARKET',
+                reason: `Limit exit at ${req.payload.exitPrice} failed (${exitErr?.message}); retried as instant market order.`,
+                quantity: req.payload.quantity,
+                orderId: brokerResult?.orderId,
+              }).catch(() => {});
+            } else {
+              throw exitErr;
+            }
+          }
         } else if (req.action === 'PLACE_ORDER') {
           if (!req.payload.symbol || !req.payload.direction || !req.payload.quantity) {
             throw new Error('Symbol, direction, and quantity are required for order entry');

@@ -1718,6 +1718,31 @@ export class TelegramAlertService {
     // Phase 4: Clean any pending ephemeral alerts upon user interaction
     await this.cleanPendingEphemeralMessages(chatId);
 
+    // Feature #7: Semi-Auto Approval / Countdown-Abort inline button callbacks (sae:exec:<id> | sae:skip:<id> | sae:cancel:<id>)
+    if (data.startsWith('sae:')) {
+      const [, saeAction, approvalId] = data.split(':');
+      const decision =
+        saeAction === 'exec' ? 'APPROVE' : saeAction === 'cancel' ? 'CANCEL' : 'SKIP';
+      try {
+        const { SemiAutoApprovalService } = await import('./semi-auto-approval.service.js');
+        const resolved = await SemiAutoApprovalService.resolveApproval({
+          userId: user._id.toString(),
+          approvalId,
+          decision,
+        });
+        await this.answerCallbackQuery(botToken, cq.id, resolved.message.slice(0, 180));
+        const icon = decision === 'APPROVE' ? '✅' : decision === 'CANCEL' ? '✋' : '⏭️';
+        await this.sendMessage(
+          botToken,
+          chatId,
+          `${icon} <b>Semi-Auto Action ${decision}</b>\n${resolved.approval.summary}\n<i>${resolved.message}</i>`
+        );
+      } catch (err: any) {
+        await this.answerCallbackQuery(botToken, cq.id, err?.message?.slice(0, 180) || 'Already resolved.', true);
+      }
+      return;
+    }
+
     // Phase 3: Standardized REST-Style Callback Protocol Router
     // Format: domain:action:entity:payload
     if (

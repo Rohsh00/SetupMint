@@ -1783,5 +1783,65 @@ export const api = {
         method: 'DELETE',
       }),
   },
+
+  autoExecution: {
+    getAccountProfile: (accountId: string) =>
+      request<{
+        accountId: string;
+        accountName: string;
+        baseCurrency: string;
+        profile: import('@tradevault/shared').IAccountAutoExecutionProfile;
+      }>(`/auto-execution/account-profile/${accountId}`),
+    saveAccountProfile: (
+      accountId: string,
+      profile: import('@tradevault/shared').IAccountAutoExecutionProfile
+    ) =>
+      request<{
+        accountId: string;
+        accountName: string;
+        baseCurrency: string;
+        profile: import('@tradevault/shared').IAccountAutoExecutionProfile;
+      }>(`/auto-execution/account-profile/${accountId}`, {
+        method: 'PUT',
+        body: JSON.stringify(profile),
+      }),
+    listAuditLogs: (params: Record<string, any> = {}) => {
+      const q = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') q.set(k, String(v));
+      });
+      const qs = q.toString();
+      return request<{
+        logs: import('@tradevault/shared').IAutoExecutionAuditLog[];
+        summary: { executed: number; blocked: number; pending: number; failed: number; retriedMarket: number };
+        pagination: { page: number; limit: number; totalCount: number; totalPages: number };
+      }>(`/auto-execution/audit-logs${qs ? `?${qs}` : ''}`);
+    },
+    listPendingApprovals: () =>
+      request<{ approvals: import('@tradevault/shared').IPendingExecutionApproval[] }>(
+        '/auto-execution/pending-approvals'
+      ),
+    resolveApproval: (id: string, decision: 'APPROVE' | 'SKIP' | 'CANCEL') =>
+      request<{ approval: import('@tradevault/shared').IPendingExecutionApproval; executed: boolean; message: string }>(
+        `/auto-execution/pending-approvals/${id}/resolve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ decision }),
+        }
+      ),
+    simulate: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
+      request<import('@tradevault/shared').IAutoExecutionSimulationResult>(
+        '/auto-execution/simulate',
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }
+      ),
+    rotateWebhookSecret: () =>
+      request<{ secret: string; enabled: boolean; webhookUrl: string }>(
+        '/auto-execution/webhook-secret/rotate',
+        { method: 'POST' }
+      ),
+  },
 };
 

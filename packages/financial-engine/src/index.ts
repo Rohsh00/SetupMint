@@ -46,4 +46,5 @@ export * from './sizing-analytics.js';
 export * from './kill-zone-analytics.js';
 export * from './actionable-summary.js';
 export * from './discipline-challenge.js';
+export * from './auto-execution-engine.js';
 

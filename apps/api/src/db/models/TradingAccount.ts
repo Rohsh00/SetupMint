@@ -2,6 +2,7 @@ import mongoose, { Document, Schema } from 'mongoose';
 import {
   AccountStatus,
   AccountType,
+  IAccountAutoExecutionProfile,
   IPropFirmAccountData,
   IPropFirmConfig,
   ITradingAccountProfile,
@@ -38,6 +39,7 @@ export interface ITradingAccountDoc extends Document {
   mt5WebhookSecretHash?: string;
   mt5WebhookSecretEncrypted?: string;
   mt5WebhookSecretUpdatedAt?: Date;
+  autoExecutionProfile?: IAccountAutoExecutionProfile;
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -298,6 +300,7 @@ const TradingAccountSchema = new Schema<ITradingAccountDoc>(
     mt5WebhookSecretHash: { type: String, index: true, sparse: true },
     mt5WebhookSecretEncrypted: { type: String },
     mt5WebhookSecretUpdatedAt: { type: Date },
+    autoExecutionProfile: { type: Schema.Types.Mixed },
     notes: { type: String },
   },
   {

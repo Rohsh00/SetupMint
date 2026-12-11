@@ -8,11 +8,19 @@ import { AccountScopeService } from './account-scope.service.js';
 import { Mt5CommandService } from './mt5-command.service.js';
 import { ExecutionPipelineService } from './execution-pipeline.service.js';
 import { EconomicCalendarService } from './economic-calendar.service.js';
+import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
+import { SemiAutoApprovalService } from './semi-auto-approval.service.js';
 import {
   calculateTargetLadder,
   evaluateGivebackAutoExit,
+  evaluateDynamicTrailingStop,
+  evaluateEquityKillSwitch,
+  evaluateNakedPositionRescueSL,
+  evaluateRiskFreeScaleIn,
+  evaluateStagnationTimeStop,
+  evaluateWeekendGapShield,
 } from '@tradevault/financial-engine';
-import { createLadderRulesFromSettings } from '@tradevault/shared';
+import { createLadderRulesFromSettings, type ILiveWatcherSettings } from '@tradevault/shared';
 
 /**
  * Server-Side Live Execution Runner & Automation Daemon.
@@ -65,6 +73,11 @@ export class LiveExecutionWorker {
    * Executes a single evaluation cycle across all active users with open trades (or a specific target user).
    */
   static async runCycle(targetUserId?: string): Promise<void> {
+    // Process any due Semi-Auto Countdown-Abort actions or expired confirmations first
+    await SemiAutoApprovalService.processExpiredApprovals().catch((err: any) =>
+      console.warn('[LiveExecutionWorker] Pending approvals sweep error:', err?.message)
+    );
+
     const userIdsSet = new Set<string>();
     let connectedBrokers: any[] = [];
 
@@ -414,17 +427,54 @@ export class LiveExecutionWorker {
 
       // Find open trades on all active accounts (personal LIVE + prop firms like Elefin) for evaluation
       const allActiveAccountIds = await AccountScopeService.resolveAccountScope(user._id, { mode: 'ALL' });
-      const openTrades = await Trade.find({
-        userId: user._id,
-        accountId: { $in: allActiveAccountIds },
-        status: 'OPEN',
-      }).lean();
+      const [openTrades, userAccounts] = await Promise.all([
+        Trade.find({
+          userId: user._id,
+          accountId: { $in: allActiveAccountIds },
+          status: 'OPEN',
+        }).lean(),
+        TradingAccount.find({ _id: { $in: allActiveAccountIds }, userId: user._id }).lean(),
+      ]);
 
       if (!openTrades || openTrades.length === 0) continue;
 
-      for (const trade of openTrades) {
+      const accountMap = new Map<string, any>(userAccounts.map((a: any) => [a._id.toString(), a]));
+
+      // Feature #2 & #4: Per-Account Equity Kill-Switch & Green-Day Profit Target Lock (strictly single-currency per account!)
+      const tradesByAccount = new Map<string, any[]>();
+      for (const t of openTrades) {
+        const accKey = t.accountId?.toString();
+        if (!accKey) continue;
+        const arr = tradesByAccount.get(accKey) || [];
+        arr.push(t);
+        tradesByAccount.set(accKey, arr);
+      }
+
+      const flattenedAccountIds = new Set<string>();
+      for (const [accId, accOpenTrades] of tradesByAccount.entries()) {
+        const account = accountMap.get(accId);
+        if (!account) continue;
+        const effSettings = AutoExecutionAuditService.resolveEffectiveSettings(user, account);
+        const accAutoArmed = (Boolean(effSettings.defaultAutoExecute) && isServerWorkerEnabled);
+        if (!accAutoArmed) continue;
+        if (!effSettings.equityKillSwitchEnabled && !effSettings.dailyProfitTargetLockEnabled) continue;
+
         try {
-          await this.evaluateTrade(user, trade, isAutoExecuteArmed && isServerWorkerEnabled);
+          const killed = await this.evaluateAccountEquityGuard(user, account, accOpenTrades, effSettings, istDateKey);
+          if (killed) flattenedAccountIds.add(accId);
+        } catch (eqErr: any) {
+          console.warn(`[LiveExecutionWorker] Equity guard error on account ${account.name}:`, eqErr?.message);
+        }
+      }
+
+      for (const trade of openTrades) {
+        const accId = trade.accountId?.toString();
+        if (accId && flattenedAccountIds.has(accId)) continue;
+        const account = accId ? accountMap.get(accId) : undefined;
+        const effSettings = AutoExecutionAuditService.resolveEffectiveSettings(user, account);
+        const effArmed = Boolean(effSettings.defaultAutoExecute) && isServerWorkerEnabled;
+        try {
+          await this.evaluateTrade(user, trade, effArmed, account, effSettings);
         } catch (tradeErr: any) {
           console.warn(`[LiveExecutionWorker] Error evaluating trade ${trade._id}:`, tradeErr.message);
         }
@@ -433,12 +483,159 @@ export class LiveExecutionWorker {
   }
 
   /**
+   * Feature #2: Evaluates Per-Account Daily Loss Kill-Switch & Green-Day Profit Lock (single-currency).
+   * Returns true if all open trades on the account were flattened.
+   */
+  private static async evaluateAccountEquityGuard(
+    user: any,
+    account: any,
+    accOpenTrades: any[],
+    effSettings: ILiveWatcherSettings,
+    dateKey: string
+  ): Promise<boolean> {
+    const accId = account._id.toString();
+    const dayStart = new Date(`${dateKey}T00:00:00.000Z`);
+    const dayEnd = new Date(`${dateKey}T23:59:59.999Z`);
+
+    const todayClosed = await Trade.find({
+      userId: user._id,
+      accountId: account._id,
+      status: 'CLOSED',
+      tradeDate: { $gte: dayStart, $lte: dayEnd },
+    })
+      .select('calculated.netPnL calculated.realizedRMultiple')
+      .lean();
+
+    let todayRealizedPnL = 0;
+    let todayTotalR = 0;
+    for (const ct of todayClosed as any[]) {
+      todayRealizedPnL += Number(ct.calculated?.netPnL ?? 0);
+      todayTotalR += Number(ct.calculated?.realizedRMultiple ?? 0);
+    }
+
+    let todayFloatingPnL = 0;
+    const liveMetrics: Array<{ trade: any; metric: any }> = [];
+    for (const ot of accOpenTrades) {
+      const m = await LiveWatcherService.getSingleTradeLiveMetric(user._id.toString(), ot._id.toString()).catch(() => null);
+      if (!m) continue;
+      const isMt5 = Mt5CommandService.isMt5Trade(ot, ot.accountId);
+      if (m.provider === 'SIMULATED' && !isMt5) continue;
+      todayFloatingPnL += Number(m.floatingNetPnL ?? 0);
+      todayTotalR += Number(m.unrealizedR ?? 0);
+      liveMetrics.push({ trade: ot, metric: m });
+    }
+    if (liveMetrics.length === 0) return false;
+
+    const balance = Number(account.currentBalance?.toString() || account.initialBalance?.toString() || 0);
+    const propDailyLimit =
+      account.propFirmConfig?.enabled && account.propFirmConfig?.dailyLossLimitPercent && balance > 0
+        ? (balance * account.propFirmConfig.dailyLossLimitPercent) / 100
+        : undefined;
+    const dailyLossLimit = account.riskRules?.maxDailyLoss || propDailyLimit || user.riskSettings?.maxDailyLoss || 0;
+
+    const evalRes = evaluateEquityKillSwitch({
+      currency: account.baseCurrency || 'USD',
+      todayRealizedPnL,
+      todayFloatingPnL,
+      todayTotalR,
+      dailyLossLimit,
+      equityKillSwitchEnabled: effSettings.equityKillSwitchEnabled,
+      dailyLossAutoFlattenPercent: effSettings.dailyLossAutoFlattenPercent,
+      dailyProfitTargetLockEnabled: effSettings.dailyProfitTargetLockEnabled,
+      dailyProfitTargetAmount: effSettings.dailyProfitTargetAmount,
+      dailyProfitTargetR: effSettings.dailyProfitTargetR,
+      dailyProfitTargetAction: effSettings.dailyProfitTargetAction,
+    });
+
+    if (!evalRes.triggered || !evalRes.action) return false;
+
+    const guardKey = `eq_guard:${accId}:${dateKey}:${evalRes.action}`;
+    if (this.executedMilestones.has(guardKey)) return evalRes.action !== 'LOCK_BE_PROFIT_TARGET';
+    this.executedMilestones.add(guardKey);
+
+    if (evalRes.action === 'FLATTEN_DAILY_LOSS' || evalRes.action === 'FLATTEN_PROFIT_TARGET') {
+      const cat = evalRes.action === 'FLATTEN_DAILY_LOSS' ? 'EQUITY_KILL_SWITCH' : 'DAILY_PROFIT_LOCK';
+      for (const { trade, metric } of liveMetrics) {
+        await SemiAutoApprovalService.executeOrQueue({
+          user,
+          accountId: accId,
+          accountName: account.name,
+          tradeId: trade._id,
+          symbol: metric.symbol,
+          direction: metric.direction,
+          category: cat,
+          pipelineAction: 'EXIT_POSITION',
+          summary: `${evalRes.action === 'FLATTEN_DAILY_LOSS' ? 'Emergency Kill-Switch Flatten' : 'Green-Day Profit Lock Flatten'}: ${metric.symbol}`,
+          reason: evalRes.reason || cat,
+          dedupKey: `${guardKey}:${trade._id}`,
+          payload: {
+            quantity: metric.quantity,
+            direction: metric.direction,
+            exitReason: evalRes.reason || cat,
+          },
+          mode: effSettings.executionConfirmationMode || 'FULL_AUTO',
+          countdownAbortSeconds: effSettings.countdownAbortSeconds,
+          ltp: metric.currentLtp,
+          bypassSemiAuto: evalRes.action === 'FLATTEN_DAILY_LOSS', // Hard loss kill-switch NEVER waits for confirmation!
+        });
+      }
+
+      const ws = user.liveWatcherSettings;
+      if (ws?.telegramAlertsEnabled && ws?.telegramBotToken && ws?.telegramChatId) {
+        TelegramAlertService.sendAlert({
+          botToken: ws.telegramBotToken,
+          chatId: ws.telegramChatId,
+          title:
+            evalRes.action === 'FLATTEN_DAILY_LOSS'
+              ? `🛑 EQUITY KILL-SWITCH TRIGGERED (${account.name})`
+              : `🏆 GREEN-DAY PROFIT LOCK (${account.name})`,
+          body: `${evalRes.reason}\nFlattened ${liveMetrics.length} open position(s) to protect account equity.`,
+          severity: evalRes.action === 'FLATTEN_DAILY_LOSS' ? 'CRITICAL' : 'INFO',
+        }).catch(() => {});
+      }
+      return true;
+    }
+
+    // LOCK_BE_PROFIT_TARGET: Tighten all green open trades to Breakeven
+    for (const { trade, metric } of liveMetrics) {
+      if ((metric.unrealizedR ?? 0) < 0.25) continue;
+      const tick = metric.tickSize || 0.05;
+      const beSl =
+        metric.direction === 'LONG'
+          ? metric.entryPrice + tick * (effSettings.beCushionTicks ?? 2)
+          : metric.entryPrice - tick * (effSettings.beCushionTicks ?? 2);
+      await SemiAutoApprovalService.executeOrQueue({
+        user,
+        accountId: accId,
+        accountName: account.name,
+        tradeId: trade._id,
+        symbol: metric.symbol,
+        direction: metric.direction,
+        category: 'DAILY_PROFIT_LOCK',
+        pipelineAction: 'MODIFY_STOP_LOSS',
+        summary: `Green-Day BE Lock on ${metric.symbol} -> SL ${beSl}`,
+        reason: evalRes.reason || 'Daily profit target reached',
+        dedupKey: `${guardKey}:${trade._id}`,
+        payload: { stopPrice: beSl, direction: metric.direction },
+        mode: effSettings.executionConfirmationMode || 'FULL_AUTO',
+        countdownAbortSeconds: effSettings.countdownAbortSeconds,
+        ltp: metric.currentLtp,
+        oldStopLoss: trade.risk?.currentStopLoss,
+        newStopLoss: beSl,
+      });
+    }
+    return false;
+  }
+
+  /**
    * Evaluates a single open trade against its rules.
    */
   private static async evaluateTrade(
     user: any,
     trade: any,
-    autoExecuteArmed: boolean
+    autoExecuteArmed: boolean,
+    account?: any,
+    effectiveSettingsArg?: ILiveWatcherSettings
   ): Promise<void> {
     const tradeId = trade._id.toString();
     const metric = await LiveWatcherService.getSingleTradeLiveMetric(user._id.toString(), tradeId);
@@ -448,19 +645,64 @@ export class LiveExecutionWorker {
     // Safety Guard: Under no circumstances should simulated demo ticks trigger broker exits, broker SL updates, or Telegram risk alerts!
     if (metric.provider === 'SIMULATED' && !isMt5) return;
 
-    const watcherSettings = user.liveWatcherSettings;
+    const watcherSettings = effectiveSettingsArg || AutoExecutionAuditService.resolveEffectiveSettings(user, account);
     const rules = (trade.customLadderRules as any) || createLadderRulesFromSettings(watcherSettings, tradeId, metric.lotSize);
     const effectiveAutoExecute = autoExecuteArmed || Boolean(rules.autoExecuteEnabled);
+    const confirmMode = watcherSettings.executionConfirmationMode || 'FULL_AUTO';
 
-    // 1. Naked Position Check: Check if a resting SL order exists on FYERS orderbook
-    if (watcherSettings?.telegramAlertsEnabled && watcherSettings?.telegramBotToken && watcherSettings?.telegramChatId) {
-      if (metric.isNakedPosition) {
+    // 1. Naked Position Check + Feature #3: Naked Position Auto-SL Rescue
+    if (metric.isNakedPosition) {
+      if (watcherSettings?.telegramAlertsEnabled && watcherSettings?.telegramBotToken && watcherSettings?.telegramChatId) {
         TelegramAlertService.dispatchRiskAlert(user, trade, {
           type: 'NAKED_POSITION',
           severity: 2,
           metricValue: 0,
           ltp: metric.currentLtp,
         }).catch(() => {});
+      }
+
+      if (effectiveAutoExecute && watcherSettings.nakedSlAutoRescueEnabled) {
+        const entryMs = trade.entryTime ? new Date(trade.entryTime).getTime() : 0;
+        const ageSec = entryMs > 0 ? (Date.now() - entryMs) / 1000 : 999;
+        const accBal = Number(account?.currentBalance?.toString() || account?.initialBalance?.toString() || 0);
+        const rescueEval = evaluateNakedPositionRescueSL({
+          direction: metric.direction,
+          entryPrice: metric.entryPrice,
+          currentLtp: metric.currentLtp,
+          quantity: metric.quantity,
+          contractMultiplier: metric.contractMultiplier,
+          accountBalance: accBal,
+          tickSize: metric.tickSize,
+          ageSeconds: ageSec,
+          graceSeconds: watcherSettings.nakedSlGraceSeconds,
+          riskPercent: watcherSettings.nakedSlRiskPercent,
+          defaultPoints: watcherSettings.nakedSlDefaultPoints,
+        });
+
+        if (rescueEval.shouldAttachSl && rescueEval.rescueStopLoss) {
+          const rescueKey = `naked_rescue:${tradeId}`;
+          if (!this.executedMilestones.has(rescueKey)) {
+            this.executedMilestones.add(rescueKey);
+            await SemiAutoApprovalService.executeOrQueue({
+              user,
+              accountId: trade.accountId,
+              accountName: account?.name,
+              tradeId,
+              symbol: metric.symbol,
+              direction: metric.direction,
+              category: 'NAKED_SL_RESCUE',
+              pipelineAction: 'MODIFY_STOP_LOSS',
+              summary: `Emergency SL Rescue on naked ${metric.symbol} -> SL ${rescueEval.rescueStopLoss}`,
+              reason: rescueEval.reason || 'Naked position emergency SL rescue',
+              dedupKey: rescueKey,
+              payload: { stopPrice: rescueEval.rescueStopLoss, direction: metric.direction },
+              mode: confirmMode,
+              ltp: metric.currentLtp,
+              newStopLoss: rescueEval.rescueStopLoss,
+              bypassSemiAuto: true, // Safety net attaches immediately!
+            });
+          }
+        }
       }
     }
 
@@ -545,20 +787,29 @@ export class LiveExecutionWorker {
               this.executedMilestones.add(givebackKey);
               console.log(`[LiveExecutionWorker] Auto-exiting runner for ${metric.symbol}: ${gbEval.reason}`);
 
-              await ExecutionPipelineService.execute({
-                userId: user._id.toString(),
+              await SemiAutoApprovalService.executeOrQueue({
+                user,
                 accountId: trade.accountId,
+                accountName: account?.name,
                 tradeId: tradeId,
-                action: 'EXIT_POSITION',
-                executeBroker: true,
-                isAutomated: true,
+                symbol: metric.symbol,
+                direction: metric.direction,
+                category: 'GIVEBACK_EXIT',
+                pipelineAction: 'EXIT_POSITION',
+                summary: `Giveback Auto-Exit: Close ${metric.quantity} ${metric.symbol} @ ${metric.currentLtp}`,
+                reason: `Auto Giveback Exit: ${gbEval.reason}`,
+                dedupKey: givebackKey,
                 payload: {
                   quantity: metric.quantity,
+                  direction: metric.direction,
                   exitReason: `Auto Giveback Exit: ${gbEval.reason}`,
                 },
+                mode: confirmMode,
+                countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+                ltp: metric.currentLtp,
               });
 
-              if (watcherSettings?.telegramAlertsEnabled && watcherSettings?.telegramBotToken && watcherSettings?.telegramChatId) {
+              if (confirmMode === 'FULL_AUTO' && watcherSettings?.telegramAlertsEnabled && watcherSettings?.telegramBotToken && watcherSettings?.telegramChatId) {
                 const currSym = TelegramAlertService.getTradeCurrencySymbol(trade);
                 TelegramAlertService.sendAlert({
                   botToken: watcherSettings.telegramBotToken,
@@ -871,7 +1122,129 @@ export class LiveExecutionWorker {
       }
     }
 
-    // 5. Macro News Event Shield: 3-minute pre-news protection
+    // 4C. Feature #1: Continuous Dynamic Trailing SL & Standalone Auto-Breakeven
+    if (
+      effectiveAutoExecute &&
+      (watcherSettings.autoBreakevenEnabled || watcherSettings.dynamicTrailingEnabled) &&
+      currentR > 0
+    ) {
+      const trailEval = evaluateDynamicTrailingStop({
+        direction: metric.direction,
+        entryPrice: metric.entryPrice,
+        currentLtp: metric.currentLtp,
+        peakPrice: (metric as any).peakFavorablePrice,
+        initialStopLoss: metric.initialStopLoss ?? undefined,
+        currentStopLoss: trade.risk?.currentStopLoss ?? metric.stopLoss ?? undefined,
+        currentR,
+        peakR,
+        tickSize: metric.tickSize,
+        beCushionTicks: watcherSettings.beCushionTicks,
+        autoBreakevenEnabled: watcherSettings.autoBreakevenEnabled,
+        autoBreakevenTriggerR: watcherSettings.autoBreakevenTriggerR,
+        dynamicTrailingEnabled: watcherSettings.dynamicTrailingEnabled,
+        dynamicTriggerR: watcherSettings.dynamicTriggerR,
+        dynamicTrailType: watcherSettings.dynamicTrailType,
+        dynamicStepR: watcherSettings.dynamicStepR,
+        dynamicTrailPoints: watcherSettings.dynamicTrailPoints,
+      });
+
+      if (trailEval.shouldModifySl && trailEval.newStopLoss) {
+        const trailKey = `dyn_trail:${tradeId}:${trailEval.newStopLoss}`;
+        if (!this.executedMilestones.has(trailKey)) {
+          this.executedMilestones.add(trailKey);
+          await SemiAutoApprovalService.executeOrQueue({
+            user,
+            accountId: trade.accountId,
+            accountName: account?.name,
+            tradeId,
+            symbol: metric.symbol,
+            direction: metric.direction,
+            category: trailEval.triggerType === 'AUTO_BREAKEVEN' ? 'AUTO_BREAKEVEN' : 'DYNAMIC_TRAIL',
+            pipelineAction: 'MODIFY_STOP_LOSS',
+            summary: `${trailEval.triggerType === 'AUTO_BREAKEVEN' ? 'Auto-BE' : 'Dynamic Trail'} on ${metric.symbol}: SL -> ${trailEval.newStopLoss}`,
+            reason: trailEval.reason || 'Dynamic stop-loss trail',
+            dedupKey: trailKey,
+            payload: { stopPrice: trailEval.newStopLoss, direction: metric.direction },
+            mode: confirmMode,
+            countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+            ltp: metric.currentLtp,
+            oldStopLoss: trade.risk?.currentStopLoss,
+            newStopLoss: trailEval.newStopLoss,
+          });
+        }
+      }
+    }
+
+    // 4D. Feature #6: Automatic Risk-Free Scale-In / Pyramiding (adds tranche ONLY when combined risk stays <= 0R)
+    if (effectiveAutoExecute && watcherSettings.scaleInEnabled && currentR > 0) {
+      const scaleKey = `scale_in:${tradeId}`;
+      if (!this.executedMilestones.has(scaleKey) && !tradeExecutedSteps.has(scaleKey)) {
+        const scaleEval = evaluateRiskFreeScaleIn({
+          direction: metric.direction,
+          entryPrice: metric.entryPrice,
+          currentLtp: metric.currentLtp,
+          currentStopLoss: trade.risk?.currentStopLoss ?? metric.stopLoss ?? undefined,
+          existingQuantity: metric.quantity,
+          lotSize: metric.lotSize,
+          tickSize: metric.tickSize,
+          currentR,
+          scaleInTriggerR: watcherSettings.scaleInTriggerR,
+          scaleInSizePercent: watcherSettings.scaleInSizePercent,
+          scaleInCondition: watcherSettings.scaleInCondition,
+          t1Executed: tradeExecutedSteps.has('step1') || tradeExecutedSteps.has('T1'),
+        });
+
+        if (scaleEval.shouldScaleIn && scaleEval.addQuantity && scaleEval.combinedBreakevenSl) {
+          const claimedScale = await Trade.findOneAndUpdate(
+            { _id: trade._id, status: 'OPEN', executedLadderSteps: { $ne: scaleKey } },
+            { $addToSet: { executedLadderSteps: scaleKey } },
+            { new: true }
+          );
+          if (claimedScale) {
+            this.executedMilestones.add(scaleKey);
+            const scaleRes = await SemiAutoApprovalService.executeOrQueue({
+              user,
+              accountId: trade.accountId,
+              accountName: account?.name,
+              tradeId,
+              symbol: metric.symbol,
+              direction: metric.direction,
+              category: 'RISK_FREE_SCALE_IN',
+              pipelineAction: 'PLACE_ORDER',
+              summary: `Risk-Free Pyramid Scale-In: +${scaleEval.addQuantity} ${metric.symbol} (Combined SL -> ${scaleEval.combinedBreakevenSl})`,
+              reason: scaleEval.reason || 'Risk-free scale-in triggered',
+              dedupKey: scaleKey,
+              payload: {
+                symbol: metric.symbol,
+                direction: metric.direction,
+                quantity: scaleEval.addQuantity,
+                stopPrice: scaleEval.combinedBreakevenSl,
+                reason: scaleEval.reason,
+              },
+              mode: confirmMode,
+              countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+              ltp: metric.currentLtp,
+              newStopLoss: scaleEval.combinedBreakevenSl,
+            });
+
+            if (scaleRes.executedImmediately) {
+              // Ratchet existing trade SL to combined breakeven so total net risk stays <= 0R
+              await ExecutionPipelineService.execute({
+                userId: user._id.toString(),
+                accountId: trade.accountId,
+                tradeId,
+                action: 'MODIFY_STOP_LOSS',
+                executeBroker: true,
+                isAutomated: true,
+                payload: { stopPrice: scaleEval.combinedBreakevenSl, direction: metric.direction },
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Macro News Event Shield: Configurable Prop News Blackout Policy (Feature #5)
     const cleanSym = (metric.symbol || trade.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const isGoldOrForex =
       cleanSym.includes('XAU') ||
@@ -885,12 +1258,14 @@ export class LiveExecutionWorker {
 
     if (isGoldOrForex) {
       try {
+        const blackoutMins = Math.max(1, watcherSettings.newsBlackoutMinutesBefore ?? 3);
         const upcomingNews = await EconomicCalendarService.getUpcomingGoldNews(new Date(), 1);
         const imminentEvent = upcomingNews.find(
-          (e) => e.minutesUntil <= 3 && e.minutesUntil >= 0 && (e.impact === 'HIGH' || e.isGoldMover)
+          (e) => e.minutesUntil <= blackoutMins && e.minutesUntil >= 0 && (e.impact === 'HIGH' || e.isGoldMover)
         );
 
         if (imminentEvent) {
+          const policy = watcherSettings.newsBlackoutPolicy || 'LOCK_BE_IF_GREEN';
           const currentR = metric.unrealizedR ?? 0;
           const entryPrice = Number(
             trade.simpleExecution?.entryPrice ??
@@ -898,8 +1273,67 @@ export class LiveExecutionWorker {
             trade.entryPrice ??
             0
           );
+          const shieldKey = `news_shield:${policy}:${tradeId}:${imminentEvent.id}`;
 
-          if (currentR >= 0.8 && entryPrice > 0) {
+          if (effectiveAutoExecute && policy === 'AUTO_FLATTEN_BEFORE_NEWS' && !this.executedMilestones.has(shieldKey)) {
+            this.executedMilestones.add(shieldKey);
+            await SemiAutoApprovalService.executeOrQueue({
+              user,
+              accountId: trade.accountId,
+              accountName: account?.name,
+              tradeId,
+              symbol: metric.symbol,
+              direction: metric.direction,
+              category: 'NEWS_BLACKOUT',
+              pipelineAction: 'EXIT_POSITION',
+              summary: `Prop News Blackout Auto-Flatten: Close ${metric.quantity} ${metric.symbol} before ${imminentEvent.title}`,
+              reason: `High-impact ${imminentEvent.title} in ${imminentEvent.minutesUntil}m (policy: AUTO_FLATTEN_BEFORE_NEWS).`,
+              dedupKey: shieldKey,
+              payload: {
+                quantity: metric.quantity,
+                direction: metric.direction,
+                exitReason: `Pre-News Auto-Flatten (${imminentEvent.title})`,
+              },
+              mode: confirmMode,
+              countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+              ltp: metric.currentLtp,
+            });
+          } else if (effectiveAutoExecute && policy === 'PARTIAL_50_AND_BE' && currentR >= 0.4 && entryPrice > 0 && !this.executedMilestones.has(shieldKey)) {
+            this.executedMilestones.add(shieldKey);
+            const halfQty = Math.max(metric.lotSize || 0.01, Number((metric.quantity * 0.5).toFixed(2)));
+            const tick = trade.tickSize || 0.1;
+            const bePrice = metric.direction === 'LONG' ? entryPrice + tick * 2 : entryPrice - tick * 2;
+            await SemiAutoApprovalService.executeOrQueue({
+              user,
+              accountId: trade.accountId,
+              accountName: account?.name,
+              tradeId,
+              symbol: metric.symbol,
+              direction: metric.direction,
+              category: 'NEWS_BLACKOUT',
+              pipelineAction: 'EXIT_POSITION',
+              summary: `Pre-News 50% Partial + BE Lock on ${metric.symbol} before ${imminentEvent.title}`,
+              reason: `High-impact ${imminentEvent.title} in ${imminentEvent.minutesUntil}m at +${currentR.toFixed(2)}R.`,
+              dedupKey: shieldKey,
+              payload: {
+                quantity: halfQty,
+                direction: metric.direction,
+                exitReason: `Pre-News 50% Partial (${imminentEvent.title})`,
+              },
+              mode: confirmMode,
+              countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+              ltp: metric.currentLtp,
+            });
+            await ExecutionPipelineService.execute({
+              userId: user._id.toString(),
+              accountId: trade.accountId,
+              tradeId,
+              action: 'MODIFY_STOP_LOSS',
+              executeBroker: true,
+              isAutomated: true,
+              payload: { stopPrice: bePrice, direction: metric.direction },
+            }).catch(() => {});
+          } else if (currentR >= 0.8 && entryPrice > 0) {
             const tick = trade.tickSize || 0.1;
             const bePrice = metric.direction === 'LONG' ? entryPrice + tick * 2 : entryPrice - tick * 2;
             const currentSl = trade.risk?.currentStopLoss;
@@ -907,24 +1341,30 @@ export class LiveExecutionWorker {
               currentSl &&
               (metric.direction === 'LONG' ? currentSl >= bePrice : currentSl <= bePrice);
 
-            const shieldKey = `news_shield_be:${tradeId}:${imminentEvent.id}`;
-            if (!this.executedMilestones.has(shieldKey)) {
-              this.executedMilestones.add(shieldKey);
+            const beShieldKey = `news_shield_be:${tradeId}:${imminentEvent.id}`;
+            if (!this.executedMilestones.has(beShieldKey)) {
+              this.executedMilestones.add(beShieldKey);
 
               if (!isAlreadyBe) {
-                await ExecutionPipelineService.execute({
-                  userId: user._id.toString(),
+                await SemiAutoApprovalService.executeOrQueue({
+                  user,
                   accountId: trade.accountId,
-                  tradeId: tradeId,
-                  action: 'MODIFY_STOP_LOSS',
-                  executeBroker: true,
-                  isAutomated: true,
-                  payload: {
-                    stopPrice: bePrice,
-                  },
-                }).catch((err: any) =>
-                  console.warn(`[LiveExecutionWorker] News shield SL trail failed for ${metric.symbol}:`, err.message)
-                );
+                  accountName: account?.name,
+                  tradeId,
+                  symbol: metric.symbol,
+                  direction: metric.direction,
+                  category: 'NEWS_BLACKOUT',
+                  pipelineAction: 'MODIFY_STOP_LOSS',
+                  summary: `Macro News BE Lock on ${metric.symbol} -> SL ${bePrice}`,
+                  reason: `${imminentEvent.title} in ${imminentEvent.minutesUntil}m at +${currentR.toFixed(2)}R.`,
+                  dedupKey: beShieldKey,
+                  payload: { stopPrice: bePrice, direction: metric.direction },
+                  mode: confirmMode,
+                  countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+                  ltp: metric.currentLtp,
+                  oldStopLoss: currentSl,
+                  newStopLoss: bePrice,
+                });
               }
 
               if (
@@ -980,19 +1420,90 @@ export class LiveExecutionWorker {
       } catch (newsErr: any) {
         console.warn(`[LiveExecutionWorker] News shield check error for ${metric.symbol}:`, newsErr.message);
       }
+
+      // 5B. Feature #5: Friday Weekend Gap Protection Auto-Flatten
+      if (effectiveAutoExecute && watcherSettings.weekendGapShieldEnabled) {
+        const wkEval = evaluateWeekendGapShield(new Date(), watcherSettings.weekendFlattenMinutesBeforeClose ?? 15);
+        if (wkEval.shouldFlatten) {
+          const wkKey = `weekend_shield:${tradeId}:${new Date().toISOString().slice(0, 10)}`;
+          if (!this.executedMilestones.has(wkKey)) {
+            this.executedMilestones.add(wkKey);
+            await SemiAutoApprovalService.executeOrQueue({
+              user,
+              accountId: trade.accountId,
+              accountName: account?.name,
+              tradeId,
+              symbol: metric.symbol,
+              direction: metric.direction,
+              category: 'WEEKEND_SHIELD',
+              pipelineAction: 'EXIT_POSITION',
+              summary: `Weekend Gap Shield Flatten: Close ${metric.quantity} ${metric.symbol}`,
+              reason: wkEval.reason || 'Friday weekly close shield',
+              dedupKey: wkKey,
+              payload: {
+                quantity: metric.quantity,
+                direction: metric.direction,
+                exitReason: wkEval.reason || 'Weekend Gap Shield',
+              },
+              mode: confirmMode,
+              countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+              ltp: metric.currentLtp,
+            });
+          }
+        }
+      }
     }
 
-    // 6. Gold Trade Stagnation / Time-Stop Reminder
-    const isGold = (metric.symbol || '').includes('XAU') || metric.symbol === 'GOLD';
+    // 6. Stagnation Time-Stop Auto-Exit (Any Symbol) + Gold Stagnation Reminder (Feature #5)
     const entryTimeMs = trade.entryTime ? new Date(trade.entryTime).getTime() : 0;
-    if (entryTimeMs > 0 && isGold && trade.status === 'OPEN') {
+    if (entryTimeMs > 0 && trade.status === 'OPEN') {
       const ageMins = Math.round((Date.now() - entryTimeMs) / 60000);
-      const pipDist = Math.abs(metric.currentLtp - metric.entryPrice) / 0.10;
-      if (ageMins >= 45 && pipDist <= 8.0) {
-        const stagKey = `stagnation:${tradeId}`;
-        if (!this.executedMilestones.has(stagKey)) {
-          this.executedMilestones.add(stagKey);
-          TelegramAlertService.sendStagnationReminder(user, trade, metric, ageMins, pipDist).catch(() => {});
+      if (effectiveAutoExecute && watcherSettings.stagnationAutoExitEnabled) {
+        const stagEval = evaluateStagnationTimeStop({
+          ageMinutes: ageMins,
+          currentR,
+          peakR,
+          stagnationMinutes: watcherSettings.stagnationMinutes,
+          stagnationMaxMoveR: watcherSettings.stagnationMaxMoveR,
+        });
+        if (stagEval.shouldExit) {
+          const stagAutoKey = `stagnation_auto:${tradeId}`;
+          if (!this.executedMilestones.has(stagAutoKey)) {
+            this.executedMilestones.add(stagAutoKey);
+            await SemiAutoApprovalService.executeOrQueue({
+              user,
+              accountId: trade.accountId,
+              accountName: account?.name,
+              tradeId,
+              symbol: metric.symbol,
+              direction: metric.direction,
+              category: 'STAGNATION_EXIT',
+              pipelineAction: 'EXIT_POSITION',
+              summary: `Stagnation Time-Stop Exit: Close ${metric.quantity} ${metric.symbol} (${ageMins}m flat)`,
+              reason: stagEval.reason || 'Stagnation time-stop',
+              dedupKey: stagAutoKey,
+              payload: {
+                quantity: metric.quantity,
+                direction: metric.direction,
+                exitReason: stagEval.reason || 'Stagnation Time-Stop Auto-Exit',
+              },
+              mode: confirmMode,
+              countdownAbortSeconds: watcherSettings.countdownAbortSeconds,
+              ltp: metric.currentLtp,
+            });
+          }
+        }
+      }
+
+      const isGold = (metric.symbol || '').includes('XAU') || metric.symbol === 'GOLD';
+      if (isGold) {
+        const pipDist = Math.abs(metric.currentLtp - metric.entryPrice) / 0.10;
+        if (ageMins >= 45 && pipDist <= 8.0) {
+          const stagKey = `stagnation:${tradeId}`;
+          if (!this.executedMilestones.has(stagKey)) {
+            this.executedMilestones.add(stagKey);
+            TelegramAlertService.sendStagnationReminder(user, trade, metric, ageMins, pipDist).catch(() => {});
+          }
         }
       }
     }

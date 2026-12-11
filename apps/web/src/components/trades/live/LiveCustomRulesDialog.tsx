@@ -107,7 +107,7 @@ export function LiveCustomRulesDialog({
   // Dynamic Trailing Ratchet
   const [dynamicTrailingEnabled, setDynamicTrailingEnabled] = useState<boolean>(false);
   const [dynamicTriggerR, setDynamicTriggerR] = useState<number>(1.5);
-  const [dynamicTrailType, setDynamicTrailType] = useState<'STEP_R' | 'HIGH_WATER_POINTS'>('STEP_R');
+  const [dynamicTrailType, setDynamicTrailType] = useState<'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE'>('STEP_R');
   const [dynamicStepR, setDynamicStepR] = useState<number>(0.5);
   const [dynamicTrailPoints, setDynamicTrailPoints] = useState<number>(15);
 

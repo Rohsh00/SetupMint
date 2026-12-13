@@ -2969,6 +2969,8 @@ export interface ILiveWatcherSettings {
   t2TrailPoints?: number;
   isFreeRunner: boolean;
   t3MultipleR: number; // e.g. 3.0
+  appliedScenarioName?: string;
+  appliedAt?: string;
   dynamicTrailingEnabled: boolean;
   dynamicTriggerR: number; // e.g. 1.5
   dynamicTrailType: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
@@ -3284,11 +3286,16 @@ export interface IAccountAutoExecutionProfile {
   defaultAutoExecute?: boolean;
   t1MultipleR?: number;
   t1ExitRatio?: number;
+  t1TrailingAction?: 'TRUE_BE_WITH_FEES' | 'NOMINAL_BE' | 'CUSTOM_POINTS' | 'NONE';
   t2Enabled?: boolean;
   t2MultipleR?: number;
   t2ExitRatio?: number;
+  isFreeRunner?: boolean;
+  t3MultipleR?: number;
   autoBreakevenEnabled?: boolean;
   autoBreakevenTriggerR?: number;
+  appliedScenarioName?: string;
+  appliedAt?: string;
   dynamicTrailingEnabled?: boolean;
   dynamicTriggerR?: number;
   dynamicTrailType?: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';

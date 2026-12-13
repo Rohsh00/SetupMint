@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -29,8 +30,11 @@ import CandlestickChartRounded from '@mui/icons-material/CandlestickChartRounded
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import TuneRounded from '@mui/icons-material/TuneRounded';
+import BoltRounded from '@mui/icons-material/BoltRounded';
+import SettingsRounded from '@mui/icons-material/SettingsRounded';
 import {
   DEFAULT_LIVE_WATCHER_SETTINGS,
+  type IAccountAutoExecutionProfile,
   type IAutoExecutionSimulationInput,
   type IAutoExecutionSimulationJobStatus,
   type IAutoExecutionSimulationResult,
@@ -57,6 +61,79 @@ const STAGE_STEPS = [
   { key: 'REPLAYING_BARS', label: '3. Bar-by-Bar Replay' },
   { key: 'COMPUTING_METRICS', label: '4. Curves & Math' },
 ];
+
+function summarizeLiveProfile(p: any): string {
+  if (!p) return 'No active execution rules configured';
+  const parts: string[] = [];
+  if (p.autoBreakevenEnabled) {
+    parts.push(`Auto-BE @ ${p.autoBreakevenTriggerR ?? 1}R`);
+  }
+  const t1Ratio = Number(p.t1ExitRatio ?? 0);
+  if (t1Ratio >= 0.99 && p.t1MultipleR) {
+    parts.push(`Full Exit 100% @ 1:${p.t1MultipleR}`);
+  } else if (t1Ratio > 0 && p.t1MultipleR) {
+    parts.push(
+      `T1 ${Math.round(t1Ratio * 100)}% @ ${p.t1MultipleR}R${p.t1TrailingAction && p.t1TrailingAction !== 'NONE' ? ' (SL→BE)' : ''}`
+    );
+  }
+  if (p.t2Enabled && Number(p.t2ExitRatio ?? 0) > 0 && p.t2MultipleR) {
+    parts.push(`T2 ${Math.round(Number(p.t2ExitRatio) * 100)}% @ ${p.t2MultipleR}R`);
+  }
+  if (p.isFreeRunner === false && p.t3MultipleR && t1Ratio < 0.99) {
+    parts.push(`Final Target @ 1:${p.t3MultipleR}`);
+  }
+  if (p.dynamicTrailingEnabled) {
+    parts.push(
+      `Trail ${p.dynamicTrailType === 'HIGH_WATER_POINTS' ? `${p.dynamicTrailPoints ?? 15}pts` : `${p.dynamicStepR ?? 0.5}R step`} @ ${p.dynamicTriggerR ?? 1.5}R`
+    );
+  }
+  if (p.givebackAutoExitEnabled) {
+    parts.push(`Giveback ${p.givebackMaxPercent ?? 35}% off ${p.givebackMinPeakR ?? 1.5}R+`);
+  }
+  if (p.stagnationAutoExitEnabled) {
+    parts.push(`Stag ${p.stagnationMinutes ?? 45}m (±${p.stagnationMaxMoveR ?? 0.3}R)`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'All automated rules currently OFF';
+}
+
+function mapSimRulesToLivePayload(
+  rules: IAutoExecutionSimulationInput,
+  scenarioName: string,
+  preserveAutoExecute?: boolean
+) {
+  const hasFinalTarget = Boolean(rules.finalTargetEnabled && (rules.finalTargetR ?? 0) > 0);
+  const rawT1Ratio = Number(rules.t1ExitRatio ?? 0);
+  const isFullFixedTarget = hasFinalTarget && rawT1Ratio <= 0;
+
+  return {
+    ...(preserveAutoExecute !== undefined ? { defaultAutoExecute: preserveAutoExecute } : {}),
+    autoBreakevenEnabled: Boolean(rules.autoBreakevenEnabled),
+    autoBreakevenTriggerR: Number(rules.autoBreakevenTriggerR ?? 1.0),
+    t1MultipleR: isFullFixedTarget ? Number(rules.finalTargetR) : Number(rules.t1MultipleR ?? 1.0),
+    t1ExitRatio: isFullFixedTarget ? 1.0 : rawT1Ratio,
+    t1TrailingAction: (rules.t1MoveSlToBe ? 'TRUE_BE_WITH_FEES' : 'NONE') as
+      | 'TRUE_BE_WITH_FEES'
+      | 'NONE',
+    t2Enabled: isFullFixedTarget ? false : Boolean(rules.t2Enabled),
+    t2MultipleR: Number(rules.t2MultipleR ?? 2.0),
+    t2ExitRatio: isFullFixedTarget ? 0 : Number(rules.t2ExitRatio ?? 0.25),
+    isFreeRunner: !hasFinalTarget,
+    t3MultipleR: hasFinalTarget ? Number(rules.finalTargetR) : 3.5,
+    dynamicTrailingEnabled: Boolean(rules.dynamicTrailingEnabled),
+    dynamicTriggerR: Number(rules.dynamicTriggerR ?? 1.5),
+    dynamicTrailType: (rules.dynamicTrailType || 'STEP_R') as 'STEP_R' | 'HIGH_WATER_POINTS',
+    dynamicStepR: Number(rules.dynamicStepR ?? 0.5),
+    dynamicTrailPoints: Number(rules.dynamicTrailPoints ?? 15),
+    givebackAutoExitEnabled: Boolean(rules.givebackAutoExitEnabled),
+    givebackMinPeakR: Number(rules.givebackMinPeakR ?? 1.5),
+    givebackMaxPercent: Number(rules.givebackMaxPercent ?? 35),
+    stagnationAutoExitEnabled: Boolean(rules.stagnationAutoExitEnabled),
+    stagnationMinutes: Number(rules.stagnationMinutes ?? 45),
+    stagnationMaxMoveR: Number(rules.stagnationMaxMoveR ?? 0.3),
+    appliedScenarioName: scenarioName,
+    appliedAt: new Date().toISOString(),
+  };
+}
 
 export function RuleSimulatorPage() {
   const muiTheme = useMuiTheme();
@@ -98,6 +175,9 @@ export function RuleSimulatorPage() {
 
   const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM'>('OPTIMIZER');
   const [applyingOptimizerName, setApplyingOptimizerName] = useState<string | null>(null);
+  const [accountOverride, setAccountOverride] = useState<IAccountAutoExecutionProfile | null>(null);
+  const [loadingLiveProfile, setLoadingLiveProfile] = useState(false);
+  const [togglingArm, setTogglingArm] = useState(false);
 
   // Live progress job & results state
   const [job, setJob] = useState<IAutoExecutionSimulationJobStatus | null>(null);
@@ -106,9 +186,29 @@ export function RuleSimulatorPage() {
   const [applyingTarget, setApplyingTarget] = useState<'GLOBAL' | 'ACCOUNT' | null>(null);
   const pollRef = useRef<number | null>(null);
 
+  const fetchAccountLiveProfile = useCallback(async (accId: string) => {
+    if (!accId || accId === 'ALL') {
+      setAccountOverride(null);
+      return;
+    }
+    setLoadingLiveProfile(true);
+    try {
+      const res = await api.autoExecution.getAccountProfile(accId);
+      setAccountOverride(res.profile || null);
+    } catch {
+      setAccountOverride(null);
+    } finally {
+      setLoadingLiveProfile(false);
+    }
+  }, []);
+
   useEffect(() => {
     setAccountId(selectedAccountId || 'ALL');
   }, [selectedAccountId]);
+
+  useEffect(() => {
+    void fetchAccountLiveProfile(accountId);
+  }, [accountId, fetchAccountLiveProfile]);
 
   useEffect(() => {
     return () => {
@@ -267,52 +367,43 @@ export function RuleSimulatorPage() {
 
   const handleApplyRules = async (target: 'GLOBAL' | 'ACCOUNT') => {
     setApplyingTarget(target);
+    const customRules: IAutoExecutionSimulationInput = {
+      autoBreakevenEnabled: autoBe,
+      autoBreakevenTriggerR: Number(beR),
+      beCushionTicks: Number(beCushionTicks),
+      t1MultipleR: Number(t1R),
+      t1ExitRatio: Number(t1Ratio),
+      t1MoveSlToBe: t1MoveBe,
+      t2Enabled,
+      t2MultipleR: Number(t2R),
+      t2ExitRatio: Number(t2Ratio),
+      finalTargetEnabled,
+      finalTargetR: Number(finalTargetR),
+      dynamicTrailingEnabled: trailEnabled,
+      dynamicTriggerR: Number(trailTriggerR),
+      dynamicTrailType: trailType,
+      dynamicStepR: Number(trailStepR),
+      dynamicTrailPoints: Number(trailPoints),
+      givebackAutoExitEnabled: givebackEnabled,
+      givebackMinPeakR: Number(givebackMinPeakR),
+      givebackMaxPercent: Number(givebackMaxPct),
+      stagnationAutoExitEnabled: stagEnabled,
+      stagnationMinutes: Number(stagMins),
+      stagnationMaxMoveR: Number(stagMaxR),
+    };
+    const label = finalTargetEnabled && t1Ratio <= 0 ? `Custom Fixed 1:${finalTargetR} Target` : 'Custom Simulator Rules';
     try {
       if (target === 'ACCOUNT' && accountId !== 'ALL') {
-        await api.autoExecution.saveAccountProfile(accountId, {
-          enabled: true,
-          autoBreakevenEnabled: autoBe,
-          autoBreakevenTriggerR: Number(beR),
-          t1MultipleR: Number(t1R),
-          t1ExitRatio: Number(t1Ratio),
-          t2Enabled,
-          t2MultipleR: Number(t2R),
-          t2ExitRatio: Number(t2Ratio),
-          dynamicTrailingEnabled: trailEnabled,
-          dynamicTriggerR: Number(trailTriggerR),
-          dynamicTrailType: trailType,
-          dynamicStepR: Number(trailStepR),
-          dynamicTrailPoints: Number(trailPoints),
-          givebackAutoExitEnabled: givebackEnabled,
-          givebackMinPeakR: Number(givebackMinPeakR),
-          givebackMaxPercent: Number(givebackMaxPct),
-          stagnationAutoExitEnabled: stagEnabled,
-          stagnationMinutes: Number(stagMins),
-          stagnationMaxMoveR: Number(stagMaxR),
-        });
+        const mapped = mapSimRulesToLivePayload(customRules, label, accountOverride?.defaultAutoExecute);
+        await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...mapped });
+        await fetchAccountLiveProfile(accountId);
         toast.success('Applied custom rules to the selected account profile!');
       } else {
+        const mapped = mapSimRulesToLivePayload(customRules, label);
         await api.settings.updateProfile({
           liveWatcherSettings: {
-            autoBreakevenEnabled: autoBe,
-            autoBreakevenTriggerR: Number(beR),
+            ...mapped,
             beCushionTicks: Number(beCushionTicks),
-            t1MultipleR: Number(t1R),
-            t1ExitRatio: Number(t1Ratio),
-            t2Enabled,
-            t2MultipleR: Number(t2R),
-            t2ExitRatio: Number(t2Ratio),
-            dynamicTrailingEnabled: trailEnabled,
-            dynamicTriggerR: Number(trailTriggerR),
-            dynamicTrailType: trailType,
-            dynamicStepR: Number(trailStepR),
-            dynamicTrailPoints: Number(trailPoints),
-            givebackAutoExitEnabled: givebackEnabled,
-            givebackMinPeakR: Number(givebackMinPeakR),
-            givebackMaxPercent: Number(givebackMaxPct),
-            stagnationAutoExitEnabled: stagEnabled,
-            stagnationMinutes: Number(stagMins),
-            stagnationMaxMoveR: Number(stagMaxR),
           },
         });
         await refreshUser();
@@ -357,35 +448,17 @@ export function RuleSimulatorPage() {
   const handleApplyOptimizedScenario = async (rules: IAutoExecutionSimulationInput, name: string) => {
     setApplyingOptimizerName(name);
     try {
-      const payload = {
-        autoBreakevenEnabled: Boolean(rules.autoBreakevenEnabled),
-        autoBreakevenTriggerR: Number(rules.autoBreakevenTriggerR ?? 1.0),
-        t1MultipleR: Number(rules.t1MultipleR ?? 1.0),
-        t1ExitRatio: Number(rules.t1ExitRatio ?? 0),
-        t2Enabled: Boolean(rules.t2Enabled),
-        t2MultipleR: Number(rules.t2MultipleR ?? 2.0),
-        t2ExitRatio: Number(rules.t2ExitRatio ?? 0.25),
-        dynamicTrailingEnabled: Boolean(rules.dynamicTrailingEnabled),
-        dynamicTriggerR: Number(rules.dynamicTriggerR ?? 1.5),
-        dynamicTrailType: rules.dynamicTrailType || 'STEP_R',
-        dynamicStepR: Number(rules.dynamicStepR ?? 0.5),
-        dynamicTrailPoints: Number(rules.dynamicTrailPoints ?? 15),
-        givebackAutoExitEnabled: Boolean(rules.givebackAutoExitEnabled),
-        givebackMinPeakR: Number(rules.givebackMinPeakR ?? 1.5),
-        givebackMaxPercent: Number(rules.givebackMaxPercent ?? 35),
-        stagnationAutoExitEnabled: Boolean(rules.stagnationAutoExitEnabled),
-        stagnationMinutes: Number(rules.stagnationMinutes ?? 45),
-        stagnationMaxMoveR: Number(rules.stagnationMaxMoveR ?? 0.3),
-      };
       if (accountId !== 'ALL') {
-        await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...payload });
+        const mapped = mapSimRulesToLivePayload(rules, name, accountOverride?.defaultAutoExecute);
+        await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...mapped });
+        await fetchAccountLiveProfile(accountId);
         toast.success(`Applied "${name}" to selected account live Auto-Execution profile!`);
       } else {
+        const mapped = mapSimRulesToLivePayload(rules, name);
         await api.settings.updateProfile({
           liveWatcherSettings: {
-            ...payload,
+            ...mapped,
             beCushionTicks: Number(rules.beCushionTicks ?? 2),
-            t1TrailingAction: rules.t1MoveSlToBe ? 'BREAKEVEN' : 'NONE',
           },
         });
         await refreshUser();
@@ -395,6 +468,45 @@ export function RuleSimulatorPage() {
       toast.error(err?.message || 'Failed to apply scenario settings.');
     } finally {
       setApplyingOptimizerName(null);
+    }
+  };
+
+  const globalLiveSettings = { ...DEFAULT_LIVE_WATCHER_SETTINGS, ...(user?.liveWatcherSettings || {}) };
+  const selectedAccObj = accounts.find((a: any) => a.id === accountId);
+  const usingAccountOverride = Boolean(accountId !== 'ALL' && accountOverride?.enabled);
+  const effectiveLiveRules: any = usingAccountOverride
+    ? { ...globalLiveSettings, ...accountOverride }
+    : globalLiveSettings;
+  const isLiveArmed = Boolean(effectiveLiveRules.defaultAutoExecute);
+
+  const handleToggleArmLive = async () => {
+    if (togglingArm) return;
+    setTogglingArm(true);
+    const nextArmed = !isLiveArmed;
+    try {
+      if (accountId !== 'ALL') {
+        const baseProfile = usingAccountOverride && accountOverride ? accountOverride : { enabled: true };
+        await api.autoExecution.saveAccountProfile(accountId, {
+          ...baseProfile,
+          enabled: true,
+          defaultAutoExecute: nextArmed,
+        });
+        await fetchAccountLiveProfile(accountId);
+      } else {
+        await api.settings.updateProfile({
+          liveWatcherSettings: { defaultAutoExecute: nextArmed },
+        });
+        await refreshUser();
+      }
+      toast.success(
+        nextArmed
+          ? `⚡ Auto-Execution ARMED for ${accountId !== 'ALL' ? selectedAccObj?.name || 'selected account' : 'Global Live'}!`
+          : `✋ Auto-Execution paused (Manual Confirmation Mode).`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to toggle Auto-Execution arming.');
+    } finally {
+      setTogglingArm(false);
     }
   };
 
@@ -475,6 +587,90 @@ export function RuleSimulatorPage() {
           )}
         </Box>
       </Box>
+
+      {/* Currently Applied Live Rules Verification Banner */}
+      <Card
+        variant="outlined"
+        sx={{
+          borderRadius: 2.5,
+          borderColor: isLiveArmed ? 'success.main' : 'warning.main',
+          bgcolor: alpha(isLiveArmed ? '#10b981' : '#f59e0b', isDark ? 0.08 : 0.04),
+        }}
+      >
+        <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.25 }}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.4 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                <BoltRounded sx={{ fontSize: 19, color: isLiveArmed ? 'success.main' : 'warning.main' }} />
+                <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                  Currently Applied Live Rules:{' '}
+                  {accountId !== 'ALL'
+                    ? `${selectedAccObj?.name || 'Selected Account'} ${usingAccountOverride ? '(Account Override ✓)' : '(Inheriting Global Rules)'}`
+                    : 'Global Live Settings'}
+                </Typography>
+                <Chip
+                  size="small"
+                  color={isLiveArmed ? 'success' : 'warning'}
+                  label={isLiveArmed ? '⚡ AUTO-EXECUTE ARMED' : '✋ MANUAL MODE (NOT ARMED)'}
+                  sx={{ fontWeight: 900, height: 21, fontSize: '0.66rem' }}
+                />
+                {effectiveLiveRules.appliedScenarioName && (
+                  <Chip
+                    size="small"
+                    color="secondary"
+                    variant="outlined"
+                    label={`Applied: ${effectiveLiveRules.appliedScenarioName}`}
+                    sx={{ fontWeight: 800, height: 21, fontSize: '0.66rem' }}
+                  />
+                )}
+              </Box>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                {loadingLiveProfile ? 'Checking live settings...' : summarizeLiveProfile(effectiveLiveRules)}
+                {effectiveLiveRules.appliedAt
+                  ? ` · Saved ${new Date(effectiveLiveRules.appliedAt).toLocaleString()}`
+                  : ''}
+                {!isLiveArmed
+                  ? ' · Click "Arm Auto-Execute" on the right so future trades execute automatically.'
+                  : ' · Active in background Server-Side Watcher for future trades.'}
+              </Typography>
+            </Box>
+
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Tooltip
+                title={
+                  isLiveArmed
+                    ? 'Auto-Execution is currently ARMED. Click to pause back to Manual Confirmation Mode.'
+                    : 'Click to ARM Auto-Execution so these applied rules execute automatically on future open trades.'
+                }
+                arrow
+              >
+                <Button
+                  size="small"
+                  variant={isLiveArmed ? 'outlined' : 'contained'}
+                  color={isLiveArmed ? 'warning' : 'success'}
+                  disabled={togglingArm}
+                  startIcon={<BoltRounded />}
+                  onClick={handleToggleArmLive}
+                  sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+                >
+                  {togglingArm ? 'Updating...' : isLiveArmed ? 'Pause Auto-Execute' : 'Arm Auto-Execute'}
+                </Button>
+              </Tooltip>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                component={RouterLink}
+                to="/settings"
+                startIcon={<SettingsRounded />}
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2 }}
+              >
+                Verify in Settings
+              </Button>
+            </Box>
+          </Box>
+        </CardContent>
+      </Card>
 
       {/* Lab Mode Tabs: Auto-Find Best Settings vs Custom Rule Builder */}
       <Card variant="outlined" sx={{ borderRadius: 2.5 }}>

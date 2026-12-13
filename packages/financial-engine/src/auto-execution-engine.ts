@@ -568,14 +568,14 @@ function replayTradeWithCandles(
 
   const canExtendPostExit =
     rules.allowPostExitCandles &&
-    actualRD.gt(-0.95) &&
-    (rules.finalTargetEnabled || rules.dynTrail || rules.autoBe || rules.t1Ratio > 0 || rules.t2Enabled || rules.gbEnabled);
+    rules.finalTargetEnabled &&
+    actualRD.gt(-0.95);
 
   const sortedCandles = [...t.candles]
     .map((bar) => ({ ...bar, tMs: normalizeCandleMs(bar.t) }))
     .filter((bar) => {
       if (t.entryTimeMs && bar.tMs + 60_000 < t.entryTimeMs) return false;
-      if (!canExtendPostExit && t.exitTimeMs && bar.tMs > t.exitTimeMs + 60_000) return false;
+      if (!canExtendPostExit && t.exitTimeMs && bar.tMs > t.exitTimeMs) return false;
       return Number.isFinite(bar.h) && Number.isFinite(bar.l) && Number.isFinite(bar.c);
     })
     .sort((a, b) => a.tMs - b.tMs);
@@ -585,7 +585,7 @@ function replayTradeWithCandles(
   }
 
   const hasPostExitCandles = Boolean(
-    canExtendPostExit && t.exitTimeMs && sortedCandles[sortedCandles.length - 1].tMs > t.exitTimeMs + 60_000
+    canExtendPostExit && t.exitTimeMs && sortedCandles[sortedCandles.length - 1].tMs > t.exitTimeMs
   );
 
   const priceToR = (p: Decimal): Decimal =>

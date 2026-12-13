@@ -193,37 +193,42 @@ export function OptimizerResultsSection({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
-      {/* Executive Answer Banner: Exact Max Profit On Which Scenario */}
+      {/* Executive Answer Banner: Exact Max Profit On Which Scenario (Honest Money-First Verdict!) */}
       <Card
         variant="outlined"
         sx={{
           borderRadius: 2.5,
-          borderColor: 'success.main',
-          bgcolor: alpha('#10b981', isDark ? 0.09 : 0.05),
+          borderColor: result.anyScenarioBeatsActual ? 'success.main' : 'warning.main',
+          bgcolor: alpha(result.anyScenarioBeatsActual ? '#10b981' : '#f59e0b', isDark ? 0.09 : 0.05),
         }}
       >
         <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-                <EmojiEventsRounded sx={{ color: 'success.main', fontSize: 22 }} />
+                <EmojiEventsRounded sx={{ color: result.anyScenarioBeatsActual ? 'success.main' : 'warning.main', fontSize: 22 }} />
                 <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
-                  Max Profit Found On: {result.maxProfitScenario.name}
+                  {result.anyScenarioBeatsActual
+                    ? `Max Profit Found On: ${result.maxProfitScenario.name}`
+                    : `Your Actual Trading Beat All Automated Rules (Closest: ${result.maxProfitScenario.name})`}
                 </Typography>
                 <Chip
                   size="small"
-                  color={result.maxProfitScenario.simulatedTotalR >= 0 ? 'success' : 'error'}
-                  label={`${fmtR(result.maxProfitScenario.simulatedTotalR)} (${fmtR(result.maxProfitScenario.deltaR)} vs Actual)`}
+                  color={result.anyScenarioBeatsActual ? 'success' : 'warning'}
+                  label={
+                    result.isSingleCurrency && typeof result.maxProfitScenario.simulatedPrimaryPnL === 'number'
+                      ? `${fmtCurrencyList(result.maxProfitScenario)} (${fmtDeltaCurrencyList(result.maxProfitScenario)}) · ${fmtR(result.maxProfitScenario.simulatedTotalR)}`
+                      : `${fmtR(result.maxProfitScenario.simulatedTotalR)} (${fmtR(result.maxProfitScenario.deltaR)} vs Actual)`
+                  }
                   sx={{ fontWeight: 900 }}
                 />
                 <RobustnessChip cand={result.maxProfitScenario} />
               </Box>
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                 <strong>Settings:</strong> {result.maxProfitScenario.ruleSummary} ·{' '}
-                <strong>Money:</strong> {fmtCurrencyList(result.maxProfitScenario)}{' '}
-                ({fmtDeltaCurrencyList(result.maxProfitScenario)}) ·{' '}
+                <strong>Actual Baseline:</strong> {fmtCurrencyList(result.actualBaseline)} ({fmtR(result.actualBaseline.simulatedTotalR)}) ·{' '}
                 <strong>Scanned:</strong> {result.totalScenariosTested} scenarios ·{' '}
-                <strong>{result.beatingActualCount}</strong> beat your actual trading ·{' '}
+                <strong>{result.beatingActualCount}</strong> beat your actual profit ·{' '}
                 <strong>{result.profitableScenariosCount}</strong> profitable ·{' '}
                 <strong>{result.robustEdgeCount}</strong> passed 70/30 Robust Edge check.
               </Typography>
@@ -411,13 +416,20 @@ export function OptimizerResultsSection({
                           sx={{
                             fontWeight: 900,
                             mt: 0.75,
-                            color: b.simulatedTotalR >= 0 ? 'success.main' : 'error.main',
+                            color:
+                              (result.isSingleCurrency && typeof b.simulatedPrimaryPnL === 'number'
+                                ? b.simulatedPrimaryPnL >= 0
+                                : b.simulatedTotalR >= 0)
+                                ? 'success.main'
+                                : 'error.main',
                           }}
                         >
-                          {fmtR(b.simulatedTotalR)}
+                          {result.isSingleCurrency && typeof b.simulatedPrimaryPnL === 'number'
+                            ? fmtCurrencyList(b)
+                            : fmtR(b.simulatedTotalR)}
                         </Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.66rem' }}>
-                          Δ {fmtR(b.deltaR)} · WR {b.simulatedWinRate}% · DD {b.simulatedMaxDrawdownR}R
+                          {fmtR(b.simulatedTotalR)} (Δ {fmtR(b.deltaR)}) · WR {b.simulatedWinRate}%
                         </Typography>
                         <Typography
                           variant="caption"
@@ -479,15 +491,25 @@ export function OptimizerResultsSection({
                     <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.67rem' }}>
                       Best: <strong>{b.name}</strong>
                     </Typography>
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, flexWrap: 'wrap' }}>
                       <Typography
                         variant="subtitle2"
-                        sx={{ fontWeight: 900, color: b.simulatedTotalR >= 0 ? 'success.main' : 'error.main' }}
+                        sx={{
+                          fontWeight: 900,
+                          color:
+                            (result.isSingleCurrency && typeof b.simulatedPrimaryPnL === 'number'
+                              ? b.simulatedPrimaryPnL >= 0
+                              : b.simulatedTotalR >= 0)
+                              ? 'success.main'
+                              : 'error.main',
+                        }}
                       >
-                        {fmtR(b.simulatedTotalR)}
+                        {result.isSingleCurrency && typeof b.simulatedPrimaryPnL === 'number'
+                          ? fmtCurrencyList(b)
+                          : fmtR(b.simulatedTotalR)}
                       </Typography>
-                      <Typography variant="caption" color={b.deltaR >= 0 ? 'success.main' : 'text.secondary'} sx={{ fontWeight: 700 }}>
-                        ({fmtR(b.deltaR)})
+                      <Typography variant="caption" color={b.beatsActual ? 'success.main' : 'text.secondary'} sx={{ fontWeight: 700 }}>
+                        ({fmtR(b.simulatedTotalR)} · {fmtR(b.deltaR)})
                       </Typography>
                     </Box>
                     <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem' }}>

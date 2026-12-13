@@ -81,7 +81,7 @@ export function RuleSimulatorPage() {
   const [t2Ratio, setT2Ratio] = useState(0.25);
   const [finalTargetEnabled, setFinalTargetEnabled] = useState(false);
   const [finalTargetR, setFinalTargetR] = useState(5.0);
-  const [allowPostExitCandles, setAllowPostExitCandles] = useState(true);
+  const [allowPostExitCandles, setAllowPostExitCandles] = useState(false);
   const [trailEnabled, setTrailEnabled] = useState(true);
   const [trailType, setTrailType] = useState<'STEP_R' | 'HIGH_WATER_POINTS'>('STEP_R');
   const [trailTriggerR, setTrailTriggerR] = useState(1.5);

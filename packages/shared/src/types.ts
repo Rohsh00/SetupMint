@@ -3583,6 +3583,11 @@ export interface IAutoExecutionOptimizerCandidate {
   tradesHurt: number;
   totalFrictionR: number;
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  /** Present when scope is single-currency (e.g. Elefin USD or FYERS INR) so ranking reflects true money profit */
+  primaryCurrency?: string;
+  actualPrimaryPnL?: number;
+  simulatedPrimaryPnL?: number;
+  deltaPrimaryPnL?: number;
   // Quant anti-overfitting & edge scoring
   edgeScore: number; // 0-100 composite score
   objectiveScore: number;
@@ -3613,11 +3618,15 @@ export interface IAutoExecutionCategoryBest {
 export interface IAutoExecutionOptimizerResult {
   objective: OptimizationObjective;
   tradesEvaluated: number;
+  skippedNoRiskCount: number;
   candleReplayedCount: number;
   mfeEstimatedCount: number;
   candleCoveragePercent: number;
   totalCandlesScanned: number;
   allowPostExitCandles: boolean;
+  isSingleCurrency: boolean;
+  primaryCurrency?: string;
+  anyScenarioBeatsActual: boolean;
   totalScenariosTested: number;
   profitableScenariosCount: number;
   beatingActualCount: number;

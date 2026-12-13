@@ -112,7 +112,7 @@ export function buildOptimizerScenarioCatalog(
 ): OptimizerScenarioDefinition[] {
   const slippageRPerFill = baseInput.slippageRPerFill ?? 0.02;
   const onlyCandleReplayed = Boolean(baseInput.onlyCandleReplayed);
-  const allowPostExitCandles = baseInput.allowPostExitCandles !== false;
+  const allowPostExitCandles = Boolean(baseInput.allowPostExitCandles);
   const includeHighRr = baseInput.includeHighRrScenarios !== false;
 
   const common = {
@@ -165,9 +165,9 @@ export function buildOptimizerScenarioCatalog(
     });
   }
 
-  // 3. FIXED FULL-EXIT RR TARGETS (1:1 through 1:10 — Pure AND with BE protection!)
+  // 3. FIXED FULL-EXIT RR TARGETS (1:1 through 1:10 — Pure, with BE, AND with Wide Runner Giveback!)
   const rrTargets = includeHighRr
-    ? [1, 1.5, 2, 2.5, 3, 4, 5, 7, 10]
+    ? [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10, 12]
     : [1, 1.5, 2, 2.5, 3];
 
   for (const rr of rrTargets) {
@@ -190,7 +190,7 @@ export function buildOptimizerScenarioCatalog(
           ? [0.75, 1.0]
           : rr <= 4
             ? [1.0, 1.5]
-            : [1.0, 1.5, 2.0];
+            : [1.0, 1.5, 2.0, 2.5];
 
     for (const beR of beChoices) {
       if (beR < rr) {
@@ -206,6 +206,36 @@ export function buildOptimizerScenarioCatalog(
           rr
         );
       }
+    }
+
+    // High-RR Target + Wide Giveback Shield (protects 5R-12R runners from round-tripping!)
+    if (rr >= 5) {
+      push(
+        `Fixed 1:${rr} + Wide Giveback (25% off 3R+)`,
+        'HIGH_RR_RUNNER',
+        {
+          givebackAutoExitEnabled: true,
+          givebackMinPeakR: 3.0,
+          givebackMaxPercent: 25,
+          finalTargetEnabled: true,
+          finalTargetR: rr,
+        },
+        rr
+      );
+      push(
+        `Fixed 1:${rr} + BE @ 1.5R + Giveback (25% off 3R+)`,
+        'HIGH_RR_RUNNER',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.5,
+          givebackAutoExitEnabled: true,
+          givebackMinPeakR: 3.0,
+          givebackMaxPercent: 25,
+          finalTargetEnabled: true,
+          finalTargetR: rr,
+        },
+        rr
+      );
     }
   }
 
@@ -399,8 +429,22 @@ export function buildOptimizerScenarioCatalog(
     { trig: 2.5, step: 1.0, be: 1.5 },
     { trig: 3.0, step: 1.0, be: 1.5 },
     { trig: 3.0, step: 1.5, be: 2.0 },
+    { trig: 4.0, step: 1.0, be: 2.0 },
+    { trig: 4.0, step: 1.5, be: 2.0 },
+    { trig: 5.0, step: 1.5, be: 2.5 },
   ];
   for (const tg of trailGrid) {
+    push(
+      `Pure Step Trail (${tg.step}R Step @ ${tg.trig}R, No BE)`,
+      'DYNAMIC_TRAIL',
+      {
+        autoBreakevenEnabled: false,
+        dynamicTrailingEnabled: true,
+        dynamicTriggerR: tg.trig,
+        dynamicTrailType: 'STEP_R',
+        dynamicStepR: tg.step,
+      }
+    );
     push(
       `Pure Step Trail (${tg.step}R Step @ ${tg.trig}R, BE ${tg.be}R)`,
       'DYNAMIC_TRAIL',
@@ -430,7 +474,7 @@ export function buildOptimizerScenarioCatalog(
     );
   }
 
-  // 7. GIVEBACK SHIELD & STAGNATION PROTECTION
+  // 7. GIVEBACK SHIELD & STAGNATION PROTECTION (including Wide Big-Runner Shields!)
   const gbGrid: Array<{ peak: number; maxPct: number; be: number; t1Ratio: number }> = [
     { peak: 1.0, maxPct: 25, be: 0.75, t1Ratio: 0 },
     { peak: 1.0, maxPct: 35, be: 0.8, t1Ratio: 0 },
@@ -441,15 +485,21 @@ export function buildOptimizerScenarioCatalog(
     { peak: 2.0, maxPct: 25, be: 1.0, t1Ratio: 0 },
     { peak: 2.0, maxPct: 35, be: 1.0, t1Ratio: 0.33 },
     { peak: 2.5, maxPct: 30, be: 1.25, t1Ratio: 0 },
-    { peak: 3.0, maxPct: 35, be: 1.5, t1Ratio: 0 },
+    { peak: 3.0, maxPct: 20, be: 0, t1Ratio: 0 },
+    { peak: 3.0, maxPct: 25, be: 0, t1Ratio: 0 },
+    { peak: 3.0, maxPct: 30, be: 1.5, t1Ratio: 0 },
+    { peak: 4.0, maxPct: 20, be: 0, t1Ratio: 0 },
+    { peak: 4.0, maxPct: 25, be: 1.5, t1Ratio: 0 },
+    { peak: 5.0, maxPct: 20, be: 0, t1Ratio: 0 },
+    { peak: 5.0, maxPct: 25, be: 2.0, t1Ratio: 0 },
   ];
   for (const gb of gbGrid) {
     push(
-      `Giveback ${gb.maxPct}% off ${gb.peak}R+${gb.t1Ratio > 0 ? ` (+${Math.round(gb.t1Ratio * 100)}% T1)` : ''}`,
+      `Giveback ${gb.maxPct}% off ${gb.peak}R+${gb.be > 0 ? ` (BE ${gb.be}R)` : ' (No BE)'}${gb.t1Ratio > 0 ? ` + ${Math.round(gb.t1Ratio * 100)}% T1` : ''}`,
       'GIVEBACK_SHIELD',
       {
-        autoBreakevenEnabled: true,
-        autoBreakevenTriggerR: gb.be,
+        autoBreakevenEnabled: gb.be > 0,
+        autoBreakevenTriggerR: gb.be > 0 ? gb.be : 1.0,
         t1MultipleR: 1.0,
         t1ExitRatio: gb.t1Ratio,
         t1MoveSlToBe: gb.t1Ratio > 0,
@@ -602,6 +652,29 @@ export function buildOptimizerScenarioCatalog(
       finalTargetEnabled: true,
       finalTargetR: 10.0,
     }, 10);
+
+    push('Asymmetric Runner Protector (No Early Cut · 20% Giveback off 3.5R+ · 1:10 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: false,
+      givebackAutoExitEnabled: true,
+      givebackMinPeakR: 3.5,
+      givebackMaxPercent: 20,
+      finalTargetEnabled: true,
+      finalTargetR: 10.0,
+    }, 10);
+
+    push('Asymmetric Runner Pro (1.5R BE · 25% Giveback off 3R+ · 1R Trail @ 4R · 1:10 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.5,
+      givebackAutoExitEnabled: true,
+      givebackMinPeakR: 3.0,
+      givebackMaxPercent: 25,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 4.0,
+      dynamicTrailType: 'STEP_R',
+      dynamicStepR: 1.0,
+      finalTargetEnabled: true,
+      finalTargetR: 10.0,
+    }, 10);
   }
 
   return scenarios;
@@ -618,8 +691,12 @@ function computeCandidateScores(
     givebacksRescuedCount: number;
     choppyBeStopOutsCount: number;
     robustness: WalkForwardRobustness;
+    simulatedPrimaryPnL?: number;
+    actualPrimaryPnL?: number;
+    deltaPrimaryPnL?: number;
   },
-  objective: OptimizationObjective
+  objective: OptimizationObjective,
+  avgRiskUnitMoney?: number
 ): { calmarRatio: number; edgeScore: number; objectiveScore: number } {
   const denomDd = Math.max(1.0, c.simulatedMaxDrawdownR);
   const calmar = Number((c.simulatedTotalR / denomDd).toFixed(2));
@@ -634,40 +711,57 @@ function computeCandidateScores(
           ? 0.72
           : 0.92;
 
+  // When single-currency, convert real money P&L into normalized risk-units so position-size weighting is respected!
+  const hasMoney =
+    typeof c.simulatedPrimaryPnL === 'number' &&
+    typeof c.deltaPrimaryPnL === 'number' &&
+    avgRiskUnitMoney &&
+    avgRiskUnitMoney > 0;
+  const normSimMoneyR = hasMoney ? c.simulatedPrimaryPnL! / avgRiskUnitMoney! : c.simulatedTotalR;
+  const normDeltaMoneyR = hasMoney ? c.deltaPrimaryPnL! / avgRiskUnitMoney! : c.deltaR;
+  // Penalize any scenario that actually LOSES real money compared to actual trading
+  const moneyLossPenalty = hasMoney && c.deltaPrimaryPnL! < -0.01 ? Math.abs(normDeltaMoneyR) * 60 : 0;
+
   // Composite 0-100 Edge Score
   let rawEdge = 45;
-  rawEdge += Math.max(-25, Math.min(25, c.deltaR * 2.5));
+  rawEdge += Math.max(-25, Math.min(25, normDeltaMoneyR * 2.5));
   rawEdge += Math.max(-15, Math.min(20, calmar * 4));
   rawEdge += Math.min(12, Math.max(0, (cappedPf - 1) * 4));
   rawEdge += Math.max(-8, Math.min(8, (c.simulatedWinRate - 45) * 0.2));
   if (c.robustness === 'ROBUST_EDGE') rawEdge += 8;
   if (c.robustness === 'OVERFIT_RISK') rawEdge -= 14;
+  if (hasMoney && c.deltaPrimaryPnL! < -0.01) rawEdge -= 12;
   const edgeScore = Math.max(0, Math.min(100, Math.round(rawEdge)));
 
   let objectiveScore = 0;
   if (objective === 'MAX_PROFIT') {
-    objectiveScore = c.simulatedTotalR * 100 + c.deltaR * 20 - c.simulatedMaxDrawdownR * 2;
+    objectiveScore = hasMoney
+      ? c.simulatedPrimaryPnL! * 100 + c.deltaPrimaryPnL! * 25 + c.simulatedTotalR * 5 - c.simulatedMaxDrawdownR * 2
+      : c.simulatedTotalR * 100 + c.deltaR * 20 - c.simulatedMaxDrawdownR * 2;
   } else if (objective === 'PROP_SAFE') {
     objectiveScore =
-      (c.simulatedTotalR * 35 +
-        c.deltaR * 30 +
+      (normSimMoneyR * 35 +
+        normDeltaMoneyR * 35 +
         calmar * 18 +
         c.givebacksRescuedCount * 4 +
         c.simulatedWinRate * 0.4 -
         c.simulatedMaxDrawdownR * 18 -
         c.choppyBeStopOutsCount * 2) *
-      robustnessMult;
+        robustnessMult -
+      moneyLossPenalty;
   } else {
-    // BEST_EDGE (Risk-Adjusted + Walk-Forward Robust)
+    // BEST_EDGE (Risk-Adjusted + Money-Consistent + Walk-Forward Robust)
     objectiveScore =
-      (c.simulatedTotalR * 45 +
-        c.deltaR * 35 +
-        calmar * 22 +
+      (normSimMoneyR * 45 +
+        normDeltaMoneyR * 40 +
+        c.simulatedTotalR * 10 +
+        calmar * 20 +
         cappedPf * 8 +
         c.simulatedWinRate * 0.25 -
         c.simulatedMaxDrawdownR * 8 -
         c.choppyBeStopOutsCount * 1.5) *
-      robustnessMult;
+        robustnessMult -
+      moneyLossPenalty;
   }
 
   return {
@@ -677,22 +771,46 @@ function computeCandidateScores(
   };
 }
 
+function computeAverageRiskUnitMoney(trades: SimulationHistoricalTrade[]): number | undefined {
+  const units: number[] = [];
+  for (const t of trades) {
+    if (t.initialRiskAmount && t.initialRiskAmount > 0) {
+      units.push(t.initialRiskAmount);
+    } else if (typeof t.realizedR === 'number' && Number.isFinite(t.realizedR) && Math.abs(t.realizedR) > 0.01 && t.netPnL) {
+      units.push(Math.abs(t.netPnL / t.realizedR));
+    }
+  }
+  if (units.length === 0) return undefined;
+  return units.reduce((a, b) => a + b, 0) / units.length;
+}
+
+function compareByProfit(a: IAutoExecutionOptimizerCandidate, b: IAutoExecutionOptimizerCandidate, isSingleCurrency: boolean): number {
+  if (isSingleCurrency && typeof a.simulatedPrimaryPnL === 'number' && typeof b.simulatedPrimaryPnL === 'number') {
+    if (b.simulatedPrimaryPnL !== a.simulatedPrimaryPnL) return b.simulatedPrimaryPnL - a.simulatedPrimaryPnL;
+  }
+  if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
+  return a.simulatedMaxDrawdownR - b.simulatedMaxDrawdownR;
+}
+
 function evaluateSingleScenario(
   scn: OptimizerScenarioDefinition,
   chronologicalTrades: SimulationHistoricalTrade[],
   inSampleTrades: SimulationHistoricalTrade[],
   outOfSampleTrades: SimulationHistoricalTrade[],
   canWalkForward: boolean,
-  objective: OptimizationObjective
+  objective: OptimizationObjective,
+  avgRiskUnitMoney?: number
 ): {
   candidate: IAutoExecutionOptimizerCandidate;
   tradesEvaluated: number;
+  skippedNoRiskCount: number;
   candleReplayedCount: number;
   mfeEstimatedCount: number;
   candleCoveragePercent: number;
   totalCandlesScanned: number;
 } {
   const sim = simulateAutoExecutionRules(chronologicalTrades, scn.rules);
+  const singleCurr = sim.byCurrency.length === 1 ? sim.byCurrency[0] : undefined;
 
   let robustness: WalkForwardRobustness = 'SMALL_SAMPLE';
   let inSampleDeltaR: number | undefined;
@@ -713,16 +831,23 @@ function evaluateSingleScenario(
       inSampleSimR = isRes.simulatedTotalR;
       outOfSampleSimR = oosRes.simulatedTotalR;
 
-      if (isRes.deltaR >= 0 && oosRes.deltaR > 0) {
+      const isMoneyOk = singleCurr
+        ? (isRes.byCurrency[0]?.deltaPnL ?? 0) >= 0
+        : isRes.deltaR >= 0;
+      const oosMoneyPos = singleCurr
+        ? (oosRes.byCurrency[0]?.deltaPnL ?? 0) > 0
+        : oosRes.deltaR > 0;
+
+      if (isRes.deltaR >= 0 && oosRes.deltaR > 0 && isMoneyOk && oosMoneyPos) {
         robustness = 'ROBUST_EDGE';
-      } else if (isRes.simulatedTotalR > 0 && oosRes.simulatedTotalR > 0 && oosRes.deltaR >= -0.25) {
+      } else if (isRes.simulatedTotalR > 0 && oosRes.simulatedTotalR > 0 && oosRes.deltaR >= -0.25 && (!singleCurr || singleCurr.deltaPnL >= 0)) {
         robustness = 'ROBUST_EDGE';
-      } else if (sim.deltaR > 0 && oosRes.deltaR >= -0.5) {
+      } else if (sim.deltaR > 0 && oosRes.deltaR >= -0.5 && (!singleCurr || singleCurr.deltaPnL >= 0)) {
         robustness = 'MODERATE';
       } else if (isRes.deltaR > 0.5 && oosRes.deltaR < -0.5) {
         robustness = 'OVERFIT_RISK';
       } else {
-        robustness = sim.simulatedTotalR > 0 ? 'MODERATE' : 'OVERFIT_RISK';
+        robustness = sim.simulatedTotalR > 0 && (!singleCurr || singleCurr.deltaPnL >= 0) ? 'MODERATE' : 'OVERFIT_RISK';
       }
     }
   }
@@ -738,9 +863,16 @@ function evaluateSingleScenario(
       givebacksRescuedCount: sim.givebacksRescuedCount,
       choppyBeStopOutsCount: sim.choppyBeStopOutsCount,
       robustness,
+      simulatedPrimaryPnL: singleCurr?.simulatedNetPnL,
+      actualPrimaryPnL: singleCurr?.actualNetPnL,
+      deltaPrimaryPnL: singleCurr?.deltaPnL,
     },
-    objective
+    objective,
+    avgRiskUnitMoney
   );
+
+  // Strict money integrity: on single-currency accounts, a scenario only "beats actual" if it earns MORE real money!
+  const beatsActual = singleCurr ? singleCurr.deltaPnL > 0.01 : sim.deltaR > 0.02;
 
   const candidate: IAutoExecutionOptimizerCandidate = {
     id: scn.id,
@@ -767,6 +899,10 @@ function evaluateSingleScenario(
     tradesHurt: sim.tradesHurt,
     totalFrictionR: sim.totalFrictionR,
     byCurrency: sim.byCurrency,
+    primaryCurrency: singleCurr?.currency,
+    actualPrimaryPnL: singleCurr?.actualNetPnL,
+    simulatedPrimaryPnL: singleCurr?.simulatedNetPnL,
+    deltaPrimaryPnL: singleCurr?.deltaPnL,
     edgeScore,
     objectiveScore,
     robustness,
@@ -774,12 +910,13 @@ function evaluateSingleScenario(
     outOfSampleDeltaR,
     inSampleSimR,
     outOfSampleSimR,
-    beatsActual: sim.deltaR > 0.02,
+    beatsActual,
   };
 
   return {
     candidate,
     tradesEvaluated: sim.tradesEvaluated,
+    skippedNoRiskCount: sim.skippedNoRiskCount,
     candleReplayedCount: sim.candleReplayedCount,
     mfeEstimatedCount: sim.mfeEstimatedCount,
     candleCoveragePercent: sim.candleCoveragePercent,
@@ -793,20 +930,23 @@ function finalizeOptimizerResult(
   meta: {
     objective: OptimizationObjective;
     tradesEvaluated: number;
+    skippedNoRiskCount: number;
     candleReplayedCount: number;
     mfeEstimatedCount: number;
     candleCoveragePercent: number;
     totalCandlesScanned: number;
     allowPostExitCandles: boolean;
+    avgRiskUnitMoney?: number;
   }
 ): IAutoExecutionOptimizerResult {
   const actualBaseline = candidates.find((c) => c.category === 'BASELINE') || candidates[0];
   const nonBaseline = candidates.filter((c) => c.category !== 'BASELINE');
+  const isSingleCurrency = actualBaseline?.byCurrency?.length === 1;
+  const primaryCurrency = isSingleCurrency ? actualBaseline.byCurrency[0].currency : undefined;
 
   const ranked = [...nonBaseline].sort((a, b) => {
     if (b.objectiveScore !== a.objectiveScore) return b.objectiveScore - a.objectiveScore;
-    if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
-    return a.simulatedMaxDrawdownR - b.simulatedMaxDrawdownR;
+    return compareByProfit(a, b, isSingleCurrency);
   });
   ranked.forEach((c, idx) => {
     c.rank = idx + 1;
@@ -814,35 +954,29 @@ function finalizeOptimizerResult(
   actualBaseline.rank = ranked.length + 1;
 
   const maxProfitScenario =
-    [...nonBaseline].sort((a, b) => {
-      if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
-      return a.simulatedMaxDrawdownR - b.simulatedMaxDrawdownR;
-    })[0] || actualBaseline;
+    [...nonBaseline].sort((a, b) => compareByProfit(a, b, isSingleCurrency))[0] || actualBaseline;
 
   const bestEdgeScenario =
     [...nonBaseline].sort((a, b) => {
-      const sA = computeCandidateScores(a, 'BEST_EDGE').objectiveScore;
-      const sB = computeCandidateScores(b, 'BEST_EDGE').objectiveScore;
+      const sA = computeCandidateScores(a, 'BEST_EDGE', meta.avgRiskUnitMoney).objectiveScore;
+      const sB = computeCandidateScores(b, 'BEST_EDGE', meta.avgRiskUnitMoney).objectiveScore;
       return sB - sA;
     })[0] || actualBaseline;
 
   const highRrCandidates = nonBaseline.filter(
     (c) =>
       c.category === 'HIGH_RR_RUNNER' ||
-      (c.rrTierLabel && ['1:3', '1:4', '1:5', '1:7', '1:10'].includes(c.rrTierLabel))
+      (c.rrTierLabel && ['1:3', '1:4', '1:5', '1:6', '1:7', '1:8', '1:10', '1:12'].includes(c.rrTierLabel))
   );
   const bestHighRrScenario =
     highRrCandidates.length > 0
-      ? [...highRrCandidates].sort((a, b) => {
-          if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
-          return b.edgeScore - a.edgeScore;
-        })[0]
+      ? [...highRrCandidates].sort((a, b) => compareByProfit(a, b, isSingleCurrency))[0]
       : null;
 
   const bestPropSafeScenario =
     [...nonBaseline].sort((a, b) => {
-      const sA = computeCandidateScores(a, 'PROP_SAFE').objectiveScore;
-      const sB = computeCandidateScores(b, 'PROP_SAFE').objectiveScore;
+      const sA = computeCandidateScores(a, 'PROP_SAFE', meta.avgRiskUnitMoney).objectiveScore;
+      const sB = computeCandidateScores(b, 'PROP_SAFE', meta.avgRiskUnitMoney).objectiveScore;
       return sB - sA;
     })[0] || actualBaseline;
 
@@ -861,16 +995,17 @@ function finalizeOptimizerResult(
     .map((cat) => {
       const group = candidates.filter((c) => c.category === cat);
       if (group.length === 0) return null;
-      const sortedGroup = [...group].sort((a, b) => {
-        if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
-        return b.objectiveScore - a.objectiveScore;
-      });
+      const sortedGroup = [...group].sort((a, b) => compareByProfit(a, b, isSingleCurrency));
       return {
         category: cat,
         categoryLabel: CATEGORY_META[cat].label,
         description: CATEGORY_META[cat].description,
         scenariosTested: group.length,
-        profitableCount: group.filter((g) => g.simulatedTotalR > 0).length,
+        profitableCount: group.filter((g) =>
+          isSingleCurrency && typeof g.simulatedPrimaryPnL === 'number'
+            ? g.simulatedPrimaryPnL > 0
+            : g.simulatedTotalR > 0
+        ).length,
         bestScenario: sortedGroup[0],
       };
     })
@@ -889,10 +1024,7 @@ function finalizeOptimizerResult(
   const rrTierMatrix: IAutoExecutionRrTierSummary[] = Array.from(rrTierBuckets.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([rrMultiple, list]) => {
-      const best = [...list].sort((a, b) => {
-        if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
-        return b.edgeScore - a.edgeScore;
-      })[0];
+      const best = [...list].sort((a, b) => compareByProfit(a, b, isSingleCurrency))[0];
       return {
         rrMultiple,
         rrLabel: `1:${rrMultiple}`,
@@ -901,7 +1033,20 @@ function finalizeOptimizerResult(
       };
     });
 
+  const beatingActualCount = nonBaseline.filter((c) => c.beatsActual).length;
+  const anyScenarioBeatsActual = beatingActualCount > 0;
+
   const warnings: string[] = [];
+  if (meta.skippedNoRiskCount > 0) {
+    warnings.push(
+      `${meta.skippedNoRiskCount} closed trade(s) had no Initial Stop Loss or 1R risk recorded and were skipped so calculations stay 100% exact.`
+    );
+  }
+  if (!anyScenarioBeatsActual && meta.tradesEvaluated > 0) {
+    warnings.push(
+      'Your manual exits already outperformed every automated rule in this date range — keeping manual management or loosening triggers is currently more profitable.'
+    );
+  }
   if (meta.tradesEvaluated < 15) {
     warnings.push(
       `Small sample size (${meta.tradesEvaluated} evaluated trades). Treat top settings as directional guidance until you reach 25+ trades.`
@@ -914,21 +1059,29 @@ function finalizeOptimizerResult(
   }
   if (meta.allowPostExitCandles) {
     warnings.push(
-      'High-RR Post-Exit Continuation is ON: for trades with stored candles past your manual exit, the engine checks original -1R SL first and tests whether holding would have hit 1:5 / 1:10.'
+      'Hypothetical Post-Exit Continuation is ON: Fixed-Target scenarios keep holding past your actual exit until target, original -1R SL, or snapshot end (this can turn early winners into losses if price reverses after exit).'
     );
   }
 
   return {
     objective: meta.objective,
     tradesEvaluated: meta.tradesEvaluated,
+    skippedNoRiskCount: meta.skippedNoRiskCount,
     candleReplayedCount: meta.candleReplayedCount,
     mfeEstimatedCount: meta.mfeEstimatedCount,
     candleCoveragePercent: meta.candleCoveragePercent,
     totalCandlesScanned: meta.totalCandlesScanned,
     allowPostExitCandles: meta.allowPostExitCandles,
+    isSingleCurrency,
+    primaryCurrency,
+    anyScenarioBeatsActual,
     totalScenariosTested: nonBaseline.length,
-    profitableScenariosCount: nonBaseline.filter((c) => c.simulatedTotalR > 0).length,
-    beatingActualCount: nonBaseline.filter((c) => c.beatsActual).length,
+    profitableScenariosCount: nonBaseline.filter((c) =>
+      isSingleCurrency && typeof c.simulatedPrimaryPnL === 'number'
+        ? c.simulatedPrimaryPnL > 0
+        : c.simulatedTotalR > 0
+    ).length,
+    beatingActualCount,
     robustEdgeCount: nonBaseline.filter((c) => c.robustness === 'ROBUST_EDGE').length,
     actualBaseline,
     maxProfitScenario,
@@ -952,7 +1105,7 @@ export function optimizeAutoExecutionRules(
   onProgress?: (ev: OptimizerProgressEvent) => void
 ): IAutoExecutionOptimizerResult {
   const objective: OptimizationObjective = input.objective || 'BEST_EDGE';
-  const allowPostExitCandles = input.allowPostExitCandles !== false;
+  const allowPostExitCandles = Boolean(input.allowPostExitCandles);
   const chronologicalTrades = [...trades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
   );
@@ -960,16 +1113,19 @@ export function optimizeAutoExecutionRules(
   const canWalkForward = chronologicalTrades.length >= 8;
   const inSampleTrades = canWalkForward ? chronologicalTrades.slice(0, splitIdx) : [];
   const outOfSampleTrades = canWalkForward ? chronologicalTrades.slice(splitIdx) : [];
+  const avgRiskUnitMoney = computeAverageRiskUnitMoney(chronologicalTrades);
 
   const catalog = buildOptimizerScenarioCatalog(input);
   const candidates: IAutoExecutionOptimizerCandidate[] = [];
   let tradesEvaluated = 0;
+  let skippedNoRiskCount = 0;
   let candleReplayedCount = 0;
   let mfeEstimatedCount = 0;
   let candleCoveragePercent = 0;
   let totalCandlesScanned = 0;
-  let runningBestTotalR = -Infinity;
-  let runningBestDeltaR = -Infinity;
+  let runningBestScore = -Infinity;
+  let runningBestTotalR = 0;
+  let runningBestDeltaR = 0;
   let runningBestName = '';
 
   for (let i = 0; i < catalog.length; i++) {
@@ -980,10 +1136,12 @@ export function optimizeAutoExecutionRules(
       inSampleTrades,
       outOfSampleTrades,
       canWalkForward,
-      objective
+      objective,
+      avgRiskUnitMoney
     );
     if (i === 0) {
       tradesEvaluated = evalRes.tradesEvaluated;
+      skippedNoRiskCount = evalRes.skippedNoRiskCount;
       candleReplayedCount = evalRes.candleReplayedCount;
       mfeEstimatedCount = evalRes.mfeEstimatedCount;
       candleCoveragePercent = evalRes.candleCoveragePercent;
@@ -993,7 +1151,12 @@ export function optimizeAutoExecutionRules(
     }
     candidates.push(evalRes.candidate);
 
-    if (scn.category !== 'BASELINE' && evalRes.candidate.simulatedTotalR > runningBestTotalR) {
+    const trackMetric =
+      typeof evalRes.candidate.simulatedPrimaryPnL === 'number'
+        ? evalRes.candidate.simulatedPrimaryPnL
+        : evalRes.candidate.simulatedTotalR;
+    if (scn.category !== 'BASELINE' && trackMetric > runningBestScore) {
+      runningBestScore = trackMetric;
       runningBestTotalR = evalRes.candidate.simulatedTotalR;
       runningBestDeltaR = evalRes.candidate.deltaR;
       runningBestName = scn.name;
@@ -1004,19 +1167,21 @@ export function optimizeAutoExecutionRules(
       total: catalog.length,
       scenarioName: scn.name,
       bestSoFarName: runningBestName || scn.name,
-      bestSoFarTotalR: Number.isFinite(runningBestTotalR) ? runningBestTotalR : evalRes.candidate.simulatedTotalR,
-      bestSoFarDeltaR: Number.isFinite(runningBestDeltaR) ? runningBestDeltaR : evalRes.candidate.deltaR,
+      bestSoFarTotalR: Number.isFinite(runningBestScore) ? runningBestTotalR : evalRes.candidate.simulatedTotalR,
+      bestSoFarDeltaR: Number.isFinite(runningBestScore) ? runningBestDeltaR : evalRes.candidate.deltaR,
     });
   }
 
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
     tradesEvaluated,
+    skippedNoRiskCount,
     candleReplayedCount,
     mfeEstimatedCount,
     candleCoveragePercent,
     totalCandlesScanned,
     allowPostExitCandles,
+    avgRiskUnitMoney,
   });
 }
 
@@ -1030,7 +1195,7 @@ export async function optimizeAutoExecutionRulesAsync(
   onProgress?: (ev: OptimizerProgressEvent) => void
 ): Promise<IAutoExecutionOptimizerResult> {
   const objective: OptimizationObjective = input.objective || 'BEST_EDGE';
-  const allowPostExitCandles = input.allowPostExitCandles !== false;
+  const allowPostExitCandles = Boolean(input.allowPostExitCandles);
   const chronologicalTrades = [...trades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
   );
@@ -1038,16 +1203,19 @@ export async function optimizeAutoExecutionRulesAsync(
   const canWalkForward = chronologicalTrades.length >= 8;
   const inSampleTrades = canWalkForward ? chronologicalTrades.slice(0, splitIdx) : [];
   const outOfSampleTrades = canWalkForward ? chronologicalTrades.slice(splitIdx) : [];
+  const avgRiskUnitMoney = computeAverageRiskUnitMoney(chronologicalTrades);
 
   const catalog = buildOptimizerScenarioCatalog(input);
   const candidates: IAutoExecutionOptimizerCandidate[] = [];
   let tradesEvaluated = 0;
+  let skippedNoRiskCount = 0;
   let candleReplayedCount = 0;
   let mfeEstimatedCount = 0;
   let candleCoveragePercent = 0;
   let totalCandlesScanned = 0;
-  let runningBestTotalR = -Infinity;
-  let runningBestDeltaR = -Infinity;
+  let runningBestScore = -Infinity;
+  let runningBestTotalR = 0;
+  let runningBestDeltaR = 0;
   let runningBestName = '';
 
   for (let i = 0; i < catalog.length; i++) {
@@ -1058,10 +1226,12 @@ export async function optimizeAutoExecutionRulesAsync(
       inSampleTrades,
       outOfSampleTrades,
       canWalkForward,
-      objective
+      objective,
+      avgRiskUnitMoney
     );
     if (i === 0) {
       tradesEvaluated = evalRes.tradesEvaluated;
+      skippedNoRiskCount = evalRes.skippedNoRiskCount;
       candleReplayedCount = evalRes.candleReplayedCount;
       mfeEstimatedCount = evalRes.mfeEstimatedCount;
       candleCoveragePercent = evalRes.candleCoveragePercent;
@@ -1071,7 +1241,12 @@ export async function optimizeAutoExecutionRulesAsync(
     }
     candidates.push(evalRes.candidate);
 
-    if (scn.category !== 'BASELINE' && evalRes.candidate.simulatedTotalR > runningBestTotalR) {
+    const trackMetric =
+      typeof evalRes.candidate.simulatedPrimaryPnL === 'number'
+        ? evalRes.candidate.simulatedPrimaryPnL
+        : evalRes.candidate.simulatedTotalR;
+    if (scn.category !== 'BASELINE' && trackMetric > runningBestScore) {
+      runningBestScore = trackMetric;
       runningBestTotalR = evalRes.candidate.simulatedTotalR;
       runningBestDeltaR = evalRes.candidate.deltaR;
       runningBestName = scn.name;
@@ -1082,8 +1257,8 @@ export async function optimizeAutoExecutionRulesAsync(
       total: catalog.length,
       scenarioName: scn.name,
       bestSoFarName: runningBestName || scn.name,
-      bestSoFarTotalR: Number.isFinite(runningBestTotalR) ? runningBestTotalR : evalRes.candidate.simulatedTotalR,
-      bestSoFarDeltaR: Number.isFinite(runningBestDeltaR) ? runningBestDeltaR : evalRes.candidate.deltaR,
+      bestSoFarTotalR: Number.isFinite(runningBestScore) ? runningBestTotalR : evalRes.candidate.simulatedTotalR,
+      bestSoFarDeltaR: Number.isFinite(runningBestScore) ? runningBestDeltaR : evalRes.candidate.deltaR,
     });
 
     if ((i + 1) % 6 === 0) {
@@ -1094,10 +1269,12 @@ export async function optimizeAutoExecutionRulesAsync(
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
     tradesEvaluated,
+    skippedNoRiskCount,
     candleReplayedCount,
     mfeEstimatedCount,
     candleCoveragePercent,
     totalCandlesScanned,
     allowPostExitCandles,
+    avgRiskUnitMoney,
   });
 }

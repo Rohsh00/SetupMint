@@ -148,4 +148,76 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
     expect(opt.robustEdgeCount).toBeGreaterThan(0);
     expect(opt.maxProfitScenario.byCurrency[0].currency).toBe('INR');
   });
+
+  it('ranks single-currency Max Profit by real money P&L and never marks a money-losing scenario as beatsActual', () => {
+    // Trade 1: small risk ($10), actually exited at +1R ($10), peaked at +10.5R in-trade
+    // Trade 2: large risk ($100), actually exited at +4R ($400), peaked at +4.5R in-trade
+    const base1 = Date.UTC(2026, 0, 1, 9, 15, 0);
+    const tSmall: SimulationHistoricalTrade = {
+      id: 't_small',
+      symbol: 'XAUUSD',
+      direction: 'LONG',
+      date: '2026-01-01',
+      currency: 'USD',
+      netPnL: 10,
+      realizedR: 1.0,
+      initialRiskAmount: 10,
+      entryPrice: 100,
+      exitPrice: 110,
+      initialStopLoss: 90,
+      tickSize: 0.05,
+      entryTimeMs: base1,
+      exitTimeMs: base1 + 15 * 60_000,
+      candles: [
+        { t: base1 / 1000, o: 100, h: 112, l: 98, c: 110 },
+        { t: (base1 + 5 * 60_000) / 1000, o: 110, h: 205, l: 108, c: 200 },
+        { t: (base1 + 10 * 60_000) / 1000, o: 200, h: 200, l: 109, c: 110 },
+      ],
+      candleResolution: '5',
+    };
+
+    const base2 = Date.UTC(2026, 0, 2, 9, 15, 0);
+    const tLarge: SimulationHistoricalTrade = {
+      id: 't_large',
+      symbol: 'XAUUSD',
+      direction: 'LONG',
+      date: '2026-01-02',
+      currency: 'USD',
+      netPnL: 400,
+      realizedR: 4.0,
+      initialRiskAmount: 100,
+      entryPrice: 100,
+      exitPrice: 140,
+      initialStopLoss: 90,
+      tickSize: 0.05,
+      entryTimeMs: base2,
+      exitTimeMs: base2 + 15 * 60_000,
+      candles: [
+        { t: base2 / 1000, o: 100, h: 115, l: 99, c: 114 },
+        { t: (base2 + 5 * 60_000) / 1000, o: 114, h: 115, l: 100, c: 105 }, // pulls back to BE!
+        { t: (base2 + 10 * 60_000) / 1000, o: 105, h: 145, l: 104, c: 140 },
+      ],
+      candleResolution: '5',
+    };
+
+    const opt = optimizeAutoExecutionRules([tSmall, tLarge], {
+      objective: 'MAX_PROFIT',
+      includeHighRrScenarios: true,
+      allowPostExitCandles: false,
+      slippageRPerFill: 0.02,
+    });
+
+    expect(opt.isSingleCurrency).toBe(true);
+    expect(opt.primaryCurrency).toBe('USD');
+    // Actual baseline = $410. Fixed 1:10 (No BE) catches $99.80 on tSmall and preserves $400 on tLarge = $499.80!
+    expect(opt.maxProfitScenario.simulatedPrimaryPnL).toBeGreaterThan(490);
+    expect(opt.maxProfitScenario.deltaPrimaryPnL).toBeGreaterThan(80);
+    expect(opt.maxProfitScenario.beatsActual).toBe(true);
+    // Any scenario that gets stopped at BE on tLarge loses ~$400 and MUST NOT be marked beatsActual!
+    for (const sc of opt.allScenarios) {
+      if ((sc.deltaPrimaryPnL ?? 0) <= 0) {
+        expect(sc.beatsActual).toBe(false);
+      }
+    }
+  });
 });

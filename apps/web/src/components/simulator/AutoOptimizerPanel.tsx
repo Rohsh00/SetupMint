@@ -74,7 +74,7 @@ export function AutoOptimizerPanel({
 
   const [objective, setObjective] = useState<OptimizationObjective>('BEST_EDGE');
   const [includeHighRr, setIncludeHighRr] = useState(true);
-  const [allowPostExit, setAllowPostExit] = useState(true);
+  const [allowPostExit, setAllowPostExit] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [job, setJob] = useState<IAutoExecutionOptimizerJobStatus | null>(null);
   const [result, setResult] = useState<IAutoExecutionOptimizerResult | null>(null);
@@ -225,9 +225,9 @@ export function AutoOptimizerPanel({
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <Switch size="small" checked={allowPostExit} onChange={(e) => setAllowPostExit(e.target.checked)} />
                 <Typography variant="caption" sx={{ fontWeight: 800 }}>
-                  Extend Post-Exit Candles for 1:5 / 1:10
+                  Hypothetical Post-Exit Hold (Experimental)
                 </Typography>
-                <Hint tip="If you closed a winning trade early manually and stored OHLC candles continue after your exit, replays those bars (strictly checking original -1R SL first!) to prove whether holding would have hit 1:5 or 1:10 or stopped out." />
+                <Hint tip="OFF (Recommended): Replays strictly inside each trade's actual holding window — respects your real exit if a rule didn't trigger before you closed. ON: For Fixed-Target scenarios only, continues past your manual exit until Target, original -1R SL, or snapshot end (can turn early winners into losses if price reversed after you exited)." />
               </Box>
             </Grid>
           </Grid>

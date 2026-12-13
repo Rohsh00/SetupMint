@@ -3430,6 +3430,16 @@ export interface IAutoExecutionSimulationCurrencyBreakdown {
   deltaR: number;
 }
 
+export interface IAutoExecutionSimulationTranche {
+  label: string;
+  weightPercent: number;
+  exitR: number;
+  frictionR: number;
+  contributionR: number;
+  price?: number;
+  timestamp?: string;
+}
+
 export interface IAutoExecutionSimulationTradeRow {
   tradeId: string;
   symbol: string;
@@ -3439,6 +3449,11 @@ export interface IAutoExecutionSimulationTradeRow {
   replayMethod: 'CANDLE_REPLAY' | 'MFE_ESTIMATE';
   candleResolution?: string;
   candleCount?: number;
+  entryPrice?: number;
+  exitPrice?: number;
+  initialStopLoss?: number;
+  riskDistancePoints?: number;
+  riskUnitMoney?: number;
   actualR: number;
   simulatedR: number;
   deltaR: number;
@@ -3448,6 +3463,17 @@ export interface IAutoExecutionSimulationTradeRow {
   peakMfeR: number;
   estimatedFrictionR?: number;
   triggeredRules: string[];
+  tranches: IAutoExecutionSimulationTranche[];
+  formulaSummary: string;
+}
+
+export interface IAutoExecutionEquityPoint {
+  index: number;
+  date: string;
+  symbol: string;
+  actualCumR: number;
+  simulatedCumR: number;
+  deltaCumR: number;
 }
 
 export interface IAutoExecutionSimulationResult {
@@ -3455,15 +3481,50 @@ export interface IAutoExecutionSimulationResult {
   candleReplayedCount: number;
   mfeEstimatedCount: number;
   skippedNoRiskCount: number;
+  candleCoveragePercent: number;
+  totalCandlesScanned: number;
   tradesImproved: number;
   tradesHurt: number;
   tradesUnchanged: number;
+  givebacksRescuedCount: number;
+  choppyBeStopOutsCount: number;
   actualTotalR: number;
   simulatedTotalR: number;
   deltaR: number;
+  actualWinRate: number;
+  simulatedWinRate: number;
+  actualProfitFactor: number;
+  simulatedProfitFactor: number;
+  actualMaxDrawdownR: number;
+  simulatedMaxDrawdownR: number;
   totalFrictionR: number;
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  equityCurve: IAutoExecutionEquityPoint[];
   topImpactedTrades: IAutoExecutionSimulationTradeRow[];
+}
+
+export type SimulationJobStage =
+  | 'QUEUED'
+  | 'LOADING_TRADES'
+  | 'LOADING_CANDLES'
+  | 'REPLAYING_BARS'
+  | 'COMPUTING_METRICS'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export interface IAutoExecutionSimulationJobStatus {
+  jobId: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  stage: SimulationJobStage;
+  progressPercent: number;
+  currentStatusText: string;
+  processedTrades: number;
+  totalTrades: number;
+  candlesScanned: number;
+  candleReplayedSoFar: number;
+  elapsedMs: number;
+  result?: IAutoExecutionSimulationResult;
+  error?: string;
 }
 
 export interface IWebhookAutoEntryPayload {

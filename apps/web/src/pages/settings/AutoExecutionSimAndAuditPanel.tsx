@@ -170,6 +170,16 @@ export function AutoExecutionSimAndAuditPanel() {
               </Box>
             </Box>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button
+                component={RouterLink}
+                to="/rule-simulator"
+                variant="outlined"
+                color="primary"
+                size="small"
+                sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 1.5 }}
+              >
+                Open Full Simulator Lab →
+              </Button>
               {simResult && (
                 <Button
                   variant="outlined"

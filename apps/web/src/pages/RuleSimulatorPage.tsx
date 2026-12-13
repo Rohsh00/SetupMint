@@ -1,0 +1,731 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Divider,
+  FormControl,
+  Grid,
+  InputLabel,
+  LinearProgress,
+  MenuItem,
+  Select,
+  Switch,
+  TextField,
+  Tooltip,
+  Typography,
+  useTheme as useMuiTheme,
+  alpha,
+} from '@mui/material';
+import ScienceRounded from '@mui/icons-material/ScienceRounded';
+import InfoOutlined from '@mui/icons-material/InfoOutlined';
+import CandlestickChartRounded from '@mui/icons-material/CandlestickChartRounded';
+import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
+import TuneRounded from '@mui/icons-material/TuneRounded';
+import {
+  DEFAULT_LIVE_WATCHER_SETTINGS,
+  type IAutoExecutionSimulationJobStatus,
+  type IAutoExecutionSimulationResult,
+} from '@tradevault/shared';
+import { api } from '../lib/api.js';
+import { useAuth } from '../context/AuthContext.js';
+import { useAccountScope } from '../context/AccountScopeContext.js';
+import { useDateRange } from '../context/DateRangeContext.js';
+import { toast } from '../context/ToastContext.js';
+import { SimulatorResultsView } from '../components/simulator/SimulatorResultsView.js';
+
+function FieldHelp({ tip }: { tip: string }) {
+  return (
+    <Tooltip title={tip} arrow placement="top">
+      <InfoOutlined sx={{ fontSize: 15, color: 'text.secondary', cursor: 'pointer', flexShrink: 0 }} />
+    </Tooltip>
+  );
+}
+
+const STAGE_STEPS = [
+  { key: 'LOADING_TRADES', label: '1. Trades' },
+  { key: 'LOADING_CANDLES', label: '2. OHLC Candles' },
+  { key: 'REPLAYING_BARS', label: '3. Bar-by-Bar Replay' },
+  { key: 'COMPUTING_METRICS', label: '4. Curves & Math' },
+];
+
+export function RuleSimulatorPage() {
+  const muiTheme = useMuiTheme();
+  const isDark = muiTheme.palette.mode === 'dark';
+  const { user, refreshUser } = useAuth();
+  const { accounts, selectedAccountId } = useAccountScope();
+  const { startDate: globalStart, endDate: globalEnd } = useDateRange();
+
+  const [accountId, setAccountId] = useState<string>(selectedAccountId || 'ALL');
+  const [startDate, setStartDate] = useState<string>(globalStart || '');
+  const [endDate, setEndDate] = useState<string>(globalEnd || '');
+
+  // Custom simulation rule state
+  const [autoBe, setAutoBe] = useState(true);
+  const [beR, setBeR] = useState(1.0);
+  const [beCushionTicks, setBeCushionTicks] = useState(2);
+  const [t1R, setT1R] = useState(1.0);
+  const [t1Ratio, setT1Ratio] = useState(0.5);
+  const [t1MoveBe, setT1MoveBe] = useState(true);
+  const [t2Enabled, setT2Enabled] = useState(true);
+  const [t2R, setT2R] = useState(2.0);
+  const [t2Ratio, setT2Ratio] = useState(0.25);
+  const [trailEnabled, setTrailEnabled] = useState(true);
+  const [trailType, setTrailType] = useState<'STEP_R' | 'HIGH_WATER_POINTS'>('STEP_R');
+  const [trailTriggerR, setTrailTriggerR] = useState(1.5);
+  const [trailStepR, setTrailStepR] = useState(0.5);
+  const [trailPoints, setTrailPoints] = useState(15);
+  const [givebackEnabled, setGivebackEnabled] = useState(true);
+  const [givebackMinPeakR, setGivebackMinPeakR] = useState(1.5);
+  const [givebackMaxPct, setGivebackMaxPct] = useState(35);
+  const [stagEnabled, setStagEnabled] = useState(false);
+  const [stagMins, setStagMins] = useState(45);
+  const [stagMaxR, setStagMaxR] = useState(0.3);
+  const [slippageR, setSlippageR] = useState(0.02);
+  const [onlyCandles, setOnlyCandles] = useState(false);
+
+  // Live progress job & results state
+  const [job, setJob] = useState<IAutoExecutionSimulationJobStatus | null>(null);
+  const [result, setResult] = useState<IAutoExecutionSimulationResult | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [applyingTarget, setApplyingTarget] = useState<'GLOBAL' | 'ACCOUNT' | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setAccountId(selectedAccountId || 'ALL');
+  }, [selectedAccountId]);
+
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) window.clearInterval(pollRef.current);
+    };
+  }, []);
+
+  const applyPreset = (preset: 'LIVE' | 'BALANCED' | 'PROTECTOR' | 'RUNNER' | 'PROP') => {
+    if (preset === 'LIVE') {
+      const s = { ...DEFAULT_LIVE_WATCHER_SETTINGS, ...(user?.liveWatcherSettings || {}) };
+      setAutoBe(Boolean(s.autoBreakevenEnabled));
+      setBeR(s.autoBreakevenTriggerR ?? 1.0);
+      setBeCushionTicks(s.beCushionTicks ?? 2);
+      setT1R(s.t1MultipleR ?? 1.0);
+      setT1Ratio(s.t1ExitRatio ?? 0.5);
+      setT1MoveBe(s.t1TrailingAction !== 'NONE');
+      setT2Enabled(Boolean(s.t2Enabled));
+      setT2R(s.t2MultipleR ?? 2.0);
+      setT2Ratio(s.t2ExitRatio ?? 0.25);
+      setTrailEnabled(Boolean(s.dynamicTrailingEnabled));
+      setTrailType(s.dynamicTrailType === 'HIGH_WATER_POINTS' ? 'HIGH_WATER_POINTS' : 'STEP_R');
+      setTrailTriggerR(s.dynamicTriggerR ?? 1.5);
+      setTrailStepR(s.dynamicStepR ?? 0.5);
+      setTrailPoints(s.dynamicTrailPoints ?? 15);
+      setGivebackEnabled(Boolean(s.givebackAutoExitEnabled));
+      setGivebackMinPeakR(s.givebackMinPeakR ?? 1.5);
+      setGivebackMaxPct(s.givebackMaxPercent ?? 35);
+      setStagEnabled(Boolean(s.stagnationAutoExitEnabled));
+      setStagMins(s.stagnationMinutes ?? 45);
+      setStagMaxR(s.stagnationMaxMoveR ?? 0.3);
+      toast.info('Loaded your current live Auto-Execution settings.');
+      return;
+    }
+
+    if (preset === 'BALANCED') {
+      setAutoBe(true); setBeR(1.0); setT1R(1.0); setT1Ratio(0.5); setT1MoveBe(true);
+      setT2Enabled(true); setT2R(2.0); setT2Ratio(0.25);
+      setTrailEnabled(true); setTrailType('STEP_R'); setTrailTriggerR(1.5); setTrailStepR(0.5);
+      setGivebackEnabled(true); setGivebackMinPeakR(1.5); setGivebackMaxPct(35);
+      setStagEnabled(false);
+    } else if (preset === 'PROTECTOR') {
+      setAutoBe(true); setBeR(0.8); setT1R(1.0); setT1Ratio(0.6); setT1MoveBe(true);
+      setT2Enabled(true); setT2R(1.5); setT2Ratio(0.25);
+      setTrailEnabled(true); setTrailType('STEP_R'); setTrailTriggerR(1.2); setTrailStepR(0.35);
+      setGivebackEnabled(true); setGivebackMinPeakR(1.2); setGivebackMaxPct(25);
+      setStagEnabled(true); setStagMins(40); setStagMaxR(0.25);
+    } else if (preset === 'RUNNER') {
+      setAutoBe(true); setBeR(1.2); setT1R(1.5); setT1Ratio(0.3); setT1MoveBe(true);
+      setT2Enabled(false);
+      setTrailEnabled(true); setTrailType('STEP_R'); setTrailTriggerR(2.0); setTrailStepR(0.75);
+      setGivebackEnabled(true); setGivebackMinPeakR(2.5); setGivebackMaxPct(40);
+      setStagEnabled(false);
+    } else if (preset === 'PROP') {
+      setAutoBe(true); setBeR(0.9); setT1R(1.0); setT1Ratio(0.5); setT1MoveBe(true);
+      setT2Enabled(true); setT2R(1.8); setT2Ratio(0.3);
+      setTrailEnabled(true); setTrailType('STEP_R'); setTrailTriggerR(1.4); setTrailStepR(0.4);
+      setGivebackEnabled(true); setGivebackMinPeakR(1.3); setGivebackMaxPct(30);
+      setStagEnabled(true); setStagMins(45); setStagMaxR(0.25);
+    }
+    toast.info(`Preset "${preset}" loaded — click Run Exact Simulation to test!`);
+  };
+
+  const handleRunSimulation = async () => {
+    if (isRunning) return;
+    if (pollRef.current) window.clearInterval(pollRef.current);
+
+    setIsRunning(true);
+    setJob({
+      jobId: 'init',
+      status: 'RUNNING',
+      stage: 'LOADING_TRADES',
+      progressPercent: 5,
+      currentStatusText: 'Initializing bar-by-bar simulation job...',
+      processedTrades: 0,
+      totalTrades: 0,
+      candlesScanned: 0,
+      candleReplayedSoFar: 0,
+      elapsedMs: 0,
+    });
+
+    const payload = {
+      accountId: accountId !== 'ALL' ? accountId : undefined,
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      autoBreakevenEnabled: autoBe,
+      autoBreakevenTriggerR: Number(beR),
+      beCushionTicks: Number(beCushionTicks),
+      t1MultipleR: Number(t1R),
+      t1ExitRatio: Number(t1Ratio),
+      t1MoveSlToBe: t1MoveBe,
+      t2Enabled,
+      t2MultipleR: Number(t2R),
+      t2ExitRatio: Number(t2Ratio),
+      dynamicTrailingEnabled: trailEnabled,
+      dynamicTriggerR: Number(trailTriggerR),
+      dynamicTrailType: trailType,
+      dynamicStepR: Number(trailStepR),
+      dynamicTrailPoints: Number(trailPoints),
+      givebackAutoExitEnabled: givebackEnabled,
+      givebackMinPeakR: Number(givebackMinPeakR),
+      givebackMaxPercent: Number(givebackMaxPct),
+      stagnationAutoExitEnabled: stagEnabled,
+      stagnationMinutes: Number(stagMins),
+      stagnationMaxMoveR: Number(stagMaxR),
+      slippageRPerFill: Number(slippageR),
+      onlyCandleReplayed: onlyCandles,
+    };
+
+    try {
+      const started = await api.autoExecution.startSimulation(payload);
+      setJob(started);
+
+      pollRef.current = window.setInterval(async () => {
+        try {
+          const status = await api.autoExecution.getSimulationJob(started.jobId);
+          setJob(status);
+          if (status.status === 'COMPLETED') {
+            if (pollRef.current) window.clearInterval(pollRef.current);
+            pollRef.current = null;
+            setIsRunning(false);
+            if (status.result) {
+              setResult(status.result);
+              toast.success(
+                `Analysis complete (${status.result.tradesEvaluated} trades · ${status.result.totalCandlesScanned.toLocaleString()} OHLC bars replayed)!`
+              );
+            }
+          } else if (status.status === 'FAILED') {
+            if (pollRef.current) window.clearInterval(pollRef.current);
+            pollRef.current = null;
+            setIsRunning(false);
+            toast.error(status.error || 'Simulation failed.');
+          }
+        } catch (pollErr: any) {
+          if (pollRef.current) window.clearInterval(pollRef.current);
+          pollRef.current = null;
+          setIsRunning(false);
+          toast.error(pollErr?.message || 'Lost connection to simulation job.');
+        }
+      }, 220);
+    } catch (err: any) {
+      setIsRunning(false);
+      setJob(null);
+      toast.error(err?.message || 'Unable to start simulation.');
+    }
+  };
+
+  const handleApplyRules = async (target: 'GLOBAL' | 'ACCOUNT') => {
+    setApplyingTarget(target);
+    try {
+      if (target === 'ACCOUNT' && accountId !== 'ALL') {
+        await api.autoExecution.saveAccountProfile(accountId, {
+          enabled: true,
+          autoBreakevenEnabled: autoBe,
+          autoBreakevenTriggerR: Number(beR),
+          t1MultipleR: Number(t1R),
+          t1ExitRatio: Number(t1Ratio),
+          t2Enabled,
+          t2MultipleR: Number(t2R),
+          t2ExitRatio: Number(t2Ratio),
+          dynamicTrailingEnabled: trailEnabled,
+          dynamicTriggerR: Number(trailTriggerR),
+          dynamicTrailType: trailType,
+          dynamicStepR: Number(trailStepR),
+          dynamicTrailPoints: Number(trailPoints),
+          givebackAutoExitEnabled: givebackEnabled,
+          givebackMinPeakR: Number(givebackMinPeakR),
+          givebackMaxPercent: Number(givebackMaxPct),
+          stagnationAutoExitEnabled: stagEnabled,
+          stagnationMinutes: Number(stagMins),
+          stagnationMaxMoveR: Number(stagMaxR),
+        });
+        toast.success('Applied custom rules to the selected account profile!');
+      } else {
+        await api.settings.updateProfile({
+          liveWatcherSettings: {
+            autoBreakevenEnabled: autoBe,
+            autoBreakevenTriggerR: Number(beR),
+            beCushionTicks: Number(beCushionTicks),
+            t1MultipleR: Number(t1R),
+            t1ExitRatio: Number(t1Ratio),
+            t2Enabled,
+            t2MultipleR: Number(t2R),
+            t2ExitRatio: Number(t2Ratio),
+            dynamicTrailingEnabled: trailEnabled,
+            dynamicTriggerR: Number(trailTriggerR),
+            dynamicTrailType: trailType,
+            dynamicStepR: Number(trailStepR),
+            dynamicTrailPoints: Number(trailPoints),
+            givebackAutoExitEnabled: givebackEnabled,
+            givebackMinPeakR: Number(givebackMinPeakR),
+            givebackMaxPercent: Number(givebackMaxPct),
+            stagnationAutoExitEnabled: stagEnabled,
+            stagnationMinutes: Number(stagMins),
+            stagnationMaxMoveR: Number(stagMaxR),
+          },
+        });
+        await refreshUser();
+        toast.success('Applied custom rules to your Global Live Auto-Execution settings!');
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to apply custom rules.');
+    } finally {
+      setApplyingTarget(null);
+    }
+  };
+
+  const runnerPct = Math.max(0, Math.round((1 - t1Ratio - (t2Enabled ? t2Ratio : 0)) * 100));
+  const activeStageIndex = job
+    ? job.stage === 'COMPLETED'
+      ? 4
+      : STAGE_STEPS.findIndex((s) => s.key === job.stage)
+    : -1;
+
+  return (
+    <Box sx={{ maxWidth: 1400, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 2.5, pb: 4 }}>
+      {/* Header */}
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+        <Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <CandlestickChartRounded sx={{ fontSize: 28, color: 'secondary.main' }} />
+            <Typography variant="h5" sx={{ fontWeight: 900, letterSpacing: '-0.02em' }}>
+              Auto-Execution Rule Simulator Lab
+            </Typography>
+            <Tooltip
+              title="Replays your actual closed trades bar-by-bar on stored 1m/5m OHLC candles using 30-digit Decimal.js precision. Checks moved protective stops BEFORE favorable excursion on each candle to eliminate lookahead bias."
+              arrow
+            >
+              <Chip
+                size="small"
+                color="secondary"
+                label="OHLC Bar-by-Bar · Zero Lookahead"
+                sx={{ fontWeight: 800, fontSize: '0.7rem', cursor: 'pointer' }}
+              />
+            </Tooltip>
+          </Box>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            Test custom breakeven, partial profit ladders, dynamic trailing stops, giveback shields, and time-stops on your real historical trades before arming them live.
+          </Typography>
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          {result && (
+            <>
+              {accountId !== 'ALL' && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="primary"
+                  disabled={Boolean(applyingTarget)}
+                  startIcon={<CheckCircleRounded />}
+                  onClick={() => handleApplyRules('ACCOUNT')}
+                  sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+                >
+                  {applyingTarget === 'ACCOUNT' ? 'Saving...' : 'Apply to Selected Account'}
+                </Button>
+              )}
+              <Button
+                size="small"
+                variant="outlined"
+                color="success"
+                disabled={Boolean(applyingTarget)}
+                startIcon={<CheckCircleRounded />}
+                onClick={() => handleApplyRules('GLOBAL')}
+                sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+              >
+                {applyingTarget === 'GLOBAL' ? 'Saving...' : 'Apply to Global Live'}
+              </Button>
+            </>
+          )}
+          <Button
+            variant="contained"
+            color="secondary"
+            disabled={isRunning}
+            startIcon={isRunning ? <CircularProgress size={16} color="inherit" /> : <ScienceRounded />}
+            onClick={handleRunSimulation}
+            sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2, px: 2.5 }}
+          >
+            {isRunning ? `Analyzing (${job?.progressPercent ?? 0}%)...` : 'Run Exact Simulation'}
+          </Button>
+        </Box>
+      </Box>
+
+      {/* 1-Click Presets Strip */}
+      <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+        <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mr: 1 }}>
+              <AutoAwesomeRounded sx={{ fontSize: 16, color: 'secondary.main' }} />
+              <Typography variant="caption" sx={{ fontWeight: 800, textTransform: 'uppercase' }}>
+                Quick Rule Presets:
+              </Typography>
+              <FieldHelp tip="Load a proven execution profile in one click, then tweak any rule below and run the exact candle replay to compare results." />
+            </Box>
+            <Tooltip title="Loads the exact Auto-Execution settings currently saved in your Settings -> Execution & Scaling tab." arrow>
+              <Chip label="My Live Settings" clickable color="primary" variant="outlined" size="small" onClick={() => applyPreset('LIVE')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="50% booked at +1R (SL->BE), 25% at +2R, 25% runner trailed by 0.5R steps with 35% giveback shield." arrow>
+              <Chip label="Balanced 50/25/25 Ladder" clickable size="small" onClick={() => applyPreset('BALANCED')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="Early BE at +0.8R, 60% off at +1R, tight 25% giveback shield + 40m stagnation exit. Ideal for stopping round-trip givebacks." arrow>
+              <Chip label="Capital Protector (Anti-Giveback)" clickable size="small" onClick={() => applyPreset('PROTECTOR')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="Light 30% T1 at +1.5R, 70% uncapped runner trailed by 0.75R steps. Designed for big trend sessions." arrow>
+              <Chip label="Trend Runner Trail" clickable size="small" onClick={() => applyPreset('RUNNER')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="Tuned for Prop Firm evaluations (The5ers/FTMO): smooth equity curve, 0.9R BE, 50% at 1R, 30% at 1.8R, 30% giveback cap." arrow>
+              <Chip label="Prop Challenge Shield" clickable size="small" onClick={() => applyPreset('PROP')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+          </Box>
+        </CardContent>
+      </Card>
+
+      {/* Custom Rule Builder Card (Every field has detailed tooltip!) */}
+      <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+        <CardContent sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <TuneRounded color="primary" sx={{ fontSize: 19 }} />
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                Custom Execution Rules &amp; Replay Scope
+              </Typography>
+            </Box>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={`Tranche Split: T1 ${Math.round(t1Ratio * 100)}% · T2 ${t2Enabled ? Math.round(t2Ratio * 100) : 0}% · Runner ${runnerPct}%`}
+              sx={{ fontWeight: 800, fontSize: '0.7rem' }}
+            />
+          </Box>
+
+          {/* Scope & Realism Row */}
+          <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+            <Grid size={{ xs: 12, sm: 3 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Account Scope</InputLabel>
+                  <Select label="Account Scope" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                    <MenuItem value="ALL">All Accounts (Per-Currency Isolated)</MenuItem>
+                    {accounts.map((a: any) => (
+                      <MenuItem key={a.id} value={a.id}>
+                        {a.name} ({a.baseCurrency})
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <FieldHelp tip="Choose a specific account (e.g. FYERS INR or The5ers USD) or test across all accounts with strict currency separation." />
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 6, sm: 2.25 }}>
+              <TextField
+                label="From Date"
+                size="small"
+                fullWidth
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Grid>
+            <Grid size={{ xs: 6, sm: 2.25 }}>
+              <TextField
+                label="To Date"
+                size="small"
+                fullWidth
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Grid>
+            <Grid size={{ xs: 6, sm: 2 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <TextField
+                  label="Slippage / Fill (R)"
+                  size="small"
+                  fullWidth
+                  type="number"
+                  value={slippageR}
+                  onChange={(e) => setSlippageR(Number(e.target.value))}
+                  slotProps={{ htmlInput: { step: '0.01', min: '0', max: '0.2' } }}
+                />
+                <FieldHelp tip="Realistic spread, slippage & brokerage friction deducted on every simulated partial fill or stop-out (e.g. 0.02R = 2% of 1R per fill). Set to 0 for theoretical frictionless replay." />
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 6, sm: 2.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <Switch size="small" checked={onlyCandles} onChange={(e) => setOnlyCandles(e.target.checked)} />
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>Exact Candles Only</Typography>
+                <FieldHelp tip="When ON, skips trades that don't have stored OHLC candle snapshots yet so 100% of evaluated trades are exact bar-by-bar candle replays." />
+              </Box>
+            </Grid>
+          </Grid>
+
+          <Divider />
+
+          {/* 3 Rule Sections */}
+          <Grid container spacing={2}>
+            {/* Section A: Breakeven & Partial Profit Ladder */}
+            <Grid size={{ xs: 12, md: 4 }}>
+              <Box sx={{ p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'divider', height: '100%', display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>A. Auto-BE &amp; Target Ladder</Typography>
+                    <FieldHelp tip="Controls standalone Breakeven movement and partial profit-taking at T1 and T2 milestones." />
+                  </Box>
+                  <Switch size="small" checked={autoBe} onChange={(e) => setAutoBe(e.target.checked)} />
+                </Box>
+                <Grid container spacing={1}>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <TextField label="Auto-BE (R)" size="small" fullWidth type="number" value={beR} onChange={(e) => setBeR(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.1', min: '0.2' } }} disabled={!autoBe} />
+                      <FieldHelp tip="Once candle high/low reaches this R multiple, moves SL to Entry + BE cushion starting on the next bar." />
+                    </Box>
+                  </Grid>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <TextField label="BE Cushion Ticks" size="small" fullWidth type="number" value={beCushionTicks} onChange={(e) => setBeCushionTicks(Number(e.target.value))} slotProps={{ htmlInput: { min: 0, max: 20 } }} />
+                      <FieldHelp tip="Extra favorable ticks added above/below Entry when locking Breakeven to cover commissions and fees." />
+                    </Box>
+                  </Grid>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <TextField label="T1 Target (R)" size="small" fullWidth type="number" value={t1R} onChange={(e) => setT1R(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.1', min: '0.2' } }} />
+                      <FieldHelp tip="First partial profit target R-multiple (e.g. 1.0R = 1:1 risk-reward)." />
+                    </Box>
+                  </Grid>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <TextField label="T1 Exit Ratio" size="small" fullWidth type="number" value={t1Ratio} onChange={(e) => setT1Ratio(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.05', min: '0', max: '1' } }} />
+                      <FieldHelp tip="Fraction of position closed at T1 (0.5 = 50%, 0 = disabled). Remaining size continues as runner." />
+                    </Box>
+                  </Grid>
+                </Grid>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="caption" sx={{ fontWeight: 700 }}>Move SL → BE when T1 fills</Typography>
+                    <FieldHelp tip="Automatically shifts Stop Loss to Entry + cushion as soon as T1 partial profit is booked." />
+                  </Box>
+                  <Switch size="small" checked={t1MoveBe} onChange={(e) => setT1MoveBe(e.target.checked)} />
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Typography variant="caption" sx={{ fontWeight: 700 }}>Enable Target 2 (T2) Partial</Typography>
+                  <Switch size="small" checked={t2Enabled} onChange={(e) => setT2Enabled(e.target.checked)} />
+                </Box>
+                {t2Enabled && (
+                  <Grid container spacing={1}>
+                    <Grid size={{ xs: 6 }}>
+                      <TextField label="T2 Target (R)" size="small" fullWidth type="number" value={t2R} onChange={(e) => setT2R(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.1' } }} />
+                    </Grid>
+                    <Grid size={{ xs: 6 }}>
+                      <TextField label="T2 Exit Ratio" size="small" fullWidth type="number" value={t2Ratio} onChange={(e) => setT2Ratio(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.05', min: '0', max: '1' } }} />
+                    </Grid>
+                  </Grid>
+                )}
+              </Box>
+            </Grid>
+
+            {/* Section B: Dynamic Trailing Stop */}
+            <Grid size={{ xs: 12, md: 4 }}>
+              <Box sx={{ p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'divider', height: '100%', display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>B. Continuous Dynamic Trail</Typography>
+                    <FieldHelp tip="Continuously ratchets your runner's stop-loss forward as price prints new highs/lows. Stop-loss ONLY tightens, never widens." />
+                  </Box>
+                  <Switch size="small" checked={trailEnabled} onChange={(e) => setTrailEnabled(e.target.checked)} />
+                </Box>
+                <FormControl size="small" fullWidth disabled={!trailEnabled}>
+                  <InputLabel>Trailing Method</InputLabel>
+                  <Select label="Trailing Method" value={trailType} onChange={(e) => setTrailType(e.target.value as any)}>
+                    <MenuItem value="STEP_R">Step-R Ratchet (Lock R Increments)</MenuItem>
+                    <MenuItem value="HIGH_WATER_POINTS">Fixed Points Behind Peak Price</MenuItem>
+                  </Select>
+                </FormControl>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <TextField label="Activation Trigger (R)" size="small" fullWidth type="number" value={trailTriggerR} onChange={(e) => setTrailTriggerR(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.25' } }} disabled={!trailEnabled} />
+                  <FieldHelp tip="Minimum unrealized R the trade must reach before continuous trailing starts ratcheting the stop." />
+                </Box>
+                {trailType === 'STEP_R' ? (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <TextField label="Ratchet Step Size (R)" size="small" fullWidth type="number" value={trailStepR} onChange={(e) => setTrailStepR(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.25', min: '0.25' } }} disabled={!trailEnabled} />
+                    <FieldHelp tip="Formula: Locked R = floor(Peak R / Step) × Step − Step. Example: at +2.1R with 0.5R step, locks +1.5R." />
+                  </Box>
+                ) : (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <TextField label="Trail Distance (Points)" size="small" fullWidth type="number" value={trailPoints} onChange={(e) => setTrailPoints(Number(e.target.value))} disabled={!trailEnabled} />
+                    <FieldHelp tip="Maintains a fixed point buffer behind peak favorable candle high/low." />
+                  </Box>
+                )}
+              </Box>
+            </Grid>
+
+            {/* Section C: Giveback Shield & Stagnation Time-Stop */}
+            <Grid size={{ xs: 12, md: 4 }}>
+              <Box sx={{ p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'divider', height: '100%', display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>C. Giveback &amp; Stagnation</Typography>
+                    <FieldHelp tip="Protects unrealized winners from round-tripping into losses and exits dead flat trades early." />
+                  </Box>
+                  <Switch size="small" checked={givebackEnabled} onChange={(e) => setGivebackEnabled(e.target.checked)} />
+                </Box>
+                <Grid container spacing={1}>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <TextField label="Min Peak (R)" size="small" fullWidth type="number" value={givebackMinPeakR} onChange={(e) => setGivebackMinPeakR(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.25' } }} disabled={!givebackEnabled} />
+                      <FieldHelp tip="Giveback radar arms only after the trade reaches at least this peak R." />
+                    </Box>
+                  </Grid>
+                  <Grid size={{ xs: 6 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <TextField label="Max Giveback %" size="small" fullWidth type="number" value={givebackMaxPct} onChange={(e) => setGivebackMaxPct(Number(e.target.value))} slotProps={{ htmlInput: { min: 10, max: 90 } }} disabled={!givebackEnabled} />
+                      <FieldHelp tip="Exits remaining runner if price gives back this % of peak unrealized R (e.g. 35% off +2.0R peak exits at +1.30R)." />
+                    </Box>
+                  </Grid>
+                </Grid>
+
+                <Divider />
+
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="caption" sx={{ fontWeight: 700 }}>Stagnation Time-Stop Auto-Exit</Typography>
+                    <FieldHelp tip="Exits a trade at candle close if it stays trapped within ±Max Move R for longer than Max Flat Minutes." />
+                  </Box>
+                  <Switch size="small" checked={stagEnabled} onChange={(e) => setStagEnabled(e.target.checked)} />
+                </Box>
+                {stagEnabled && (
+                  <Grid container spacing={1}>
+                    <Grid size={{ xs: 6 }}>
+                      <TextField label="Max Flat Mins" size="small" fullWidth type="number" value={stagMins} onChange={(e) => setStagMins(Number(e.target.value))} />
+                    </Grid>
+                    <Grid size={{ xs: 6 }}>
+                      <TextField label="Max Move (±R)" size="small" fullWidth type="number" value={stagMaxR} onChange={(e) => setStagMaxR(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.1' } }} />
+                    </Grid>
+                  </Grid>
+                )}
+              </Box>
+            </Grid>
+          </Grid>
+        </CardContent>
+      </Card>
+
+      {/* Live Analysis Progress & Status Telemetry Banner */}
+      {job && (
+        <Card
+          variant="outlined"
+          sx={{
+            borderRadius: 2.5,
+            borderColor: job.status === 'FAILED' ? 'error.main' : job.status === 'COMPLETED' ? 'success.main' : 'secondary.main',
+            bgcolor: alpha(
+              job.status === 'FAILED' ? '#ef4444' : job.status === 'COMPLETED' ? '#10b981' : '#8b5cf6',
+              isDark ? 0.08 : 0.05
+            ),
+          }}
+        >
+          <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {job.status === 'RUNNING' && <CircularProgress size={16} color="secondary" />}
+                {job.status === 'COMPLETED' && <CheckCircleRounded sx={{ fontSize: 18, color: 'success.main' }} />}
+                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                  {job.status === 'RUNNING'
+                    ? 'Live Candle-Replay Analysis in Progress'
+                    : job.status === 'COMPLETED'
+                      ? 'Analysis Completed'
+                      : 'Analysis Failed'}
+                </Typography>
+                <Chip
+                  size="small"
+                  color={job.status === 'COMPLETED' ? 'success' : job.status === 'FAILED' ? 'error' : 'secondary'}
+                  label={`${job.progressPercent}%`}
+                  sx={{ fontWeight: 900, height: 22 }}
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+                  {(job.elapsedMs / 1000).toFixed(2)}s
+                </Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                {STAGE_STEPS.map((st, idx) => {
+                  const done = activeStageIndex > idx || job.status === 'COMPLETED';
+                  const active = activeStageIndex === idx && job.status === 'RUNNING';
+                  return (
+                    <Chip
+                      key={st.key}
+                      size="small"
+                      label={st.label}
+                      color={done ? 'success' : active ? 'secondary' : 'default'}
+                      variant={done || active ? 'filled' : 'outlined'}
+                      sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
+                    />
+                  );
+                })}
+              </Box>
+            </Box>
+
+            <LinearProgress
+              variant="determinate"
+              value={job.progressPercent}
+              color={job.status === 'COMPLETED' ? 'success' : job.status === 'FAILED' ? 'error' : 'secondary'}
+              sx={{ height: 8, borderRadius: 4, mb: 1 }}
+            />
+
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+              <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                Status: {job.currentStatusText}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+                Trades: {job.processedTrades}/{job.totalTrades} · Exact Candles: {job.candleReplayedSoFar} · OHLC Bars Scanned: {job.candlesScanned.toLocaleString()}
+              </Typography>
+            </Box>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Results View or First-Run Explainer */}
+      {result ? (
+        <SimulatorResultsView result={result} />
+      ) : (
+        <Alert severity="info" sx={{ borderRadius: 2.5 }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+            Ready to replay your trade history with 30-digit Decimal.js accuracy
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Pick a Quick Preset (or load your live settings), hover any ⓘ icon for exact formulas, and click <strong>Run Exact Simulation</strong> to see live progress, Before vs. After equity curves, per-currency P&amp;L deltas, and expandable tranche-by-tranche math proofs for every trade.
+          </Typography>
+        </Alert>
+      )}
+    </Box>
+  );
+}

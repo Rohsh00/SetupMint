@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
 import {
   DEFAULT_LIVE_WATCHER_SETTINGS,
@@ -5,6 +6,7 @@ import {
   type AutoExecutionAuditStatus,
   type IAutoExecutionAuditLog,
   type IAutoExecutionSimulationInput,
+  type IAutoExecutionSimulationJobStatus,
   type IAutoExecutionSimulationResult,
   type ILiveWatcherSettings,
 } from '@tradevault/shared';
@@ -12,6 +14,106 @@ import { simulateAutoExecutionRules } from '@tradevault/financial-engine';
 import { AutoExecutionAuditLog, Trade, TradeCandleSnapshot, TradingAccount } from '../db/models/index.js';
 
 export class AutoExecutionAuditService {
+  private static simJobs = new Map<
+    string,
+    { userId: string; startedAtMs: number; state: IAutoExecutionSimulationJobStatus }
+  >();
+
+  private static pruneOldSimJobs(): void {
+    const cutoff = Date.now() - 10 * 60_000;
+    for (const [id, entry] of this.simJobs.entries()) {
+      if (entry.startedAtMs < cutoff) this.simJobs.delete(id);
+    }
+  }
+
+  /**
+   * Starts a live progress-tracked simulation job so the UI can display exact % progress,
+   * active phase, current trade symbol, and candles scanned in real time.
+   */
+  static startSimulationJob(
+    userId: string,
+    input: IAutoExecutionSimulationInput
+  ): IAutoExecutionSimulationJobStatus {
+    this.pruneOldSimJobs();
+    const jobId = `sim_${crypto.randomBytes(6).toString('hex')}`;
+    const startedAtMs = Date.now();
+    const initialState: IAutoExecutionSimulationJobStatus = {
+      jobId,
+      status: 'RUNNING',
+      stage: 'LOADING_TRADES',
+      progressPercent: 8,
+      currentStatusText: 'Querying closed trades in selected account & date range...',
+      processedTrades: 0,
+      totalTrades: 0,
+      candlesScanned: 0,
+      candleReplayedSoFar: 0,
+      elapsedMs: 0,
+    };
+    this.simJobs.set(jobId, { userId, startedAtMs, state: initialState });
+
+    setImmediate(() => {
+      this.runSimulationJobAsync(jobId, userId, input, startedAtMs).catch((err: any) => {
+        const entry = this.simJobs.get(jobId);
+        if (entry) {
+          entry.state = {
+            ...entry.state,
+            status: 'FAILED',
+            stage: 'FAILED',
+            currentStatusText: err?.message || 'Simulation failed.',
+            elapsedMs: Date.now() - startedAtMs,
+            error: err?.message || 'Simulation failed.',
+          };
+        }
+      });
+    });
+
+    return initialState;
+  }
+
+  static getSimulationJob(userId: string, jobId: string): IAutoExecutionSimulationJobStatus | null {
+    const entry = this.simJobs.get(jobId);
+    if (!entry || entry.userId !== userId) return null;
+    return {
+      ...entry.state,
+      elapsedMs: entry.state.status === 'RUNNING' ? Date.now() - entry.startedAtMs : entry.state.elapsedMs,
+    };
+  }
+
+  private static async runSimulationJobAsync(
+    jobId: string,
+    userId: string,
+    input: IAutoExecutionSimulationInput,
+    startedAtMs: number
+  ): Promise<void> {
+    const update = (patch: Partial<IAutoExecutionSimulationJobStatus>) => {
+      const entry = this.simJobs.get(jobId);
+      if (!entry) return;
+      entry.state = {
+        ...entry.state,
+        ...patch,
+        elapsedMs: Date.now() - startedAtMs,
+      };
+    };
+
+    const result = await this.simulateForUser(userId, input, {
+      onStage: (stage, progressPercent, text, extra) => {
+        update({ stage, progressPercent, currentStatusText: text, ...extra });
+      },
+    });
+
+    update({
+      status: 'COMPLETED',
+      stage: 'COMPLETED',
+      progressPercent: 100,
+      currentStatusText: `Completed exact replay across ${result.tradesEvaluated} trade(s) (${result.totalCandlesScanned.toLocaleString()} OHLC bars scanned).`,
+      processedTrades: result.tradesEvaluated,
+      totalTrades: result.tradesEvaluated,
+      candlesScanned: result.totalCandlesScanned,
+      candleReplayedSoFar: result.candleReplayedCount,
+      result,
+    });
+  }
+
   /**
    * Resolves effective auto-execution settings for a given (user, account) pair
    * by merging global defaults -> user.liveWatcherSettings -> account.autoExecutionProfile (if enabled).
@@ -174,7 +276,15 @@ export class AutoExecutionAuditService {
    */
   static async simulateForUser(
     userId: string,
-    input: IAutoExecutionSimulationInput
+    input: IAutoExecutionSimulationInput,
+    hooks?: {
+      onStage?: (
+        stage: IAutoExecutionSimulationJobStatus['stage'],
+        progressPercent: number,
+        text: string,
+        extra?: Partial<IAutoExecutionSimulationJobStatus>
+      ) => void;
+    }
   ): Promise<IAutoExecutionSimulationResult> {
     const uId = new mongoose.Types.ObjectId(userId);
     const filter: any = { userId: uId, status: 'CLOSED' };
@@ -188,6 +298,8 @@ export class AutoExecutionAuditService {
       if (input.endDate) filter.tradeDate.$lte = new Date(`${input.endDate}T23:59:59.999Z`);
     }
 
+    hooks?.onStage?.('LOADING_TRADES', 12, 'Fetching closed trades & account currency metadata...');
+
     const [trades, accounts] = await Promise.all([
       Trade.find(filter)
         .sort({ tradeDate: -1 })
@@ -196,6 +308,13 @@ export class AutoExecutionAuditService {
         .lean(),
       TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
     ]);
+
+    hooks?.onStage?.(
+      'LOADING_CANDLES',
+      30,
+      `Loaded ${trades.length} trade(s). Fetching stored 1m/5m OHLC candle snapshots...`,
+      { totalTrades: trades.length }
+    );
 
     // Batch-load stored OHLC TradeCandleSnapshots for exact bar-by-bar replay (prefer finest resolution)
     const tradeIds = trades.map((t: any) => t._id);
@@ -231,6 +350,13 @@ export class AutoExecutionAuditService {
         });
       }
     }
+
+    hooks?.onStage?.(
+      'REPLAYING_BARS',
+      45,
+      `Matched OHLC candle snapshots for ${bestSnapshotByTrade.size}/${trades.length} trade(s). Starting bar-by-bar Decimal.js replay...`,
+      { totalTrades: trades.length }
+    );
 
     const accCurrMap = new Map<string, string>(
       accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
@@ -270,6 +396,27 @@ export class AutoExecutionAuditService {
       };
     });
 
-    return simulateAutoExecutionRules(historical, input);
+    const result = simulateAutoExecutionRules(historical, input, (ev) => {
+      const pct = ev.total > 0 ? Math.min(94, Math.round(45 + (ev.processed / ev.total) * 49)) : 94;
+      hooks?.onStage?.(
+        'REPLAYING_BARS',
+        pct,
+        `Replaying ${ev.symbol} (${ev.processed}/${ev.total} trades · ${ev.candlesScanned.toLocaleString()} candles scanned)...`,
+        {
+          processedTrades: ev.processed,
+          totalTrades: ev.total,
+          candlesScanned: ev.candlesScanned,
+          candleReplayedSoFar: ev.candleReplayedSoFar,
+        }
+      );
+    });
+
+    hooks?.onStage?.(
+      'COMPUTING_METRICS',
+      97,
+      'Finalizing per-currency P&L deltas, drawdown curves, and tranche proofs...'
+    );
+
+    return result;
   }
 }

@@ -202,10 +202,27 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       }
     );
 
-    // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades
+    // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades (immediate)
     authed.post('/simulate', async (req: any, reply) => {
       const result = await AutoExecutionAuditService.simulateForUser(req.user!.id, req.body || {});
       return reply.send({ success: true, data: result });
+    });
+
+    // Live progress-tracked simulation job endpoints
+    authed.post('/simulate/start', async (req: any, reply) => {
+      const job = AutoExecutionAuditService.startSimulationJob(req.user!.id, req.body || {});
+      return reply.status(202).send({ success: true, data: job });
+    });
+
+    authed.get('/simulate/jobs/:jobId', async (req: any, reply) => {
+      const job = AutoExecutionAuditService.getSimulationJob(req.user!.id, req.params.jobId);
+      if (!job) {
+        return reply.status(404).send({
+          success: false,
+          error: { code: 'JOB_NOT_FOUND', message: 'Simulation job not found or expired.' },
+        });
+      }
+      return reply.send({ success: true, data: job });
     });
 
     // Feature #9: Generate / Rotate TradingView Guarded Webhook Secret

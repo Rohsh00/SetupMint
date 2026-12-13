@@ -175,6 +175,37 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     expect(data.topImpactedTrades[0].replayMethod).toBe('CANDLE_REPLAY');
     expect(data.topImpactedTrades[0].candleResolution).toBe('5');
     expect(data.topImpactedTrades[0].candleCount).toBe(4);
+    expect(data.topImpactedTrades[0].tranches.length).toBeGreaterThanOrEqual(2);
+    expect(data.topImpactedTrades[0].formulaSummary).toContain('=');
+    expect(data.equityCurve.length).toBe(1);
+    expect(data.candleCoveragePercent).toBe(100);
+
+    // Also test live progress-tracked simulation job endpoints (/simulate/start + /simulate/jobs/:jobId)
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auto-execution/simulate/start',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { accountId, autoBreakevenEnabled: true, t1MultipleR: 1.0, t1ExitRatio: 0.5 },
+    });
+    expect(startRes.statusCode).toBe(202);
+    const jobId = startRes.json().data.jobId;
+    expect(jobId).toMatch(/^sim_/);
+
+    let finalJob: any = null;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      await new Promise((r) => setTimeout(r, 40));
+      const pollRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/auto-execution/simulate/jobs/${jobId}`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(pollRes.statusCode).toBe(200);
+      finalJob = pollRes.json().data;
+      if (finalJob.status === 'COMPLETED' || finalJob.status === 'FAILED') break;
+    }
+    expect(finalJob?.status).toBe('COMPLETED');
+    expect(finalJob?.progressPercent).toBe(100);
+    expect(finalJob?.result?.candleReplayedCount).toBe(1);
   });
 
   it('3. Queues Semi-Auto Approval, resolves via API, and records Audit Log (Features #7 & #8)', async () => {

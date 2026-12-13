@@ -14,6 +14,7 @@ const VoiceNotesPage = React.lazy(() => import('./pages/VoiceNotesPage.js').then
 const WeeklyReviewPage = React.lazy(() => import('./pages/WeeklyReviewPage.js').then(m => ({ default: m.WeeklyReviewPage })));
 const DisciplineChallengePage = React.lazy(() => import('./pages/DisciplineChallengePage.js').then(m => ({ default: m.DisciplineChallengePage })));
 const AnalyticsPage = React.lazy(() => import('./pages/AnalyticsPage.js').then(m => ({ default: m.AnalyticsPage })));
+const RuleSimulatorPage = React.lazy(() => import('./pages/RuleSimulatorPage.js').then(m => ({ default: m.RuleSimulatorPage })));
 const StrategyPlaybookPage = React.lazy(() => import('./pages/StrategyPlaybookPage.js').then(m => ({ default: m.StrategyPlaybookPage })));
 const StrategyVariantAnalyticsPage = React.lazy(() => import('./pages/StrategyVariantAnalyticsPage.js').then(m => ({ default: m.StrategyVariantAnalyticsPage })));
 const RiskCalculatorPage = React.lazy(() => import('./pages/RiskCalculatorPage.js').then(m => ({ default: m.RiskCalculatorPage })));
@@ -87,6 +88,7 @@ export function App() {
                 <Route path="review/weekly" element={<WeeklyReviewPage />} />
                 <Route path="challenge" element={<DisciplineChallengePage />} />
                 <Route path="analytics" element={<AnalyticsPage />} />
+                <Route path="rule-simulator" element={<RuleSimulatorPage />} />
                 <Route path="strategies" element={<StrategyPlaybookPage />} />
                 <Route path="strategies/:id/analytics" element={<StrategyVariantAnalyticsPage />} />
                 <Route path="risk-calculator" element={<RiskCalculatorPage />} />

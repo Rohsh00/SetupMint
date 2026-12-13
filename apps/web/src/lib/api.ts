@@ -1837,6 +1837,18 @@ export const api = {
           body: JSON.stringify(input),
         }
       ),
+    startSimulation: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
+      request<import('@tradevault/shared').IAutoExecutionSimulationJobStatus>(
+        '/auto-execution/simulate/start',
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }
+      ),
+    getSimulationJob: (jobId: string) =>
+      request<import('@tradevault/shared').IAutoExecutionSimulationJobStatus>(
+        `/auto-execution/simulate/jobs/${jobId}`
+      ),
     rotateWebhookSecret: () =>
       request<{ secret: string; enabled: boolean; webhookUrl: string }>(
         '/auto-execution/webhook-secret/rotate',

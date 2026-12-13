@@ -1,5 +1,6 @@
 import Decimal from './decimal.js';
 import type {
+  IAutoExecutionDrilldownBucket,
   IAutoExecutionEquityPoint,
   IAutoExecutionSimulationCurrencyBreakdown,
   IAutoExecutionSimulationInput,
@@ -554,7 +555,6 @@ function replayTradeWithCandles(
 
   const direction: 'LONG' | 'SHORT' = t.direction === 'SHORT' ? 'SHORT' : 'LONG';
   const entryD = new Decimal(t.entryPrice);
-  const tickD = new Decimal(t.tickSize && t.tickSize > 0 ? t.tickSize : 0.05);
 
   let riskDistD = new Decimal(0);
   if (t.initialStopLoss && t.initialStopLoss > 0) {
@@ -565,6 +565,19 @@ function replayTradeWithCandles(
   if (riskDistD.lte(0)) {
     return null;
   }
+
+  // Smart tick size inference so Forex pairs (EURUSD/GBPUSD) never default to 0.05 (50R!)
+  const inferredTick =
+    t.tickSize && t.tickSize > 0
+      ? t.tickSize
+      : t.entryPrice < 5
+        ? 0.0001
+        : t.entryPrice < 200 && riskDistD.lt(1)
+          ? 0.001
+          : riskDistD.lt(10)
+            ? 0.01
+            : 0.05;
+  const tickD = new Decimal(inferredTick);
 
   const canExtendPostExit =
     rules.allowPostExitCandles &&
@@ -598,7 +611,11 @@ function replayTradeWithCandles(
       ? entryD.plus(riskDistD.times(r))
       : entryD.minus(riskDistD.times(r));
 
-  const cushionD = tickD.times(Math.max(0, rules.beCushionTicks));
+  // Cap BE cushion to at most 10% of 1R distance so tiny stops never jump above entry by an unrealistic R multiple
+  const cushionD = Decimal.min(
+    tickD.times(Math.max(0, rules.beCushionTicks)),
+    riskDistD.times(0.1)
+  );
   const bePriceD = direction === 'LONG' ? entryD.plus(cushionD) : entryD.minus(cushionD);
   const initialSlPriceD = direction === 'LONG' ? entryD.minus(riskDistD) : entryD.plus(riskDistD);
 
@@ -1008,10 +1025,8 @@ export function simulateAutoExecutionRules(
 
     if (t.initialRiskAmount && t.initialRiskAmount > 0) {
       riskUnitD = new Decimal(t.initialRiskAmount);
-      actualRD =
-        typeof t.realizedR === 'number' && Number.isFinite(t.realizedR)
-          ? new Decimal(t.realizedR)
-          : actualPnLD.dividedBy(riskUnitD);
+      // Use full-precision netPnL / initialRiskAmount when available so unchanged trades have zero rounding drift
+      actualRD = actualPnLD.dividedBy(riskUnitD);
     } else if (typeof t.realizedR === 'number' && Number.isFinite(t.realizedR) && Math.abs(t.realizedR) > 0.01) {
       actualRD = new Decimal(t.realizedR);
       riskUnitD = actualPnLD.dividedBy(actualRD).abs();
@@ -1211,9 +1226,10 @@ export function simulateAutoExecutionRules(
       givebacksRescuedCount++;
     }
 
-    const simPnLD = simRD.times(riskUnitD);
+    // Compute deltaPnL directly from deltaR so unchanged trades ALWAYS have deltaPnL === 0.00 (exact penny parity)
     const deltaRD = simRD.minus(actualRD);
-    const deltaPnLD = simPnLD.minus(actualPnLD);
+    const deltaPnLD = deltaRD.eq(0) ? new Decimal(0) : deltaRD.times(riskUnitD);
+    const simPnLD = actualPnLD.plus(deltaPnLD);
 
     totalActualR = totalActualR.plus(actualRD);
     totalSimR = totalSimR.plus(simRD);
@@ -1322,6 +1338,89 @@ export function simulateAutoExecutionRules(
     })
   );
 
+  // Build strict per-currency dimensional drill-down breakdowns (By Symbol, By Direction, By Date)
+  const buildDrilldown = (
+    keyFn: (r: IAutoExecutionSimulationTradeRow) => string,
+    labelFn: (k: string) => string,
+    sortMode: 'DELTA' | 'DATE_DESC'
+  ): IAutoExecutionDrilldownBucket[] => {
+    const groups = new Map<string, IAutoExecutionSimulationTradeRow[]>();
+    for (const row of rows) {
+      const k = keyFn(row);
+      const arr = groups.get(k) || [];
+      arr.push(row);
+      groups.set(k, arr);
+    }
+    const buckets: IAutoExecutionDrilldownBucket[] = [];
+    for (const [key, list] of groups.entries()) {
+      let actR = new Decimal(0);
+      let simR = new Decimal(0);
+      let actW = 0;
+      let simW = 0;
+      let cCount = 0;
+      const cMap = new Map<
+        string,
+        { count: number; cCount: number; actP: Decimal; simP: Decimal; actR: Decimal; simR: Decimal }
+      >();
+      for (const r of list) {
+        const aR = new Decimal(r.actualR);
+        const sR = new Decimal(r.simulatedR);
+        actR = actR.plus(aR);
+        simR = simR.plus(sR);
+        if (r.actualR > 0) actW++;
+        if (r.simulatedR > 0) simW++;
+        if (r.replayMethod === 'CANDLE_REPLAY') cCount++;
+        const cb = cMap.get(r.currency) || {
+          count: 0,
+          cCount: 0,
+          actP: new Decimal(0),
+          simP: new Decimal(0),
+          actR: new Decimal(0),
+          simR: new Decimal(0),
+        };
+        cb.count++;
+        if (r.replayMethod === 'CANDLE_REPLAY') cb.cCount++;
+        cb.actP = cb.actP.plus(r.actualPnL);
+        cb.simP = cb.simP.plus(r.simulatedPnL);
+        cb.actR = cb.actR.plus(aR);
+        cb.simR = cb.simR.plus(sR);
+        cMap.set(r.currency, cb);
+      }
+      buckets.push({
+        key,
+        label: labelFn(key),
+        tradesCount: list.length,
+        candleReplayedCount: cCount,
+        actualWinRate: list.length > 0 ? Number(((actW / list.length) * 100).toFixed(1)) : 0,
+        simulatedWinRate: list.length > 0 ? Number(((simW / list.length) * 100).toFixed(1)) : 0,
+        actualTotalR: Number(actR.toFixed(2)),
+        simulatedTotalR: Number(simR.toFixed(2)),
+        deltaR: Number(simR.minus(actR).toFixed(2)),
+        byCurrency: Array.from(cMap.entries()).map(([currency, b]) => ({
+          currency,
+          tradesCount: b.count,
+          candleReplayedCount: b.cCount,
+          actualNetPnL: Number(b.actP.toFixed(2)),
+          simulatedNetPnL: Number(b.simP.toFixed(2)),
+          deltaPnL: Number(b.simP.minus(b.actP).toFixed(2)),
+          actualTotalR: Number(b.actR.toFixed(2)),
+          simulatedTotalR: Number(b.simR.toFixed(2)),
+          deltaR: Number(b.simR.minus(b.actR).toFixed(2)),
+        })),
+      });
+    }
+    if (sortMode === 'DATE_DESC') {
+      buckets.sort((a, b) => b.key.localeCompare(a.key));
+    } else {
+      buckets.sort((a, b) => Math.abs(b.deltaR) - Math.abs(a.deltaR));
+    }
+    return buckets;
+  };
+
+  const bySymbol = buildDrilldown((r) => r.symbol || 'UNKNOWN', (k) => k, 'DELTA');
+  const byDirection = buildDrilldown((r) => r.direction || 'LONG', (k) => k, 'DELTA');
+  const byDate = buildDrilldown((r) => r.date || 'Unknown', (k) => k, 'DATE_DESC');
+
   rows.sort((a, b) => Math.abs(b.deltaR) - Math.abs(a.deltaR));
 
   const n = rows.length;
@@ -1351,7 +1450,10 @@ export function simulateAutoExecutionRules(
     simulatedMaxDrawdownR: Number(simMaxDdR.toFixed(2)),
     totalFrictionR: Number(totalFrictionR.toFixed(2)),
     byCurrency,
+    bySymbol,
+    byDirection,
+    byDate,
     equityCurve,
-    topImpactedTrades: rows.slice(0, 150),
+    topImpactedTrades: rows.slice(0, 250),
   };
 }

@@ -241,6 +241,21 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     expect(finalOptJob?.result?.rrTierMatrix?.some((t: any) => t.rrLabel === '1:5')).toBe(true);
     expect(finalOptJob?.result?.rrTierMatrix?.some((t: any) => t.rrLabel === '1:10')).toBe(true);
     expect(finalOptJob?.result?.maxProfitScenario?.name).toBeTruthy();
+
+    // Also test AI Quant Rule Advisor endpoint (/ai-advisor)
+    const aiRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auto-execution/ai-advisor',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { optimizerResult: finalOptJob.result },
+    });
+    expect(aiRes.statusCode).toBe(200);
+    const aiReport = aiRes.json().data;
+    expect(aiReport.headlineVerdict).toBeTruthy();
+    expect(aiReport.executiveAnalysis).toBeTruthy();
+    expect(Array.isArray(aiReport.detectedLeaks)).toBe(true);
+    expect(Array.isArray(aiReport.tomorrowRules)).toBe(true);
+    expect(aiReport.tomorrowRules.length).toBeGreaterThanOrEqual(1);
   });
 
   it('3. Queues Semi-Auto Approval, resolves via API, and records Audit Log (Features #7 & #8)', async () => {

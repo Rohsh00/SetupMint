@@ -39,6 +39,7 @@ import type {
 
 interface Props {
   result: IAutoExecutionOptimizerResult;
+  onDrillDownScenario: (cand: IAutoExecutionOptimizerCandidate) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   applyingName?: string | null;
@@ -120,6 +121,7 @@ function RobustnessChip({ cand }: { cand: IAutoExecutionOptimizerCandidate }) {
 
 export function OptimizerResultsSection({
   result,
+  onDrillDownScenario,
   onInspectScenario,
   onApplyScenario,
   applyingName,
@@ -239,10 +241,10 @@ export function OptimizerResultsSection({
                 variant="outlined"
                 color="secondary"
                 startIcon={<VisibilityRounded />}
-                onClick={() => onInspectScenario(result.maxProfitScenario.rules, result.maxProfitScenario.name)}
+                onClick={() => onDrillDownScenario(result.maxProfitScenario)}
                 sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
               >
-                Inspect Proof
+                Drill Down Proof
               </Button>
               <Button
                 size="small"
@@ -337,10 +339,10 @@ export function OptimizerResultsSection({
                     fullWidth
                     variant="outlined"
                     color="secondary"
-                    onClick={() => onInspectScenario(ch.cand.rules, ch.cand.name)}
+                    onClick={() => onDrillDownScenario(ch.cand)}
                     sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.72rem', py: 0.4 }}
                   >
-                    Inspect Proof
+                    Drill Down
                   </Button>
                   <Button
                     size="small"
@@ -382,7 +384,7 @@ export function OptimizerResultsSection({
                       arrow
                     >
                       <Box
-                        onClick={() => onInspectScenario(b.rules, b.name)}
+                        onClick={() => onDrillDownScenario(b)}
                         sx={{
                           p: 1.25,
                           borderRadius: 2,
@@ -520,10 +522,10 @@ export function OptimizerResultsSection({
                         size="small"
                         variant="text"
                         color="secondary"
-                        onClick={() => onInspectScenario(b.rules, b.name)}
+                        onClick={() => onDrillDownScenario(b)}
                         sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', alignSelf: 'flex-start', p: 0, mt: 'auto' }}
                       >
-                        Inspect &amp; Load →
+                        Drill Down Proof →
                       </Button>
                     )}
                   </Box>
@@ -635,15 +637,26 @@ export function OptimizerResultsSection({
                     </TableCell>
                     <TableCell align="right">
                       <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
-                        <Tooltip title="Load these exact rules into the Simulator Lab and inspect its full equity curve & trade-by-trade math proof." arrow>
+                        <Tooltip title="Open interactive Drill-Down modal with Equity Curve, Symbol/Direction/Day breakdown, exact parameters, and Trade-by-Trade math proof (keeps your scan intact)." arrow>
                           <Button
                             size="small"
                             variant="outlined"
                             color="secondary"
-                            onClick={() => onInspectScenario(c.rules, c.name)}
+                            onClick={() => onDrillDownScenario(c)}
                             sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.68rem', minWidth: 0, px: 1, py: 0.25 }}
                           >
-                            Proof
+                            Drill Down
+                          </Button>
+                        </Tooltip>
+                        <Tooltip title="Load these rules into the Custom Rule Builder tab to tweak parameters." arrow>
+                          <Button
+                            size="small"
+                            variant="text"
+                            color="primary"
+                            onClick={() => onInspectScenario(c.rules, c.name)}
+                            sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.68rem', minWidth: 0, px: 0.75, py: 0.25 }}
+                          >
+                            Tweak
                           </Button>
                         </Tooltip>
                         <Tooltip title="Apply these settings to your live Auto-Execution rules." arrow>

@@ -165,9 +165,9 @@ export function buildOptimizerScenarioCatalog(
     });
   }
 
-  // 3. FIXED FULL-EXIT RR TARGETS (1:1 through 1:10 — Pure, with BE, AND with Wide Runner Giveback!)
+  // 3. FIXED FULL-EXIT RR TARGETS (1:1 through 1:15 — Pure, with BE, AND with Wide Runner Giveback!)
   const rrTargets = includeHighRr
-    ? [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10, 12]
+    ? [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 10, 12, 15]
     : [1, 1.5, 2, 2.5, 3];
 
   for (const rr of rrTargets) {
@@ -510,8 +510,8 @@ export function buildOptimizerScenarioCatalog(
     );
   }
 
-  // Stagnation Time-Stop variants
-  for (const mins of [30, 45, 60]) {
+  // Stagnation Time-Stop variants (20m -> 90m)
+  for (const mins of [20, 30, 45, 60, 90]) {
     push(
       `Anti-Giveback + ${mins}m Stagnation Time-Stop`,
       'GIVEBACK_SHIELD',
@@ -530,6 +530,11 @@ export function buildOptimizerScenarioCatalog(
       }
     );
   }
+  push('Pure 45m Stagnation Time-Stop (No BE/Partial)', 'GIVEBACK_SHIELD', {
+    stagnationAutoExitEnabled: true,
+    stagnationMinutes: 45,
+    stagnationMaxMoveR: 0.25,
+  });
 
   // 8. HYBRID INSTITUTIONAL PRO SUITES
   push('Balanced Pro 50/25/25 + 0.5R Trail + 35% Giveback', 'HYBRID_PRO', {
@@ -966,7 +971,7 @@ function finalizeOptimizerResult(
   const highRrCandidates = nonBaseline.filter(
     (c) =>
       c.category === 'HIGH_RR_RUNNER' ||
-      (c.rrTierLabel && ['1:3', '1:4', '1:5', '1:6', '1:7', '1:8', '1:10', '1:12'].includes(c.rrTierLabel))
+      (c.rrTierLabel && ['1:3', '1:4', '1:5', '1:6', '1:7', '1:8', '1:10', '1:12', '1:15'].includes(c.rrTierLabel))
   );
   const bestHighRrScenario =
     highRrCandidates.length > 0

@@ -61,6 +61,8 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
   const [filterMode, setFilterMode] = useState<'ALL' | 'IMPROVED' | 'HURT' | 'CANDLES' | 'MFE'>('ALL');
   const [symbolSearch, setSymbolSearch] = useState('');
   const [expandedTradeId, setExpandedTradeId] = useState<string | null>(null);
+  const [drillTab, setDrillTab] = useState<'SYMBOL' | 'DIRECTION' | 'DATE'>('SYMBOL');
+  const [activeDrill, setActiveDrill] = useState<{ type: 'SYMBOL' | 'DIRECTION' | 'DATE'; key: string } | null>(null);
 
   const filteredRows = useMemo(() => {
     const q = symbolSearch.trim().toUpperCase();
@@ -70,9 +72,21 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
       if (filterMode === 'CANDLES' && row.replayMethod !== 'CANDLE_REPLAY') return false;
       if (filterMode === 'MFE' && row.replayMethod !== 'MFE_ESTIMATE') return false;
       if (q && !row.symbol.toUpperCase().includes(q)) return false;
+      if (activeDrill) {
+        if (activeDrill.type === 'SYMBOL' && (row.symbol || 'UNKNOWN') !== activeDrill.key) return false;
+        if (activeDrill.type === 'DIRECTION' && (row.direction || 'LONG') !== activeDrill.key) return false;
+        if (activeDrill.type === 'DATE' && (row.date || 'Unknown') !== activeDrill.key) return false;
+      }
       return true;
     });
-  }, [result.topImpactedTrades, filterMode, symbolSearch]);
+  }, [result.topImpactedTrades, filterMode, symbolSearch, activeDrill]);
+
+  const activeBuckets =
+    drillTab === 'SYMBOL'
+      ? result.bySymbol || []
+      : drillTab === 'DIRECTION'
+        ? result.byDirection || []
+        : result.byDate || [];
 
   const kpiCards = [
     {
@@ -244,15 +258,121 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
         </Card>
       )}
 
+      {/* Interactive Dimensional Drill-Down (By Symbol / By Direction / By Day) */}
+      {((result.bySymbol?.length || 0) > 0 || (result.byDirection?.length || 0) > 0) && (
+        <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+          <CardContent sx={{ p: 2.25 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                  Dimensional Drill-Down Analysis
+                </Typography>
+                <MetricHelp text="Click any Symbol, Direction (LONG/SHORT), or Trading Day row to filter the Trade-by-Trade Calculation Proof table below to those exact trades." />
+              </Box>
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={drillTab}
+                onChange={(_, v) => v && setDrillTab(v)}
+              >
+                <ToggleButton value="SYMBOL" sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.72rem' }}>
+                  By Symbol ({result.bySymbol?.length || 0})
+                </ToggleButton>
+                <ToggleButton value="DIRECTION" sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.72rem' }}>
+                  By Direction ({result.byDirection?.length || 0})
+                </ToggleButton>
+                <ToggleButton value="DATE" sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.72rem' }}>
+                  By Day ({result.byDate?.length || 0})
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
+
+            <TableContainer sx={{ maxHeight: 240, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+              <Table size="small" stickyHeader>
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ fontWeight: 800 }}>{drillTab === 'SYMBOL' ? 'Symbol' : drillTab === 'DIRECTION' ? 'Direction' : 'Trading Day'}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800 }}>Trades</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800 }}>Win Rate Shift</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800 }}>Actual → Sim R</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800 }}>Delta R</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800 }}>Per-Currency Money Impact</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {activeBuckets.map((b) => {
+                    const selected = activeDrill?.type === drillTab && activeDrill.key === b.key;
+                    const moneyStr = b.byCurrency
+                      .map((c) => {
+                        const sym = c.currency === 'INR' ? '₹' : c.currency === 'USD' ? '$' : `${c.currency} `;
+                        const sgn = c.deltaPnL >= 0 ? '+' : '-';
+                        return `${sym}${c.actualNetPnL.toLocaleString()} → ${sym}${c.simulatedNetPnL.toLocaleString()} (${sgn}${sym}${Math.abs(c.deltaPnL).toLocaleString()})`;
+                      })
+                      .join(' · ');
+                    return (
+                      <TableRow
+                        key={b.key}
+                        hover
+                        selected={selected}
+                        onClick={() =>
+                          setActiveDrill(selected ? null : { type: drillTab, key: b.key })
+                        }
+                        sx={{ cursor: 'pointer' }}
+                      >
+                        <TableCell sx={{ fontWeight: 800, fontSize: '0.75rem' }}>
+                          {b.label} {selected ? '✓' : ''}
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontSize: '0.74rem' }}>
+                          {b.tradesCount} ({b.candleReplayedCount} OHLC)
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontSize: '0.74rem' }}>
+                          {b.actualWinRate}% → {b.simulatedWinRate}%
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontSize: '0.74rem', fontFamily: 'monospace' }}>
+                          {b.actualTotalR >= 0 ? '+' : ''}{b.actualTotalR}R → {b.simulatedTotalR >= 0 ? '+' : ''}{b.simulatedTotalR}R
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          sx={{
+                            fontSize: '0.74rem',
+                            fontWeight: 800,
+                            fontFamily: 'monospace',
+                            color: b.deltaR > 0 ? 'success.main' : b.deltaR < 0 ? 'error.main' : 'text.secondary',
+                          }}
+                        >
+                          {b.deltaR >= 0 ? '+' : ''}{b.deltaR}R
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontSize: '0.73rem', fontFamily: 'monospace', fontWeight: 700 }}>
+                          {moneyStr}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Expandable Trade-by-Trade Formula Proof Table */}
       <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
         <CardContent sx={{ p: 2.25 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.25, mb: 1.75 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
               <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
                 Trade-by-Trade Exact Calculation Proof ({filteredRows.length})
               </Typography>
               <MetricHelp text="Click any trade row to expand the full mathematical proof: Entry, SL, 1R distance, 1R monetary unit, and every partial/stop/runner tranche calculation." />
+              {activeDrill && (
+                <Chip
+                  size="small"
+                  color="secondary"
+                  label={`Drill-Down: ${activeDrill.type} = ${activeDrill.key}`}
+                  onDelete={() => setActiveDrill(null)}
+                  sx={{ fontWeight: 800, height: 22 }}
+                />
+              )}
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
               <TextField
@@ -445,13 +565,23 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
                                 </TableBody>
                               </Table>
 
-                              <Box sx={{ mt: 1, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                              <Box sx={{ mt: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
                                 <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
                                   Formula: {row.formulaSummary}
                                 </Typography>
-                                <Typography variant="caption" sx={{ fontWeight: 800 }}>
-                                  Money Proof: {row.simulatedR >= 0 ? '+' : ''}{row.simulatedR}R × {row.riskUnitMoney?.toLocaleString() ?? 0} {row.currency} = {row.simulatedPnL >= 0 ? '+' : ''}{row.simulatedPnL.toLocaleString()} {row.currency}
-                                </Typography>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                                  <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                                    Money Proof: Actual {row.actualPnL >= 0 ? '+' : ''}{row.actualPnL.toLocaleString()} {row.currency} → Sim {row.simulatedPnL >= 0 ? '+' : ''}{row.simulatedPnL.toLocaleString()} {row.currency} (Δ {row.deltaPnL >= 0 ? '+' : ''}{row.deltaPnL.toLocaleString()} {row.currency})
+                                  </Typography>
+                                  <Link
+                                    component={RouterLink}
+                                    to={`/trades/${row.tradeId}`}
+                                    underline="hover"
+                                    sx={{ fontSize: '0.74rem', fontWeight: 800 }}
+                                  >
+                                    Open Trade Chart →
+                                  </Link>
+                                </Box>
                               </Box>
                             </Box>
                           </Collapse>

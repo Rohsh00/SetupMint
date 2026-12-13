@@ -1861,6 +1861,17 @@ export const api = {
       request<import('@tradevault/shared').IAutoExecutionOptimizerJobStatus>(
         `/auto-execution/optimize/jobs/${jobId}`
       ),
+    aiAdvisor: (payload: {
+      optimizerInput?: import('@tradevault/shared').IAutoExecutionOptimizerInput;
+      optimizerResult?: import('@tradevault/shared').IAutoExecutionOptimizerResult;
+    }) =>
+      request<import('@tradevault/shared').IAutoExecutionAiAdvisorReport>(
+        '/auto-execution/ai-advisor',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
     rotateWebhookSecret: () =>
       request<{ secret: string; enabled: boolean; webhookUrl: string }>(
         '/auto-execution/webhook-secret/rotate',

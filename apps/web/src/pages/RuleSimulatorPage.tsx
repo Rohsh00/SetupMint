@@ -382,7 +382,11 @@ export function RuleSimulatorPage() {
         toast.success(`Applied "${name}" to selected account live Auto-Execution profile!`);
       } else {
         await api.settings.updateProfile({
-          liveWatcherSettings: { ...payload, beCushionTicks: Number(rules.beCushionTicks ?? 2) },
+          liveWatcherSettings: {
+            ...payload,
+            beCushionTicks: Number(rules.beCushionTicks ?? 2),
+            t1TrailingAction: rules.t1MoveSlToBe ? 'BREAKEVEN' : 'NONE',
+          },
         });
         await refreshUser();
         toast.success(`Applied "${name}" to your Global Live Auto-Execution settings!`);

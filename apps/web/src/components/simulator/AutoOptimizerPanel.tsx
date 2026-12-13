@@ -24,6 +24,7 @@ import InfoOutlined from '@mui/icons-material/InfoOutlined';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import RocketLaunchRounded from '@mui/icons-material/RocketLaunchRounded';
 import type {
+  IAutoExecutionOptimizerCandidate,
   IAutoExecutionOptimizerJobStatus,
   IAutoExecutionOptimizerResult,
   IAutoExecutionSimulationInput,
@@ -32,6 +33,8 @@ import type {
 import { api } from '../../lib/api.js';
 import { toast } from '../../context/ToastContext.js';
 import { OptimizerResultsSection } from './OptimizerResultsSection.js';
+import { OptimizerAiAdvisorCard } from './OptimizerAiAdvisorCard.js';
+import { ScenarioDrilldownDialog } from './ScenarioDrilldownDialog.js';
 
 interface Props {
   accountId: string;
@@ -78,6 +81,12 @@ export function AutoOptimizerPanel({
   const [isScanning, setIsScanning] = useState(false);
   const [job, setJob] = useState<IAutoExecutionOptimizerJobStatus | null>(null);
   const [result, setResult] = useState<IAutoExecutionOptimizerResult | null>(null);
+  const [drilldownState, setDrilldownState] = useState<{
+    open: boolean;
+    name: string;
+    candidate: IAutoExecutionOptimizerCandidate | null;
+    rules: IAutoExecutionSimulationInput | null;
+  }>({ open: false, name: '', candidate: null, rules: null });
   const pollRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -309,24 +318,62 @@ export function AutoOptimizerPanel({
         </Card>
       )}
 
-      {/* Full Optimizer Output */}
+      {/* Full Optimizer Output + AI Quant Strategist + Interactive Drill-Down */}
       {result ? (
-        <OptimizerResultsSection
-          result={result}
-          onInspectScenario={onInspectScenario}
-          onApplyScenario={onApplyScenario}
-          applyingName={applyingName}
-        />
+        <>
+          <OptimizerAiAdvisorCard
+            optimizerResult={result}
+            onDrillDown={(rules, name) =>
+              setDrilldownState({
+                open: true,
+                name,
+                candidate:
+                  result.allScenarios.find((s) => s.name === name) || result.maxProfitScenario,
+                rules,
+              })
+            }
+            onApply={onApplyScenario}
+            applyingName={applyingName}
+          />
+          <OptimizerResultsSection
+            result={result}
+            onDrillDownScenario={(cand) =>
+              setDrilldownState({
+                open: true,
+                name: cand.name,
+                candidate: cand,
+                rules: cand.rules,
+              })
+            }
+            onInspectScenario={onInspectScenario}
+            onApplyScenario={onApplyScenario}
+            applyingName={applyingName}
+          />
+        </>
       ) : (
         <Alert severity="info" sx={{ borderRadius: 2.5 }}>
           <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-            Discover exactly which Auto-Execution rules &amp; RR targets (1:1 → 1:5 → 1:10) maximize your profit
+            Discover exactly which Auto-Execution rules &amp; RR targets (1:1 → 1:5 → 1:15) maximize your profit
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            Click <strong>Run Auto-Edge Scan</strong> above to automatically test 150+ complete scenarios across all 8 families, compare every Risk-Reward tier from 1:1 up to 1:10, verify 70/30 out-of-sample robustness, and reveal the exact highest-profit settings for your account.
+            Click <strong>Run Auto-Edge Scan</strong> above to automatically test 195+ complete scenarios across all 8 families, compare every Risk-Reward tier from 1:1 up to 1:15, unlock AI Quant Execution Strategist insights, verify 70/30 out-of-sample robustness, and drill down into exact Symbol/Direction/Day &amp; Trade-by-Trade proofs.
           </Typography>
         </Alert>
       )}
+
+      <ScenarioDrilldownDialog
+        open={drilldownState.open}
+        onClose={() => setDrilldownState((prev) => ({ ...prev, open: false }))}
+        scenarioName={drilldownState.name}
+        candidate={drilldownState.candidate}
+        rules={drilldownState.rules}
+        accountId={accountId}
+        startDate={startDate}
+        endDate={endDate}
+        onOpenInBuilder={onInspectScenario}
+        onApplyLive={onApplyScenario}
+        applyingName={applyingName}
+      />
     </Box>
   );
 }

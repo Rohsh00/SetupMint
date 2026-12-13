@@ -220,4 +220,48 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
       }
     }
   });
+
+  it('infers exact Forex tick size on EURUSD, guarantees zero rounding drift on unchanged trades, and computes Symbol/Direction/Date drill-downs', () => {
+    const base = Date.UTC(2026, 0, 5, 13, 0, 0);
+    const eurTrade: SimulationHistoricalTrade = {
+      id: 'fx_eur',
+      symbol: 'EURUSD',
+      direction: 'LONG',
+      date: '2026-01-05',
+      currency: 'USD',
+      netPnL: 84.47,
+      realizedR: 4.17, // slightly rounded vs 84.47/20 = 4.2235
+      initialRiskAmount: 20,
+      entryPrice: 1.085,
+      exitPrice: 1.0934,
+      initialStopLoss: 1.083, // 0.0020 risk distance
+      tickSize: undefined, // missing tickSize -> MUST infer 0.0001, NOT 0.05!
+      entryTimeMs: base,
+      exitTimeMs: base + 15 * 60_000,
+      candles: [
+        { t: base / 1000, o: 1.085, h: 1.0875, l: 1.0845, c: 1.0872 }, // hits +1.25R -> arms Auto-BE @ 1.0852 (NOT 1.1850!)
+        { t: (base + 5 * 60_000) / 1000, o: 1.0872, h: 1.094, l: 1.0865, c: 1.0934 }, // stays above 1.0852 BE -> exits at actual!
+      ],
+      candleResolution: '5',
+    };
+
+    const res = simulateAutoExecutionRules([eurTrade], {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.0,
+      beCushionTicks: 2,
+      t1ExitRatio: 0,
+      slippageRPerFill: 0.02,
+    });
+
+    // Must NOT falsely stop out at BE (cushion is 0.0002 = 1.0852, well below candle low 1.0865)
+    // And because trade is unchanged, deltaPnL MUST be identically 0.00!
+    expect(res.topImpactedTrades[0].deltaPnL).toBe(0);
+    expect(res.topImpactedTrades[0].simulatedPnL).toBe(84.47);
+    expect(res.bySymbol.length).toBe(1);
+    expect(res.bySymbol[0].key).toBe('EURUSD');
+    expect(res.byDirection.length).toBe(1);
+    expect(res.byDirection[0].key).toBe('LONG');
+    expect(res.byDate.length).toBe(1);
+    expect(res.byDate[0].key).toBe('2026-01-05');
+  });
 });

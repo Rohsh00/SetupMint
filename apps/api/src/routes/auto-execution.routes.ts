@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { TradingAccount } from '../db/models/index.js';
 import { AutoExecutionAuditService } from '../services/auto-execution-audit.service.js';
+import { AutoExecutionAiAdvisorService } from '../services/auto-execution-ai-advisor.service.js';
 import { SemiAutoApprovalService } from '../services/semi-auto-approval.service.js';
 import { WebhookAutoEntryService } from '../services/webhook-auto-entry.service.js';
 import { config } from '../config.js';
@@ -245,6 +246,17 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
         });
       }
       return reply.send({ success: true, data: job });
+    });
+
+    // AI Quant Rule Strategist Advisor grounded strictly in exact Decimal.js optimizer metrics
+    authed.post('/ai-advisor', async (req: any, reply) => {
+      const body = req.body || {};
+      const report = await AutoExecutionAiAdvisorService.generateAdvice({
+        userId: req.user!.id,
+        optimizerInput: body.optimizerInput,
+        optimizerResult: body.optimizerResult,
+      });
+      return reply.send({ success: true, data: report });
     });
 
     // Feature #9: Generate / Rotate TradingView Guarded Webhook Secret

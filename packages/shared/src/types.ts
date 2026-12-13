@@ -3481,6 +3481,19 @@ export interface IAutoExecutionEquityPoint {
   deltaCumR: number;
 }
 
+export interface IAutoExecutionDrilldownBucket {
+  key: string;
+  label: string;
+  tradesCount: number;
+  candleReplayedCount: number;
+  actualWinRate: number;
+  simulatedWinRate: number;
+  actualTotalR: number;
+  simulatedTotalR: number;
+  deltaR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+}
+
 export interface IAutoExecutionSimulationResult {
   tradesEvaluated: number;
   candleReplayedCount: number;
@@ -3504,6 +3517,9 @@ export interface IAutoExecutionSimulationResult {
   simulatedMaxDrawdownR: number;
   totalFrictionR: number;
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  bySymbol: IAutoExecutionDrilldownBucket[];
+  byDirection: IAutoExecutionDrilldownBucket[];
+  byDate: IAutoExecutionDrilldownBucket[];
   equityCurve: IAutoExecutionEquityPoint[];
   topImpactedTrades: IAutoExecutionSimulationTradeRow[];
 }
@@ -3669,6 +3685,29 @@ export interface IAutoExecutionOptimizerJobStatus {
   elapsedMs: number;
   result?: IAutoExecutionOptimizerResult;
   error?: string;
+}
+
+export interface IAutoExecutionAiLeakItem {
+  title: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  impactSummary: string;
+  explanation: string;
+}
+
+export interface IAutoExecutionAiAdvisorReport {
+  headlineVerdict: string;
+  confidenceGrade: 'HIGH' | 'MODERATE' | 'LOW_SAMPLE';
+  recommendedProfileName: string;
+  recommendedRules: IAutoExecutionSimulationInput;
+  executiveAnalysis: string;
+  whyWinnerWorks: string;
+  detectedLeaks: IAutoExecutionAiLeakItem[];
+  highRrVerdict: string;
+  tomorrowRules: string[];
+  cautionNotes: string[];
+  isAiGenerated: boolean;
+  modelUsed?: string;
+  generatedAt: string;
 }
 
 export interface IWebhookAutoEntryPayload {

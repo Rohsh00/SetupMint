@@ -531,6 +531,8 @@ function replayTradeWithCandles(
     t2Enabled: boolean;
     t2R: number;
     t2Ratio: number;
+    finalTargetEnabled: boolean;
+    finalTargetR: number;
     dynTrail: boolean;
     dynTriggerR: number;
     dynTrailType: 'STEP_R' | 'HIGH_WATER_POINTS';
@@ -543,6 +545,7 @@ function replayTradeWithCandles(
     stagMins: number;
     stagMaxR: number;
     slippageR: Decimal;
+    allowPostExitCandles: boolean;
   }
 ): CandleReplayOutcome | null {
   if (!t.candles || t.candles.length === 0 || !t.entryPrice || t.entryPrice <= 0) {
@@ -563,11 +566,16 @@ function replayTradeWithCandles(
     return null;
   }
 
+  const canExtendPostExit =
+    rules.allowPostExitCandles &&
+    actualRD.gt(-0.95) &&
+    (rules.finalTargetEnabled || rules.dynTrail || rules.autoBe || rules.t1Ratio > 0 || rules.t2Enabled || rules.gbEnabled);
+
   const sortedCandles = [...t.candles]
     .map((bar) => ({ ...bar, tMs: normalizeCandleMs(bar.t) }))
     .filter((bar) => {
       if (t.entryTimeMs && bar.tMs + 60_000 < t.entryTimeMs) return false;
-      if (t.exitTimeMs && bar.tMs > t.exitTimeMs + 60_000) return false;
+      if (!canExtendPostExit && t.exitTimeMs && bar.tMs > t.exitTimeMs + 60_000) return false;
       return Number.isFinite(bar.h) && Number.isFinite(bar.l) && Number.isFinite(bar.c);
     })
     .sort((a, b) => a.tMs - b.tMs);
@@ -575,6 +583,10 @@ function replayTradeWithCandles(
   if (sortedCandles.length === 0) {
     return null;
   }
+
+  const hasPostExitCandles = Boolean(
+    canExtendPostExit && t.exitTimeMs && sortedCandles[sortedCandles.length - 1].tMs > t.exitTimeMs + 60_000
+  );
 
   const priceToR = (p: Decimal): Decimal =>
     direction === 'LONG'
@@ -588,6 +600,7 @@ function replayTradeWithCandles(
 
   const cushionD = tickD.times(Math.max(0, rules.beCushionTicks));
   const bePriceD = direction === 'LONG' ? entryD.plus(cushionD) : entryD.minus(cushionD);
+  const initialSlPriceD = direction === 'LONG' ? entryD.minus(riskDistD) : entryD.plus(riskDistD);
 
   let remainingWeight = new Decimal(1);
   let bankedR = new Decimal(0);
@@ -657,6 +670,30 @@ function replayTradeWithCandles(
         remainingWeight = new Decimal(0);
         break;
       }
+    } else if (hasPostExitCandles && t.exitTimeMs && bar.tMs > t.exitTimeMs) {
+      // During post-exit continuation, enforce the original -1R initial Stop Loss FIRST
+      const initialSlHit =
+        direction === 'LONG'
+          ? barLowD.lte(initialSlPriceD)
+          : barHighD.gte(initialSlPriceD);
+      if (initialSlHit) {
+        const netSlR = new Decimal(-1).minus(rules.slippageR);
+        const contrib = remainingWeight.times(netSlR);
+        bankedR = bankedR.plus(contrib);
+        totalFrictionR = totalFrictionR.plus(remainingWeight.times(rules.slippageR));
+        tranches.push({
+          label: 'Initial SL Hit (Post-Exit Hold)',
+          weightPercent: Number(remainingWeight.times(100).toFixed(1)),
+          exitR: -1,
+          frictionR: Number(rules.slippageR.toFixed(3)),
+          contributionR: Number(contrib.toFixed(3)),
+          price: Number(initialSlPriceD.toFixed(4)),
+          timestamp: barIso,
+        });
+        triggeredRules.push(`Initial SL hit @ ${netSlR.toFixed(2)}R (post-exit)`);
+        remainingWeight = new Decimal(0);
+        break;
+      }
     }
 
     // 2. Track running peak favorable excursion
@@ -716,6 +753,33 @@ function replayTradeWithCandles(
         timestamp: barIso,
       });
       triggeredRules.push(`T2 ${w.times(100).toFixed(0)}% @ +${rules.t2R}R`);
+    }
+
+    // 4b. Final Runner / Hard RR Target (e.g. 1:3, 1:5, 1:7, 1:10)
+    if (
+      rules.finalTargetEnabled &&
+      rules.finalTargetR > 0 &&
+      remainingWeight.gt(0) &&
+      barFavR.gte(rules.finalTargetR)
+    ) {
+      const w = remainingWeight;
+      const fillR = new Decimal(rules.finalTargetR).minus(rules.slippageR);
+      const contrib = w.times(fillR);
+      bankedR = bankedR.plus(contrib);
+      totalFrictionR = totalFrictionR.plus(w.times(rules.slippageR));
+      const ftPrice = rToPrice(new Decimal(rules.finalTargetR));
+      tranches.push({
+        label: `Final Target (1:${rules.finalTargetR} RR)`,
+        weightPercent: Number(w.times(100).toFixed(1)),
+        exitR: Number(rules.finalTargetR.toFixed(2)),
+        frictionR: Number(rules.slippageR.toFixed(3)),
+        contributionR: Number(contrib.toFixed(3)),
+        price: Number(ftPrice.toFixed(4)),
+        timestamp: barIso,
+      });
+      triggeredRules.push(`Target 1:${rules.finalTargetR} hit (${w.times(100).toFixed(0)}%)`);
+      remainingWeight = new Decimal(0);
+      break;
     }
 
     if (remainingWeight.lte(0)) break;
@@ -813,17 +877,24 @@ function replayTradeWithCandles(
     }
   }
 
-  // Remaining runner exits at the trade's actual closing R
+  // Remaining runner exits at the trade's actual closing R (or last post-exit close when extending)
   if (remainingWeight.gt(0)) {
-    const contrib = remainingWeight.times(actualRD);
+    const lastBar = sortedCandles[sortedCandles.length - 1];
+    const finalExitR = hasPostExitCandles ? priceToR(new Decimal(lastBar.c)) : actualRD;
+    const finalExitPrice = hasPostExitCandles ? lastBar.c : t.exitPrice;
+    const contrib = remainingWeight.times(finalExitR);
     bankedR = bankedR.plus(contrib);
     tranches.push({
-      label: tranches.length > 0 ? 'Remaining Runner (Actual Exit)' : 'Full Position (Actual Exit)',
+      label: hasPostExitCandles
+        ? 'Remaining Runner (Post-Exit Window Close)'
+        : tranches.length > 0
+          ? 'Remaining Runner (Actual Exit)'
+          : 'Full Position (Actual Exit)',
       weightPercent: Number(remainingWeight.times(100).toFixed(1)),
-      exitR: Number(actualRD.toFixed(2)),
+      exitR: Number(finalExitR.toFixed(2)),
       frictionR: 0,
       contributionR: Number(contrib.toFixed(3)),
-      price: t.exitPrice,
+      price: finalExitPrice,
     });
   }
 
@@ -865,6 +936,8 @@ export function simulateAutoExecutionRules(
   const t2Enabled = Boolean(rules.t2Enabled);
   const t2R = rules.t2MultipleR ?? 2.0;
   const t2Ratio = Math.min(1 - t1Ratio, Math.max(0, rules.t2ExitRatio ?? 0.25));
+  const finalTargetEnabled = Boolean(rules.finalTargetEnabled);
+  const finalTargetR = Math.max(0.5, rules.finalTargetR ?? 5.0);
   const dynTrail = Boolean(rules.dynamicTrailingEnabled);
   const dynTriggerR = rules.dynamicTriggerR ?? 1.5;
   const dynTrailType = rules.dynamicTrailType || 'STEP_R';
@@ -878,6 +951,7 @@ export function simulateAutoExecutionRules(
   const stagMaxR = Math.max(0.05, rules.stagnationMaxMoveR ?? 0.3);
   const slippageR = new Decimal(Math.max(0, rules.slippageRPerFill ?? 0.02));
   const onlyCandleReplayed = Boolean(rules.onlyCandleReplayed);
+  const allowPostExitCandles = Boolean(rules.allowPostExitCandles);
 
   // Process chronologically ascending so cumulative equity curves & drawdowns are exact
   const chronologicalTrades = [...trades].sort((a, b) => {
@@ -963,6 +1037,8 @@ export function simulateAutoExecutionRules(
       t2Enabled,
       t2R,
       t2Ratio,
+      finalTargetEnabled,
+      finalTargetR,
       dynTrail,
       dynTriggerR,
       dynTrailType,
@@ -975,6 +1051,7 @@ export function simulateAutoExecutionRules(
       stagMins,
       stagMaxR,
       slippageR,
+      allowPostExitCandles,
     });
 
     if (onlyCandleReplayed && !candleOutcome) {
@@ -1056,6 +1133,23 @@ export function simulateAutoExecutionRules(
           contributionR: Number(contrib.toFixed(3)),
         });
         triggeredRules.push(`T2 ${w.times(100).toFixed(0)}% @ +${t2R}R`);
+      }
+
+      if (finalTargetEnabled && finalTargetR > 0 && remainingWeight.gt(0) && peakMfeR >= finalTargetR) {
+        const w = remainingWeight;
+        const fillR = new Decimal(finalTargetR).minus(slippageR);
+        const contrib = w.times(fillR);
+        bankedR = bankedR.plus(contrib);
+        rowFrictionR = rowFrictionR.plus(w.times(slippageR));
+        remainingWeight = new Decimal(0);
+        tranches.push({
+          label: `Final Target (1:${finalTargetR} RR, MFE Est.)`,
+          weightPercent: Number(w.times(100).toFixed(1)),
+          exitR: Number(finalTargetR.toFixed(2)),
+          frictionR: Number(slippageR.toFixed(3)),
+          contributionR: Number(contrib.toFixed(3)),
+        });
+        triggeredRules.push(`Target 1:${finalTargetR} hit (${w.times(100).toFixed(0)}%)`);
       }
 
       let runnerExitR = actualRD;

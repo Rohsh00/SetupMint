@@ -206,6 +206,41 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     expect(finalJob?.status).toBe('COMPLETED');
     expect(finalJob?.progressPercent).toBe(100);
     expect(finalJob?.result?.candleReplayedCount).toBe(1);
+
+    // Also test Exhaustive Multi-Scenario Auto-Optimizer endpoints (/optimize/start + /optimize/jobs/:jobId)
+    const optStartRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auto-execution/optimize/start',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        accountId,
+        objective: 'BEST_EDGE',
+        includeHighRrScenarios: true,
+        allowPostExitCandles: true,
+      },
+    });
+    expect(optStartRes.statusCode).toBe(202);
+    const optJobId = optStartRes.json().data.jobId;
+    expect(optJobId).toMatch(/^opt_/);
+
+    let finalOptJob: any = null;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      await new Promise((r) => setTimeout(r, 40));
+      const pollRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/auto-execution/optimize/jobs/${optJobId}`,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(pollRes.statusCode).toBe(200);
+      finalOptJob = pollRes.json().data;
+      if (finalOptJob.status === 'COMPLETED' || finalOptJob.status === 'FAILED') break;
+    }
+    expect(finalOptJob?.status).toBe('COMPLETED');
+    expect(finalOptJob?.progressPercent).toBe(100);
+    expect(finalOptJob?.result?.totalScenariosTested).toBeGreaterThanOrEqual(100);
+    expect(finalOptJob?.result?.rrTierMatrix?.some((t: any) => t.rrLabel === '1:5')).toBe(true);
+    expect(finalOptJob?.result?.rrTierMatrix?.some((t: any) => t.rrLabel === '1:10')).toBe(true);
+    expect(finalOptJob?.result?.maxProfitScenario?.name).toBeTruthy();
   });
 
   it('3. Queues Semi-Auto Approval, resolves via API, and records Audit Log (Features #7 & #8)', async () => {

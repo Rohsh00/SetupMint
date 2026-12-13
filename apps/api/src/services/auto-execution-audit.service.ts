@@ -5,12 +5,19 @@ import {
   type AutoExecutionAuditCategory,
   type AutoExecutionAuditStatus,
   type IAutoExecutionAuditLog,
+  type IAutoExecutionOptimizerInput,
+  type IAutoExecutionOptimizerJobStatus,
+  type IAutoExecutionOptimizerResult,
   type IAutoExecutionSimulationInput,
   type IAutoExecutionSimulationJobStatus,
   type IAutoExecutionSimulationResult,
   type ILiveWatcherSettings,
 } from '@tradevault/shared';
-import { simulateAutoExecutionRules } from '@tradevault/financial-engine';
+import {
+  optimizeAutoExecutionRulesAsync,
+  simulateAutoExecutionRules,
+  type SimulationHistoricalTrade,
+} from '@tradevault/financial-engine';
 import { AutoExecutionAuditLog, Trade, TradeCandleSnapshot, TradingAccount } from '../db/models/index.js';
 
 export class AutoExecutionAuditService {
@@ -19,10 +26,18 @@ export class AutoExecutionAuditService {
     { userId: string; startedAtMs: number; state: IAutoExecutionSimulationJobStatus }
   >();
 
+  private static optJobs = new Map<
+    string,
+    { userId: string; startedAtMs: number; state: IAutoExecutionOptimizerJobStatus }
+  >();
+
   private static pruneOldSimJobs(): void {
     const cutoff = Date.now() - 10 * 60_000;
     for (const [id, entry] of this.simJobs.entries()) {
       if (entry.startedAtMs < cutoff) this.simJobs.delete(id);
+    }
+    for (const [id, entry] of this.optJobs.entries()) {
+      if (entry.startedAtMs < cutoff) this.optJobs.delete(id);
     }
   }
 
@@ -110,6 +125,97 @@ export class AutoExecutionAuditService {
       totalTrades: result.tradesEvaluated,
       candlesScanned: result.totalCandlesScanned,
       candleReplayedSoFar: result.candleReplayedCount,
+      result,
+    });
+  }
+
+  /**
+   * Starts a live progress-tracked Multi-Scenario Auto-Optimizer job scanning all scenario families
+   * (including 1:1 through 1:5, 1:7, 1:10 RR targets & runners) with walk-forward verification.
+   */
+  static startOptimizationJob(
+    userId: string,
+    input: IAutoExecutionOptimizerInput
+  ): IAutoExecutionOptimizerJobStatus {
+    this.pruneOldSimJobs();
+    const jobId = `opt_${crypto.randomBytes(6).toString('hex')}`;
+    const startedAtMs = Date.now();
+    const initialState: IAutoExecutionOptimizerJobStatus = {
+      jobId,
+      status: 'RUNNING',
+      stage: 'LOADING_TRADES',
+      progressPercent: 6,
+      currentStatusText: 'Loading closed trades & account metadata for multi-scenario edge scan...',
+      scenariosCompleted: 0,
+      totalScenarios: 0,
+      totalTrades: 0,
+      candlesScanned: 0,
+      elapsedMs: 0,
+    };
+    this.optJobs.set(jobId, { userId, startedAtMs, state: initialState });
+
+    setImmediate(() => {
+      this.runOptimizationJobAsync(jobId, userId, input, startedAtMs).catch((err: any) => {
+        const entry = this.optJobs.get(jobId);
+        if (entry) {
+          entry.state = {
+            ...entry.state,
+            status: 'FAILED',
+            stage: 'FAILED',
+            currentStatusText: err?.message || 'Auto-optimization failed.',
+            elapsedMs: Date.now() - startedAtMs,
+            error: err?.message || 'Auto-optimization failed.',
+          };
+        }
+      });
+    });
+
+    return initialState;
+  }
+
+  static getOptimizationJob(userId: string, jobId: string): IAutoExecutionOptimizerJobStatus | null {
+    const entry = this.optJobs.get(jobId);
+    if (!entry || entry.userId !== userId) return null;
+    return {
+      ...entry.state,
+      elapsedMs: entry.state.status === 'RUNNING' ? Date.now() - entry.startedAtMs : entry.state.elapsedMs,
+    };
+  }
+
+  private static async runOptimizationJobAsync(
+    jobId: string,
+    userId: string,
+    input: IAutoExecutionOptimizerInput,
+    startedAtMs: number
+  ): Promise<void> {
+    const update = (patch: Partial<IAutoExecutionOptimizerJobStatus>) => {
+      const entry = this.optJobs.get(jobId);
+      if (!entry) return;
+      entry.state = {
+        ...entry.state,
+        ...patch,
+        elapsedMs: Date.now() - startedAtMs,
+      };
+    };
+
+    const result = await this.optimizeForUser(userId, input, {
+      onStage: (stage, progressPercent, text, extra) => {
+        update({ stage, progressPercent, currentStatusText: text, ...extra });
+      },
+    });
+
+    update({
+      status: 'COMPLETED',
+      stage: 'COMPLETED',
+      progressPercent: 100,
+      currentStatusText: `Scanned ${result.totalScenariosTested} scenarios across ${result.tradesEvaluated} trade(s). Top Max Profit: ${result.maxProfitScenario.name} (${result.maxProfitScenario.simulatedTotalR >= 0 ? '+' : ''}${result.maxProfitScenario.simulatedTotalR.toFixed(2)}R).`,
+      scenariosCompleted: result.totalScenariosTested,
+      totalScenarios: result.totalScenariosTested,
+      bestSoFarName: result.maxProfitScenario.name,
+      bestSoFarTotalR: result.maxProfitScenario.simulatedTotalR,
+      bestSoFarDeltaR: result.maxProfitScenario.deltaR,
+      totalTrades: result.tradesEvaluated,
+      candlesScanned: result.totalCandlesScanned,
       result,
     });
   }
@@ -416,6 +522,155 @@ export class AutoExecutionAuditService {
       97,
       'Finalizing per-currency P&L deltas, drawdown curves, and tranche proofs...'
     );
+
+    return result;
+  }
+
+  /**
+   * Exhaustive Multi-Scenario Auto-Optimizer over the user's real closed trades & stored OHLC candles.
+   */
+  static async optimizeForUser(
+    userId: string,
+    input: IAutoExecutionOptimizerInput,
+    hooks?: {
+      onStage?: (
+        stage: IAutoExecutionOptimizerJobStatus['stage'],
+        progressPercent: number,
+        text: string,
+        extra?: Partial<IAutoExecutionOptimizerJobStatus>
+      ) => void;
+    }
+  ): Promise<IAutoExecutionOptimizerResult> {
+    const uId = new mongoose.Types.ObjectId(userId);
+    const filter: any = { userId: uId, status: 'CLOSED' };
+
+    if (input.accountId && input.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(input.accountId)) {
+      filter.accountId = new mongoose.Types.ObjectId(input.accountId);
+    }
+    if (input.startDate || input.endDate) {
+      filter.tradeDate = {};
+      if (input.startDate) filter.tradeDate.$gte = new Date(`${input.startDate}T00:00:00.000Z`);
+      if (input.endDate) filter.tradeDate.$lte = new Date(`${input.endDate}T23:59:59.999Z`);
+    }
+
+    hooks?.onStage?.('LOADING_TRADES', 10, 'Fetching closed trades & account currency metadata...');
+
+    const [trades, accounts] = await Promise.all([
+      Trade.find(filter)
+        .sort({ tradeDate: -1 })
+        .limit(500)
+        .select('symbol direction tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated')
+        .lean(),
+      TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
+    ]);
+
+    hooks?.onStage?.(
+      'LOADING_CANDLES',
+      22,
+      `Loaded ${trades.length} trade(s). Fetching stored 1m/5m OHLC candle snapshots once for fast multi-scenario replay...`,
+      { totalTrades: trades.length }
+    );
+
+    const tradeIds = trades.map((t: any) => t._id);
+    const snapshots = tradeIds.length
+      ? await TradeCandleSnapshot.find({
+          userId: uId,
+          tradeId: { $in: tradeIds },
+        })
+          .select('tradeId resolution candles')
+          .lean()
+      : [];
+
+    const resRank = (res?: string): number => {
+      const r = String(res || '').toUpperCase();
+      if (r === '1' || r === '1M') return 1;
+      if (r === '3' || r === '3M') return 2;
+      if (r === '5' || r === '5M') return 3;
+      if (r === '15' || r === '15M') return 4;
+      if (r === '30' || r === '30M') return 5;
+      if (r === '60' || r === '1H') return 6;
+      return 10;
+    };
+
+    const bestSnapshotByTrade = new Map<string, { resolution: string; candles: any[] }>();
+    let totalSnapshotBars = 0;
+    for (const snap of snapshots as any[]) {
+      if (!Array.isArray(snap.candles) || snap.candles.length === 0) continue;
+      const tid = snap.tradeId.toString();
+      const existing = bestSnapshotByTrade.get(tid);
+      if (!existing || resRank(snap.resolution) < resRank(existing.resolution)) {
+        bestSnapshotByTrade.set(tid, {
+          resolution: String(snap.resolution || '1'),
+          candles: snap.candles,
+        });
+      }
+    }
+    for (const v of bestSnapshotByTrade.values()) totalSnapshotBars += v.candles.length;
+
+    const accCurrMap = new Map<string, string>(
+      accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
+    );
+
+    const historical: SimulationHistoricalTrade[] = (trades as any[]).map((t) => {
+      const tid = t._id.toString();
+      const snap = bestSnapshotByTrade.get(tid);
+      const entryPrice = Number(
+        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
+      );
+      const exitPrice = Number(
+        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
+      );
+      return {
+        id: tid,
+        symbol: t.symbol || 'UNKNOWN',
+        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
+        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
+        currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
+        netPnL: Number(t.calculated?.netPnL ?? 0),
+        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
+        initialRiskAmount: t.risk?.initialRiskAmount,
+        entryPrice: entryPrice > 0 ? entryPrice : undefined,
+        exitPrice: exitPrice > 0 ? exitPrice : undefined,
+        initialStopLoss: t.risk?.initialStopLoss,
+        tickSize: t.tickSize,
+        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
+        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
+        peakMfeR:
+          t.calculated?.excursion?.mfeR ??
+          t.calculated?.excursion?.maxFavorableR ??
+          t.calculated?.liveMfeSummary?.peakMfeR,
+        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
+        candles: snap?.candles,
+        candleResolution: snap?.resolution,
+      };
+    });
+
+    hooks?.onStage?.(
+      'SCANNING_SCENARIOS',
+      30,
+      `Matched OHLC bars for ${bestSnapshotByTrade.size}/${trades.length} trade(s). Launching exhaustive 1:1 → 1:10 multi-scenario scan...`,
+      { totalTrades: trades.length, candlesScanned: totalSnapshotBars }
+    );
+
+    const result = await optimizeAutoExecutionRulesAsync(historical, input, (ev) => {
+      const pct = ev.total > 0 ? Math.min(95, Math.round(30 + (ev.completed / ev.total) * 65)) : 95;
+      const stage: IAutoExecutionOptimizerJobStatus['stage'] =
+        ev.completed > ev.total * 0.85 ? 'WALK_FORWARD_CHECK' : 'SCANNING_SCENARIOS';
+      hooks?.onStage?.(
+        stage,
+        pct,
+        `Scanning (${ev.completed}/${ev.total}): ${ev.scenarioName}`,
+        {
+          scenariosCompleted: ev.completed,
+          totalScenarios: ev.total,
+          currentScenarioName: ev.scenarioName,
+          bestSoFarName: ev.bestSoFarName,
+          bestSoFarTotalR: ev.bestSoFarTotalR,
+          bestSoFarDeltaR: ev.bestSoFarDeltaR,
+          candlesScanned: totalSnapshotBars,
+        }
+      );
+    });
 
     return result;
   }

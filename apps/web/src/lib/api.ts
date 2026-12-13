@@ -1849,6 +1849,18 @@ export const api = {
       request<import('@tradevault/shared').IAutoExecutionSimulationJobStatus>(
         `/auto-execution/simulate/jobs/${jobId}`
       ),
+    startOptimization: (input: import('@tradevault/shared').IAutoExecutionOptimizerInput) =>
+      request<import('@tradevault/shared').IAutoExecutionOptimizerJobStatus>(
+        '/auto-execution/optimize/start',
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        }
+      ),
+    getOptimizationJob: (jobId: string) =>
+      request<import('@tradevault/shared').IAutoExecutionOptimizerJobStatus>(
+        `/auto-execution/optimize/jobs/${jobId}`
+      ),
     rotateWebhookSecret: () =>
       request<{ secret: string; enabled: boolean; webhookUrl: string }>(
         '/auto-execution/webhook-secret/rotate',

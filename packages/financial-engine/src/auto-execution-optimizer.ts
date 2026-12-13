@@ -1,0 +1,1103 @@
+import type {
+  IAutoExecutionCategoryBest,
+  IAutoExecutionOptimizerCandidate,
+  IAutoExecutionOptimizerInput,
+  IAutoExecutionOptimizerResult,
+  IAutoExecutionRrTierSummary,
+  IAutoExecutionSimulationInput,
+  OptimizationObjective,
+  OptimizerScenarioCategory,
+  WalkForwardRobustness,
+} from '@tradevault/shared';
+import {
+  simulateAutoExecutionRules,
+  type SimulationHistoricalTrade,
+} from './auto-execution-engine.js';
+
+export interface OptimizerScenarioDefinition {
+  id: string;
+  name: string;
+  category: OptimizerScenarioCategory;
+  rrMultiple?: number;
+  rrTierLabel?: string;
+  rules: IAutoExecutionSimulationInput;
+}
+
+export interface OptimizerProgressEvent {
+  completed: number;
+  total: number;
+  scenarioName: string;
+  bestSoFarName?: string;
+  bestSoFarTotalR?: number;
+  bestSoFarDeltaR?: number;
+}
+
+const CATEGORY_META: Record<
+  OptimizerScenarioCategory,
+  { label: string; description: string }
+> = {
+  BASELINE: {
+    label: 'Actual Trading Baseline',
+    description: 'Your real historical exits with zero automated intervention (control benchmark).',
+  },
+  PURE_AUTO_BE: {
+    label: 'Pure Auto-Breakeven',
+    description: 'Full 100% position kept for runners while shifting Stop Loss to Entry + cushion at fixed R milestones.',
+  },
+  FIXED_RR_FULL: {
+    label: 'Fixed Full-Exit RR (1:1 → 1:10)',
+    description: 'Strict all-out take-profit targets from 1:1 scalps up to 1:5, 1:7, and 1:10 home runs (with and without BE).',
+  },
+  HIGH_RR_RUNNER: {
+    label: 'High-RR Runners & Scale-Outs (1:3 → 1:10)',
+    description: 'Book partial profits early to fund risk-free runners targeting 1:3, 1:5, 1:7, or 1:10.',
+  },
+  PARTIAL_LADDER: {
+    label: 'Partial Profit Ladders (T1 + T2)',
+    description: 'Systematic 1-stage and 2-stage profit scaling that banks gains along the move while letting a runner ride.',
+  },
+  DYNAMIC_TRAIL: {
+    label: 'Dynamic Step-R Trailing',
+    description: 'Continuous ratcheting Stop Loss locking incremental R profits as price prints new favorable highs/lows.',
+  },
+  GIVEBACK_SHIELD: {
+    label: 'Giveback & Stagnation Shield',
+    description: 'Anti-round-trip drawdown shields that exit on pullbacks from peak R and cut dead flat trades early.',
+  },
+  HYBRID_PRO: {
+    label: 'Hybrid Institutional Suites',
+    description: 'Combined BE + Partial Ladder + Dynamic Trail + Giveback Shield + High-RR runner targets.',
+  },
+};
+
+export function describeRuleConfig(r: IAutoExecutionSimulationInput): string {
+  const parts: string[] = [];
+  if (r.autoBreakevenEnabled && r.autoBreakevenTriggerR) {
+    parts.push(`BE @ ${r.autoBreakevenTriggerR}R`);
+  }
+  const t1Ratio = r.t1ExitRatio ?? 0;
+  if (t1Ratio > 0 && r.t1MultipleR) {
+    const pct = Math.round(t1Ratio * 100);
+    if (pct >= 100) {
+      parts.push(`Full Exit @ 1:${r.t1MultipleR}`);
+    } else {
+      parts.push(`T1 ${pct}% @ ${r.t1MultipleR}R${r.t1MoveSlToBe ? ' (SL→BE)' : ''}`);
+    }
+  }
+  if (r.t2Enabled && (r.t2ExitRatio ?? 0) > 0 && r.t2MultipleR) {
+    parts.push(`T2 ${Math.round((r.t2ExitRatio ?? 0) * 100)}% @ ${r.t2MultipleR}R`);
+  }
+  if (r.finalTargetEnabled && r.finalTargetR) {
+    const rem = Math.max(0, Math.round((1 - t1Ratio - (r.t2Enabled ? (r.t2ExitRatio ?? 0) : 0)) * 100));
+    parts.push(`Target ${rem === 100 ? '100%' : `Runner ${rem}%`} @ 1:${r.finalTargetR}`);
+  }
+  if (r.dynamicTrailingEnabled && r.dynamicTriggerR) {
+    parts.push(`Trail ${r.dynamicStepR ?? 0.5}R step @ ${r.dynamicTriggerR}R`);
+  }
+  if (r.givebackAutoExitEnabled && r.givebackMinPeakR) {
+    parts.push(`Giveback ${r.givebackMaxPercent ?? 35}% off ${r.givebackMinPeakR}R+`);
+  }
+  if (r.stagnationAutoExitEnabled && r.stagnationMinutes) {
+    parts.push(`Stag ${r.stagnationMinutes}m (±${r.stagnationMaxMoveR ?? 0.3}R)`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'No Automation (Actual Exits)';
+}
+
+/**
+ * Generates the exhaustive multi-scenario catalog covering all 8 scenario families
+ * and every RR tier from 1:1 through 1:5, 1:7, and 1:10.
+ */
+export function buildOptimizerScenarioCatalog(
+  baseInput: IAutoExecutionOptimizerInput
+): OptimizerScenarioDefinition[] {
+  const slippageRPerFill = baseInput.slippageRPerFill ?? 0.02;
+  const onlyCandleReplayed = Boolean(baseInput.onlyCandleReplayed);
+  const allowPostExitCandles = baseInput.allowPostExitCandles !== false;
+  const includeHighRr = baseInput.includeHighRrScenarios !== false;
+
+  const common = {
+    slippageRPerFill,
+    onlyCandleReplayed,
+    allowPostExitCandles,
+    beCushionTicks: 2,
+    t1ExitRatio: 0,
+    t1MoveSlToBe: false,
+    t2Enabled: false,
+    finalTargetEnabled: false,
+    autoBreakevenEnabled: false,
+    dynamicTrailingEnabled: false,
+    givebackAutoExitEnabled: false,
+    stagnationAutoExitEnabled: false,
+  };
+
+  const scenarios: OptimizerScenarioDefinition[] = [];
+  let seq = 1;
+  const push = (
+    name: string,
+    category: OptimizerScenarioCategory,
+    patch: Partial<IAutoExecutionSimulationInput>,
+    rrMultiple?: number
+  ) => {
+    scenarios.push({
+      id: `scn_${seq++}`,
+      name,
+      category,
+      rrMultiple,
+      rrTierLabel: rrMultiple ? `1:${rrMultiple}` : undefined,
+      rules: { ...common, ...patch },
+    });
+  };
+
+  // 1. BASELINE (Actual trading with zero rules)
+  push('Actual Exits (Baseline)', 'BASELINE', { allowPostExitCandles: false });
+
+  // 2. PURE AUTO-BE (6 triggers × 2 cushions = 12 scenarios)
+  for (const beR of [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]) {
+    push(`Pure Auto-BE @ ${beR}R (Zero Cushion)`, 'PURE_AUTO_BE', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: beR,
+      beCushionTicks: 0,
+    });
+    push(`Pure Auto-BE @ ${beR}R (+2 Ticks)`, 'PURE_AUTO_BE', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: beR,
+      beCushionTicks: 2,
+    });
+  }
+
+  // 3. FIXED FULL-EXIT RR TARGETS (1:1 through 1:10 — Pure AND with BE protection!)
+  const rrTargets = includeHighRr
+    ? [1, 1.5, 2, 2.5, 3, 4, 5, 7, 10]
+    : [1, 1.5, 2, 2.5, 3];
+
+  for (const rr of rrTargets) {
+    // Pure Fixed Target (no BE — hold strictly to -1R SL or 1:RR Target)
+    push(
+      `Fixed 1:${rr} Full Target (No BE)`,
+      'FIXED_RR_FULL',
+      {
+        finalTargetEnabled: true,
+        finalTargetR: rr,
+      },
+      rr
+    );
+
+    // Fixed Target + Auto-BE at logical triggers below the target
+    const beChoices =
+      rr <= 1.5
+        ? [0.75]
+        : rr <= 2.5
+          ? [0.75, 1.0]
+          : rr <= 4
+            ? [1.0, 1.5]
+            : [1.0, 1.5, 2.0];
+
+    for (const beR of beChoices) {
+      if (beR < rr) {
+        push(
+          `Fixed 1:${rr} Full Target + BE @ ${beR}R`,
+          'FIXED_RR_FULL',
+          {
+            autoBreakevenEnabled: true,
+            autoBreakevenTriggerR: beR,
+            finalTargetEnabled: true,
+            finalTargetR: rr,
+          },
+          rr
+        );
+      }
+    }
+  }
+
+  // 4. HIGH-RR RUNNERS & SCALE-OUTS (1:3, 1:4, 1:5, 1:7, 1:10 — Every major runner structure!)
+  if (includeHighRr) {
+    const highRrTiers = [3, 4, 5, 7, 10];
+    for (const rr of highRrTiers) {
+      // 1-Stage Partial + High-RR Runner
+      push(
+        `Scale 50% @ 1.0R (BE) + 50% Runner @ 1:${rr}`,
+        'HIGH_RR_RUNNER',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.0,
+          t1MultipleR: 1.0,
+          t1ExitRatio: 0.5,
+          t1MoveSlToBe: true,
+          finalTargetEnabled: true,
+          finalTargetR: rr,
+        },
+        rr
+      );
+      push(
+        `Scale 33% @ 1.5R (BE) + 67% Runner @ 1:${rr}`,
+        'HIGH_RR_RUNNER',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.5,
+          t1MultipleR: 1.5,
+          t1ExitRatio: 0.33,
+          t1MoveSlToBe: true,
+          finalTargetEnabled: true,
+          finalTargetR: rr,
+        },
+        rr
+      );
+      push(
+        `Scale 25% @ 1.5R (BE) + 75% Sniper @ 1:${rr}`,
+        'HIGH_RR_RUNNER',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.5,
+          t1MultipleR: 1.5,
+          t1ExitRatio: 0.25,
+          t1MoveSlToBe: true,
+          finalTargetEnabled: true,
+          finalTargetR: rr,
+        },
+        rr
+      );
+      push(
+        `Scale 50% @ 2.0R (BE) + 50% Runner @ 1:${rr}`,
+        'HIGH_RR_RUNNER',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.25,
+          t1MultipleR: 2.0,
+          t1ExitRatio: 0.5,
+          t1MoveSlToBe: true,
+          finalTargetEnabled: true,
+          finalTargetR: rr,
+        },
+        rr
+      );
+
+      // 2-Stage High-RR Ladder (T1 + T2 + Final 1:5 / 1:7 / 1:10 Runner)
+      if (rr >= 5) {
+        const t2Lvl = rr >= 10 ? 4.0 : rr >= 7 ? 3.0 : 2.5;
+        push(
+          `3-Stage Ladder: 33% @ 1.5R + 33% @ ${t2Lvl}R + 34% @ 1:${rr}`,
+          'HIGH_RR_RUNNER',
+          {
+            autoBreakevenEnabled: true,
+            autoBreakevenTriggerR: 1.0,
+            t1MultipleR: 1.5,
+            t1ExitRatio: 0.33,
+            t1MoveSlToBe: true,
+            t2Enabled: true,
+            t2MultipleR: t2Lvl,
+            t2ExitRatio: 0.33,
+            finalTargetEnabled: true,
+            finalTargetR: rr,
+          },
+          rr
+        );
+        push(
+          `Home-Run Sniper: 25% @ 2R + 25% @ ${rr >= 10 ? 5 : 3}R + 50% @ 1:${rr}`,
+          'HIGH_RR_RUNNER',
+          {
+            autoBreakevenEnabled: true,
+            autoBreakevenTriggerR: 1.5,
+            t1MultipleR: 2.0,
+            t1ExitRatio: 0.25,
+            t1MoveSlToBe: true,
+            t2Enabled: true,
+            t2MultipleR: rr >= 10 ? 5.0 : 3.0,
+            t2ExitRatio: 0.25,
+            finalTargetEnabled: true,
+            finalTargetR: rr,
+          },
+          rr
+        );
+        push(
+          `Loose Trail Runner (1R Step @ 2R) capped @ 1:${rr}`,
+          'HIGH_RR_RUNNER',
+          {
+            autoBreakevenEnabled: true,
+            autoBreakevenTriggerR: 1.25,
+            t1MultipleR: 1.5,
+            t1ExitRatio: 0.25,
+            t1MoveSlToBe: true,
+            dynamicTrailingEnabled: true,
+            dynamicTriggerR: 2.0,
+            dynamicTrailType: 'STEP_R',
+            dynamicStepR: 1.0,
+            finalTargetEnabled: true,
+            finalTargetR: rr,
+          },
+          rr
+        );
+      }
+    }
+  }
+
+  // 5. PARTIAL PROFIT LADDERS (1-Stage & 2-Stage T1/T2 — Open Runner)
+  const t1Combos: Array<{ r: number; ratio: number; be: boolean }> = [
+    { r: 0.8, ratio: 0.5, be: true },
+    { r: 1.0, ratio: 0.33, be: true },
+    { r: 1.0, ratio: 0.5, be: true },
+    { r: 1.0, ratio: 0.5, be: false },
+    { r: 1.0, ratio: 0.6, be: true },
+    { r: 1.0, ratio: 0.75, be: true },
+    { r: 1.25, ratio: 0.5, be: true },
+    { r: 1.5, ratio: 0.33, be: true },
+    { r: 1.5, ratio: 0.5, be: true },
+    { r: 1.5, ratio: 0.65, be: true },
+    { r: 2.0, ratio: 0.5, be: true },
+    { r: 2.0, ratio: 0.7, be: true },
+  ];
+  for (const c of t1Combos) {
+    push(
+      `T1 ${Math.round(c.ratio * 100)}% @ ${c.r}R${c.be ? ' + SL→BE' : ' (No BE)'}`,
+      'PARTIAL_LADDER',
+      {
+        t1MultipleR: c.r,
+        t1ExitRatio: c.ratio,
+        t1MoveSlToBe: c.be,
+      }
+    );
+  }
+
+  const twoStageCombos: Array<{ t1R: number; t1Pct: number; t2R: number; t2Pct: number }> = [
+    { t1R: 1.0, t1Pct: 0.5, t2R: 2.0, t2Pct: 0.25 },
+    { t1R: 1.0, t1Pct: 0.5, t2R: 2.0, t2Pct: 0.5 },
+    { t1R: 1.0, t1Pct: 0.4, t2R: 2.0, t2Pct: 0.3 },
+    { t1R: 1.0, t1Pct: 0.6, t2R: 1.8, t2Pct: 0.25 },
+    { t1R: 1.0, t1Pct: 0.33, t2R: 2.0, t2Pct: 0.33 },
+    { t1R: 1.2, t1Pct: 0.5, t2R: 2.5, t2Pct: 0.25 },
+    { t1R: 1.5, t1Pct: 0.5, t2R: 3.0, t2Pct: 0.25 },
+    { t1R: 1.5, t1Pct: 0.4, t2R: 3.0, t2Pct: 0.4 },
+    { t1R: 1.5, t1Pct: 0.33, t2R: 3.0, t2Pct: 0.33 },
+    { t1R: 2.0, t1Pct: 0.5, t2R: 4.0, t2Pct: 0.25 },
+  ];
+  for (const c of twoStageCombos) {
+    push(
+      `Ladder ${Math.round(c.t1Pct * 100)}% @ ${c.t1R}R + ${Math.round(c.t2Pct * 100)}% @ ${c.t2R}R`,
+      'PARTIAL_LADDER',
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: c.t1R,
+        t1MultipleR: c.t1R,
+        t1ExitRatio: c.t1Pct,
+        t1MoveSlToBe: true,
+        t2Enabled: true,
+        t2MultipleR: c.t2R,
+        t2ExitRatio: c.t2Pct,
+      }
+    );
+  }
+
+  // 6. DYNAMIC STEP-R TRAILING (Pure Trail & Partial + Trail)
+  const trailGrid: Array<{ trig: number; step: number; be: number }> = [
+    { trig: 1.0, step: 0.25, be: 0.75 },
+    { trig: 1.0, step: 0.5, be: 0.8 },
+    { trig: 1.25, step: 0.5, be: 1.0 },
+    { trig: 1.5, step: 0.5, be: 1.0 },
+    { trig: 1.5, step: 0.75, be: 1.0 },
+    { trig: 2.0, step: 0.5, be: 1.0 },
+    { trig: 2.0, step: 0.75, be: 1.25 },
+    { trig: 2.0, step: 1.0, be: 1.25 },
+    { trig: 2.5, step: 1.0, be: 1.5 },
+    { trig: 3.0, step: 1.0, be: 1.5 },
+    { trig: 3.0, step: 1.5, be: 2.0 },
+  ];
+  for (const tg of trailGrid) {
+    push(
+      `Pure Step Trail (${tg.step}R Step @ ${tg.trig}R, BE ${tg.be}R)`,
+      'DYNAMIC_TRAIL',
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: tg.be,
+        dynamicTrailingEnabled: true,
+        dynamicTriggerR: tg.trig,
+        dynamicTrailType: 'STEP_R',
+        dynamicStepR: tg.step,
+      }
+    );
+    push(
+      `50% T1 @ 1R + Step Trail (${tg.step}R @ ${tg.trig}R)`,
+      'DYNAMIC_TRAIL',
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: 1.0,
+        t1MultipleR: 1.0,
+        t1ExitRatio: 0.5,
+        t1MoveSlToBe: true,
+        dynamicTrailingEnabled: true,
+        dynamicTriggerR: tg.trig,
+        dynamicTrailType: 'STEP_R',
+        dynamicStepR: tg.step,
+      }
+    );
+  }
+
+  // 7. GIVEBACK SHIELD & STAGNATION PROTECTION
+  const gbGrid: Array<{ peak: number; maxPct: number; be: number; t1Ratio: number }> = [
+    { peak: 1.0, maxPct: 25, be: 0.75, t1Ratio: 0 },
+    { peak: 1.0, maxPct: 35, be: 0.8, t1Ratio: 0 },
+    { peak: 1.25, maxPct: 25, be: 0.9, t1Ratio: 0.5 },
+    { peak: 1.5, maxPct: 20, be: 1.0, t1Ratio: 0 },
+    { peak: 1.5, maxPct: 30, be: 1.0, t1Ratio: 0 },
+    { peak: 1.5, maxPct: 35, be: 1.0, t1Ratio: 0.5 },
+    { peak: 2.0, maxPct: 25, be: 1.0, t1Ratio: 0 },
+    { peak: 2.0, maxPct: 35, be: 1.0, t1Ratio: 0.33 },
+    { peak: 2.5, maxPct: 30, be: 1.25, t1Ratio: 0 },
+    { peak: 3.0, maxPct: 35, be: 1.5, t1Ratio: 0 },
+  ];
+  for (const gb of gbGrid) {
+    push(
+      `Giveback ${gb.maxPct}% off ${gb.peak}R+${gb.t1Ratio > 0 ? ` (+${Math.round(gb.t1Ratio * 100)}% T1)` : ''}`,
+      'GIVEBACK_SHIELD',
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: gb.be,
+        t1MultipleR: 1.0,
+        t1ExitRatio: gb.t1Ratio,
+        t1MoveSlToBe: gb.t1Ratio > 0,
+        givebackAutoExitEnabled: true,
+        givebackMinPeakR: gb.peak,
+        givebackMaxPercent: gb.maxPct,
+      }
+    );
+  }
+
+  // Stagnation Time-Stop variants
+  for (const mins of [30, 45, 60]) {
+    push(
+      `Anti-Giveback + ${mins}m Stagnation Time-Stop`,
+      'GIVEBACK_SHIELD',
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: 0.9,
+        t1MultipleR: 1.0,
+        t1ExitRatio: 0.5,
+        t1MoveSlToBe: true,
+        givebackAutoExitEnabled: true,
+        givebackMinPeakR: 1.4,
+        givebackMaxPercent: 30,
+        stagnationAutoExitEnabled: true,
+        stagnationMinutes: mins,
+        stagnationMaxMoveR: 0.25,
+      }
+    );
+  }
+
+  // 8. HYBRID INSTITUTIONAL PRO SUITES
+  push('Balanced Pro 50/25/25 + 0.5R Trail + 35% Giveback', 'HYBRID_PRO', {
+    autoBreakevenEnabled: true,
+    autoBreakevenTriggerR: 1.0,
+    t1MultipleR: 1.0,
+    t1ExitRatio: 0.5,
+    t1MoveSlToBe: true,
+    t2Enabled: true,
+    t2MultipleR: 2.0,
+    t2ExitRatio: 0.25,
+    dynamicTrailingEnabled: true,
+    dynamicTriggerR: 1.5,
+    dynamicTrailType: 'STEP_R',
+    dynamicStepR: 0.5,
+    givebackAutoExitEnabled: true,
+    givebackMinPeakR: 1.5,
+    givebackMaxPercent: 35,
+  });
+
+  push('Prop Firm Shield (0.9R BE + 50/30 + 0.4R Trail + 30% GB)', 'HYBRID_PRO', {
+    autoBreakevenEnabled: true,
+    autoBreakevenTriggerR: 0.9,
+    t1MultipleR: 1.0,
+    t1ExitRatio: 0.5,
+    t1MoveSlToBe: true,
+    t2Enabled: true,
+    t2MultipleR: 1.8,
+    t2ExitRatio: 0.3,
+    dynamicTrailingEnabled: true,
+    dynamicTriggerR: 1.4,
+    dynamicTrailType: 'STEP_R',
+    dynamicStepR: 0.4,
+    givebackAutoExitEnabled: true,
+    givebackMinPeakR: 1.3,
+    givebackMaxPercent: 30,
+    stagnationAutoExitEnabled: true,
+    stagnationMinutes: 45,
+    stagnationMaxMoveR: 0.25,
+  });
+
+  push('Intraday Scalper Lock (0.75R BE + 60% @ 1R + 25% GB + 1:2 Cap)', 'HYBRID_PRO', {
+    autoBreakevenEnabled: true,
+    autoBreakevenTriggerR: 0.75,
+    t1MultipleR: 1.0,
+    t1ExitRatio: 0.6,
+    t1MoveSlToBe: true,
+    finalTargetEnabled: true,
+    finalTargetR: 2.0,
+    givebackAutoExitEnabled: true,
+    givebackMinPeakR: 1.2,
+    givebackMaxPercent: 25,
+  }, 2);
+
+  push('Momentum Compounder (1R BE + 40% @ 1.5R + 0.5R Trail + 1:3 Cap)', 'HYBRID_PRO', {
+    autoBreakevenEnabled: true,
+    autoBreakevenTriggerR: 1.0,
+    t1MultipleR: 1.5,
+    t1ExitRatio: 0.4,
+    t1MoveSlToBe: true,
+    dynamicTrailingEnabled: true,
+    dynamicTriggerR: 2.0,
+    dynamicTrailType: 'STEP_R',
+    dynamicStepR: 0.5,
+    givebackAutoExitEnabled: true,
+    givebackMinPeakR: 2.0,
+    givebackMaxPercent: 35,
+    finalTargetEnabled: true,
+    finalTargetR: 3.0,
+  }, 3);
+
+  if (includeHighRr) {
+    push('Asymmetric 1:5 Pro (1.2R BE + 30% @ 1.5R + 0.75R Trail + 1:5 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.2,
+      t1MultipleR: 1.5,
+      t1ExitRatio: 0.3,
+      t1MoveSlToBe: true,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 2.25,
+      dynamicTrailType: 'STEP_R',
+      dynamicStepR: 0.75,
+      givebackAutoExitEnabled: true,
+      givebackMinPeakR: 2.5,
+      givebackMaxPercent: 38,
+      finalTargetEnabled: true,
+      finalTargetR: 5.0,
+    }, 5);
+
+    push('Institutional 1:7 Trend Suite (1.5R BE + 25% @ 2R + 1R Trail + 1:7 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.5,
+      t1MultipleR: 2.0,
+      t1ExitRatio: 0.25,
+      t1MoveSlToBe: true,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 3.0,
+      dynamicTrailType: 'STEP_R',
+      dynamicStepR: 1.0,
+      givebackAutoExitEnabled: true,
+      givebackMinPeakR: 3.0,
+      givebackMaxPercent: 40,
+      finalTargetEnabled: true,
+      finalTargetR: 7.0,
+    }, 7);
+
+    push('Home-Run 1:10 Whale Suite (1.5R BE + 20% @ 2R + 20% @ 5R + 1.5R Trail + 1:10 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.5,
+      t1MultipleR: 2.0,
+      t1ExitRatio: 0.2,
+      t1MoveSlToBe: true,
+      t2Enabled: true,
+      t2MultipleR: 5.0,
+      t2ExitRatio: 0.2,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 3.5,
+      dynamicTrailType: 'STEP_R',
+      dynamicStepR: 1.5,
+      finalTargetEnabled: true,
+      finalTargetR: 10.0,
+    }, 10);
+  }
+
+  return scenarios;
+}
+
+function computeCandidateScores(
+  c: {
+    simulatedTotalR: number;
+    actualTotalR: number;
+    deltaR: number;
+    simulatedWinRate: number;
+    simulatedProfitFactor: number;
+    simulatedMaxDrawdownR: number;
+    givebacksRescuedCount: number;
+    choppyBeStopOutsCount: number;
+    robustness: WalkForwardRobustness;
+  },
+  objective: OptimizationObjective
+): { calmarRatio: number; edgeScore: number; objectiveScore: number } {
+  const denomDd = Math.max(1.0, c.simulatedMaxDrawdownR);
+  const calmar = Number((c.simulatedTotalR / denomDd).toFixed(2));
+  const cappedPf = Math.min(6, Math.max(0, c.simulatedProfitFactor));
+
+  const robustnessMult =
+    c.robustness === 'ROBUST_EDGE'
+      ? 1.18
+      : c.robustness === 'MODERATE'
+        ? 1.0
+        : c.robustness === 'OVERFIT_RISK'
+          ? 0.72
+          : 0.92;
+
+  // Composite 0-100 Edge Score
+  let rawEdge = 45;
+  rawEdge += Math.max(-25, Math.min(25, c.deltaR * 2.5));
+  rawEdge += Math.max(-15, Math.min(20, calmar * 4));
+  rawEdge += Math.min(12, Math.max(0, (cappedPf - 1) * 4));
+  rawEdge += Math.max(-8, Math.min(8, (c.simulatedWinRate - 45) * 0.2));
+  if (c.robustness === 'ROBUST_EDGE') rawEdge += 8;
+  if (c.robustness === 'OVERFIT_RISK') rawEdge -= 14;
+  const edgeScore = Math.max(0, Math.min(100, Math.round(rawEdge)));
+
+  let objectiveScore = 0;
+  if (objective === 'MAX_PROFIT') {
+    objectiveScore = c.simulatedTotalR * 100 + c.deltaR * 20 - c.simulatedMaxDrawdownR * 2;
+  } else if (objective === 'PROP_SAFE') {
+    objectiveScore =
+      (c.simulatedTotalR * 35 +
+        c.deltaR * 30 +
+        calmar * 18 +
+        c.givebacksRescuedCount * 4 +
+        c.simulatedWinRate * 0.4 -
+        c.simulatedMaxDrawdownR * 18 -
+        c.choppyBeStopOutsCount * 2) *
+      robustnessMult;
+  } else {
+    // BEST_EDGE (Risk-Adjusted + Walk-Forward Robust)
+    objectiveScore =
+      (c.simulatedTotalR * 45 +
+        c.deltaR * 35 +
+        calmar * 22 +
+        cappedPf * 8 +
+        c.simulatedWinRate * 0.25 -
+        c.simulatedMaxDrawdownR * 8 -
+        c.choppyBeStopOutsCount * 1.5) *
+      robustnessMult;
+  }
+
+  return {
+    calmarRatio: calmar,
+    edgeScore,
+    objectiveScore: Number(objectiveScore.toFixed(2)),
+  };
+}
+
+function evaluateSingleScenario(
+  scn: OptimizerScenarioDefinition,
+  chronologicalTrades: SimulationHistoricalTrade[],
+  inSampleTrades: SimulationHistoricalTrade[],
+  outOfSampleTrades: SimulationHistoricalTrade[],
+  canWalkForward: boolean,
+  objective: OptimizationObjective
+): {
+  candidate: IAutoExecutionOptimizerCandidate;
+  tradesEvaluated: number;
+  candleReplayedCount: number;
+  mfeEstimatedCount: number;
+  candleCoveragePercent: number;
+  totalCandlesScanned: number;
+} {
+  const sim = simulateAutoExecutionRules(chronologicalTrades, scn.rules);
+
+  let robustness: WalkForwardRobustness = 'SMALL_SAMPLE';
+  let inSampleDeltaR: number | undefined;
+  let outOfSampleDeltaR: number | undefined;
+  let inSampleSimR: number | undefined;
+  let outOfSampleSimR: number | undefined;
+
+  if (canWalkForward && sim.tradesEvaluated >= 8) {
+    if (scn.category === 'BASELINE') {
+      robustness = 'MODERATE';
+      inSampleDeltaR = 0;
+      outOfSampleDeltaR = 0;
+    } else {
+      const isRes = simulateAutoExecutionRules(inSampleTrades, scn.rules);
+      const oosRes = simulateAutoExecutionRules(outOfSampleTrades, scn.rules);
+      inSampleDeltaR = isRes.deltaR;
+      outOfSampleDeltaR = oosRes.deltaR;
+      inSampleSimR = isRes.simulatedTotalR;
+      outOfSampleSimR = oosRes.simulatedTotalR;
+
+      if (isRes.deltaR >= 0 && oosRes.deltaR > 0) {
+        robustness = 'ROBUST_EDGE';
+      } else if (isRes.simulatedTotalR > 0 && oosRes.simulatedTotalR > 0 && oosRes.deltaR >= -0.25) {
+        robustness = 'ROBUST_EDGE';
+      } else if (sim.deltaR > 0 && oosRes.deltaR >= -0.5) {
+        robustness = 'MODERATE';
+      } else if (isRes.deltaR > 0.5 && oosRes.deltaR < -0.5) {
+        robustness = 'OVERFIT_RISK';
+      } else {
+        robustness = sim.simulatedTotalR > 0 ? 'MODERATE' : 'OVERFIT_RISK';
+      }
+    }
+  }
+
+  const { calmarRatio, edgeScore, objectiveScore } = computeCandidateScores(
+    {
+      simulatedTotalR: sim.simulatedTotalR,
+      actualTotalR: sim.actualTotalR,
+      deltaR: sim.deltaR,
+      simulatedWinRate: sim.simulatedWinRate,
+      simulatedProfitFactor: sim.simulatedProfitFactor,
+      simulatedMaxDrawdownR: sim.simulatedMaxDrawdownR,
+      givebacksRescuedCount: sim.givebacksRescuedCount,
+      choppyBeStopOutsCount: sim.choppyBeStopOutsCount,
+      robustness,
+    },
+    objective
+  );
+
+  const candidate: IAutoExecutionOptimizerCandidate = {
+    id: scn.id,
+    rank: 0,
+    name: scn.name,
+    category: scn.category,
+    categoryLabel: CATEGORY_META[scn.category].label,
+    rrTierLabel: scn.rrTierLabel,
+    ruleSummary: describeRuleConfig(scn.rules),
+    rules: scn.rules,
+    simulatedTotalR: sim.simulatedTotalR,
+    actualTotalR: sim.actualTotalR,
+    deltaR: sim.deltaR,
+    simulatedWinRate: sim.simulatedWinRate,
+    actualWinRate: sim.actualWinRate,
+    simulatedProfitFactor: sim.simulatedProfitFactor,
+    actualProfitFactor: sim.actualProfitFactor,
+    simulatedMaxDrawdownR: sim.simulatedMaxDrawdownR,
+    actualMaxDrawdownR: sim.actualMaxDrawdownR,
+    calmarRatio,
+    givebacksRescuedCount: sim.givebacksRescuedCount,
+    choppyBeStopOutsCount: sim.choppyBeStopOutsCount,
+    tradesImproved: sim.tradesImproved,
+    tradesHurt: sim.tradesHurt,
+    totalFrictionR: sim.totalFrictionR,
+    byCurrency: sim.byCurrency,
+    edgeScore,
+    objectiveScore,
+    robustness,
+    inSampleDeltaR,
+    outOfSampleDeltaR,
+    inSampleSimR,
+    outOfSampleSimR,
+    beatsActual: sim.deltaR > 0.02,
+  };
+
+  return {
+    candidate,
+    tradesEvaluated: sim.tradesEvaluated,
+    candleReplayedCount: sim.candleReplayedCount,
+    mfeEstimatedCount: sim.mfeEstimatedCount,
+    candleCoveragePercent: sim.candleCoveragePercent,
+    totalCandlesScanned: sim.totalCandlesScanned,
+  };
+}
+
+function finalizeOptimizerResult(
+  catalog: OptimizerScenarioDefinition[],
+  candidates: IAutoExecutionOptimizerCandidate[],
+  meta: {
+    objective: OptimizationObjective;
+    tradesEvaluated: number;
+    candleReplayedCount: number;
+    mfeEstimatedCount: number;
+    candleCoveragePercent: number;
+    totalCandlesScanned: number;
+    allowPostExitCandles: boolean;
+  }
+): IAutoExecutionOptimizerResult {
+  const actualBaseline = candidates.find((c) => c.category === 'BASELINE') || candidates[0];
+  const nonBaseline = candidates.filter((c) => c.category !== 'BASELINE');
+
+  const ranked = [...nonBaseline].sort((a, b) => {
+    if (b.objectiveScore !== a.objectiveScore) return b.objectiveScore - a.objectiveScore;
+    if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
+    return a.simulatedMaxDrawdownR - b.simulatedMaxDrawdownR;
+  });
+  ranked.forEach((c, idx) => {
+    c.rank = idx + 1;
+  });
+  actualBaseline.rank = ranked.length + 1;
+
+  const maxProfitScenario =
+    [...nonBaseline].sort((a, b) => {
+      if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
+      return a.simulatedMaxDrawdownR - b.simulatedMaxDrawdownR;
+    })[0] || actualBaseline;
+
+  const bestEdgeScenario =
+    [...nonBaseline].sort((a, b) => {
+      const sA = computeCandidateScores(a, 'BEST_EDGE').objectiveScore;
+      const sB = computeCandidateScores(b, 'BEST_EDGE').objectiveScore;
+      return sB - sA;
+    })[0] || actualBaseline;
+
+  const highRrCandidates = nonBaseline.filter(
+    (c) =>
+      c.category === 'HIGH_RR_RUNNER' ||
+      (c.rrTierLabel && ['1:3', '1:4', '1:5', '1:7', '1:10'].includes(c.rrTierLabel))
+  );
+  const bestHighRrScenario =
+    highRrCandidates.length > 0
+      ? [...highRrCandidates].sort((a, b) => {
+          if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
+          return b.edgeScore - a.edgeScore;
+        })[0]
+      : null;
+
+  const bestPropSafeScenario =
+    [...nonBaseline].sort((a, b) => {
+      const sA = computeCandidateScores(a, 'PROP_SAFE').objectiveScore;
+      const sB = computeCandidateScores(b, 'PROP_SAFE').objectiveScore;
+      return sB - sA;
+    })[0] || actualBaseline;
+
+  const categoryOrder: OptimizerScenarioCategory[] = [
+    'FIXED_RR_FULL',
+    'HIGH_RR_RUNNER',
+    'HYBRID_PRO',
+    'PARTIAL_LADDER',
+    'DYNAMIC_TRAIL',
+    'GIVEBACK_SHIELD',
+    'PURE_AUTO_BE',
+    'BASELINE',
+  ];
+
+  const categoryBest: IAutoExecutionCategoryBest[] = categoryOrder
+    .map((cat) => {
+      const group = candidates.filter((c) => c.category === cat);
+      if (group.length === 0) return null;
+      const sortedGroup = [...group].sort((a, b) => {
+        if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
+        return b.objectiveScore - a.objectiveScore;
+      });
+      return {
+        category: cat,
+        categoryLabel: CATEGORY_META[cat].label,
+        description: CATEGORY_META[cat].description,
+        scenariosTested: group.length,
+        profitableCount: group.filter((g) => g.simulatedTotalR > 0).length,
+        bestScenario: sortedGroup[0],
+      };
+    })
+    .filter((x): x is IAutoExecutionCategoryBest => x !== null);
+
+  const rrTierBuckets = new Map<number, IAutoExecutionOptimizerCandidate[]>();
+  for (let i = 0; i < catalog.length; i++) {
+    const rr = catalog[i].rrMultiple;
+    if (!rr) continue;
+    const cand = candidates[i];
+    const arr = rrTierBuckets.get(rr) || [];
+    arr.push(cand);
+    rrTierBuckets.set(rr, arr);
+  }
+
+  const rrTierMatrix: IAutoExecutionRrTierSummary[] = Array.from(rrTierBuckets.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([rrMultiple, list]) => {
+      const best = [...list].sort((a, b) => {
+        if (b.simulatedTotalR !== a.simulatedTotalR) return b.simulatedTotalR - a.simulatedTotalR;
+        return b.edgeScore - a.edgeScore;
+      })[0];
+      return {
+        rrMultiple,
+        rrLabel: `1:${rrMultiple}`,
+        scenariosTestedInTier: list.length,
+        bestScenario: best,
+      };
+    });
+
+  const warnings: string[] = [];
+  if (meta.tradesEvaluated < 15) {
+    warnings.push(
+      `Small sample size (${meta.tradesEvaluated} evaluated trades). Treat top settings as directional guidance until you reach 25+ trades.`
+    );
+  }
+  if (meta.candleCoveragePercent < 60 && meta.tradesEvaluated > 0) {
+    warnings.push(
+      `Only ${meta.candleCoveragePercent}% of trades have stored 1m/5m OHLC candles; remaining trades used MFE peak estimates. Enable "Exact Candles Only" for strict bar-by-bar verification.`
+    );
+  }
+  if (meta.allowPostExitCandles) {
+    warnings.push(
+      'High-RR Post-Exit Continuation is ON: for trades with stored candles past your manual exit, the engine checks original -1R SL first and tests whether holding would have hit 1:5 / 1:10.'
+    );
+  }
+
+  return {
+    objective: meta.objective,
+    tradesEvaluated: meta.tradesEvaluated,
+    candleReplayedCount: meta.candleReplayedCount,
+    mfeEstimatedCount: meta.mfeEstimatedCount,
+    candleCoveragePercent: meta.candleCoveragePercent,
+    totalCandlesScanned: meta.totalCandlesScanned,
+    allowPostExitCandles: meta.allowPostExitCandles,
+    totalScenariosTested: nonBaseline.length,
+    profitableScenariosCount: nonBaseline.filter((c) => c.simulatedTotalR > 0).length,
+    beatingActualCount: nonBaseline.filter((c) => c.beatsActual).length,
+    robustEdgeCount: nonBaseline.filter((c) => c.robustness === 'ROBUST_EDGE').length,
+    actualBaseline,
+    maxProfitScenario,
+    bestEdgeScenario,
+    bestHighRrScenario,
+    bestPropSafeScenario,
+    categoryBest,
+    rrTierMatrix,
+    topScenarios: ranked.slice(0, 30),
+    allScenarios: ranked,
+    warnings,
+  };
+}
+
+/**
+ * Synchronous Exhaustive Multi-Scenario Auto-Optimizer (ideal for deterministic unit tests & fast runs).
+ */
+export function optimizeAutoExecutionRules(
+  trades: SimulationHistoricalTrade[],
+  input: IAutoExecutionOptimizerInput = {},
+  onProgress?: (ev: OptimizerProgressEvent) => void
+): IAutoExecutionOptimizerResult {
+  const objective: OptimizationObjective = input.objective || 'BEST_EDGE';
+  const allowPostExitCandles = input.allowPostExitCandles !== false;
+  const chronologicalTrades = [...trades].sort(
+    (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
+  );
+  const splitIdx = Math.max(1, Math.floor(chronologicalTrades.length * 0.7));
+  const canWalkForward = chronologicalTrades.length >= 8;
+  const inSampleTrades = canWalkForward ? chronologicalTrades.slice(0, splitIdx) : [];
+  const outOfSampleTrades = canWalkForward ? chronologicalTrades.slice(splitIdx) : [];
+
+  const catalog = buildOptimizerScenarioCatalog(input);
+  const candidates: IAutoExecutionOptimizerCandidate[] = [];
+  let tradesEvaluated = 0;
+  let candleReplayedCount = 0;
+  let mfeEstimatedCount = 0;
+  let candleCoveragePercent = 0;
+  let totalCandlesScanned = 0;
+  let runningBestTotalR = -Infinity;
+  let runningBestDeltaR = -Infinity;
+  let runningBestName = '';
+
+  for (let i = 0; i < catalog.length; i++) {
+    const scn = catalog[i];
+    const evalRes = evaluateSingleScenario(
+      scn,
+      chronologicalTrades,
+      inSampleTrades,
+      outOfSampleTrades,
+      canWalkForward,
+      objective
+    );
+    if (i === 0) {
+      tradesEvaluated = evalRes.tradesEvaluated;
+      candleReplayedCount = evalRes.candleReplayedCount;
+      mfeEstimatedCount = evalRes.mfeEstimatedCount;
+      candleCoveragePercent = evalRes.candleCoveragePercent;
+      totalCandlesScanned = evalRes.totalCandlesScanned;
+    } else if (evalRes.totalCandlesScanned > totalCandlesScanned) {
+      totalCandlesScanned = evalRes.totalCandlesScanned;
+    }
+    candidates.push(evalRes.candidate);
+
+    if (scn.category !== 'BASELINE' && evalRes.candidate.simulatedTotalR > runningBestTotalR) {
+      runningBestTotalR = evalRes.candidate.simulatedTotalR;
+      runningBestDeltaR = evalRes.candidate.deltaR;
+      runningBestName = scn.name;
+    }
+
+    onProgress?.({
+      completed: i + 1,
+      total: catalog.length,
+      scenarioName: scn.name,
+      bestSoFarName: runningBestName || scn.name,
+      bestSoFarTotalR: Number.isFinite(runningBestTotalR) ? runningBestTotalR : evalRes.candidate.simulatedTotalR,
+      bestSoFarDeltaR: Number.isFinite(runningBestDeltaR) ? runningBestDeltaR : evalRes.candidate.deltaR,
+    });
+  }
+
+  return finalizeOptimizerResult(catalog, candidates, {
+    objective,
+    tradesEvaluated,
+    candleReplayedCount,
+    mfeEstimatedCount,
+    candleCoveragePercent,
+    totalCandlesScanned,
+    allowPostExitCandles,
+  });
+}
+
+/**
+ * Event-loop friendly async Auto-Optimizer that yields every 6 scenarios so live HTTP polling
+ * streams smooth 0% -> 100% progress updates without blocking Fastify.
+ */
+export async function optimizeAutoExecutionRulesAsync(
+  trades: SimulationHistoricalTrade[],
+  input: IAutoExecutionOptimizerInput = {},
+  onProgress?: (ev: OptimizerProgressEvent) => void
+): Promise<IAutoExecutionOptimizerResult> {
+  const objective: OptimizationObjective = input.objective || 'BEST_EDGE';
+  const allowPostExitCandles = input.allowPostExitCandles !== false;
+  const chronologicalTrades = [...trades].sort(
+    (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
+  );
+  const splitIdx = Math.max(1, Math.floor(chronologicalTrades.length * 0.7));
+  const canWalkForward = chronologicalTrades.length >= 8;
+  const inSampleTrades = canWalkForward ? chronologicalTrades.slice(0, splitIdx) : [];
+  const outOfSampleTrades = canWalkForward ? chronologicalTrades.slice(splitIdx) : [];
+
+  const catalog = buildOptimizerScenarioCatalog(input);
+  const candidates: IAutoExecutionOptimizerCandidate[] = [];
+  let tradesEvaluated = 0;
+  let candleReplayedCount = 0;
+  let mfeEstimatedCount = 0;
+  let candleCoveragePercent = 0;
+  let totalCandlesScanned = 0;
+  let runningBestTotalR = -Infinity;
+  let runningBestDeltaR = -Infinity;
+  let runningBestName = '';
+
+  for (let i = 0; i < catalog.length; i++) {
+    const scn = catalog[i];
+    const evalRes = evaluateSingleScenario(
+      scn,
+      chronologicalTrades,
+      inSampleTrades,
+      outOfSampleTrades,
+      canWalkForward,
+      objective
+    );
+    if (i === 0) {
+      tradesEvaluated = evalRes.tradesEvaluated;
+      candleReplayedCount = evalRes.candleReplayedCount;
+      mfeEstimatedCount = evalRes.mfeEstimatedCount;
+      candleCoveragePercent = evalRes.candleCoveragePercent;
+      totalCandlesScanned = evalRes.totalCandlesScanned;
+    } else if (evalRes.totalCandlesScanned > totalCandlesScanned) {
+      totalCandlesScanned = evalRes.totalCandlesScanned;
+    }
+    candidates.push(evalRes.candidate);
+
+    if (scn.category !== 'BASELINE' && evalRes.candidate.simulatedTotalR > runningBestTotalR) {
+      runningBestTotalR = evalRes.candidate.simulatedTotalR;
+      runningBestDeltaR = evalRes.candidate.deltaR;
+      runningBestName = scn.name;
+    }
+
+    onProgress?.({
+      completed: i + 1,
+      total: catalog.length,
+      scenarioName: scn.name,
+      bestSoFarName: runningBestName || scn.name,
+      bestSoFarTotalR: Number.isFinite(runningBestTotalR) ? runningBestTotalR : evalRes.candidate.simulatedTotalR,
+      bestSoFarDeltaR: Number.isFinite(runningBestDeltaR) ? runningBestDeltaR : evalRes.candidate.deltaR,
+    });
+
+    if ((i + 1) % 6 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  return finalizeOptimizerResult(catalog, candidates, {
+    objective,
+    tradesEvaluated,
+    candleReplayedCount,
+    mfeEstimatedCount,
+    candleCoveragePercent,
+    totalCandlesScanned,
+    allowPostExitCandles,
+  });
+}

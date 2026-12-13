@@ -15,6 +15,8 @@ import {
   MenuItem,
   Select,
   Switch,
+  Tab,
+  Tabs,
   TextField,
   Tooltip,
   Typography,
@@ -29,6 +31,7 @@ import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import TuneRounded from '@mui/icons-material/TuneRounded';
 import {
   DEFAULT_LIVE_WATCHER_SETTINGS,
+  type IAutoExecutionSimulationInput,
   type IAutoExecutionSimulationJobStatus,
   type IAutoExecutionSimulationResult,
 } from '@tradevault/shared';
@@ -38,6 +41,7 @@ import { useAccountScope } from '../context/AccountScopeContext.js';
 import { useDateRange } from '../context/DateRangeContext.js';
 import { toast } from '../context/ToastContext.js';
 import { SimulatorResultsView } from '../components/simulator/SimulatorResultsView.js';
+import { AutoOptimizerPanel } from '../components/simulator/AutoOptimizerPanel.js';
 
 function FieldHelp({ tip }: { tip: string }) {
   return (
@@ -75,6 +79,9 @@ export function RuleSimulatorPage() {
   const [t2Enabled, setT2Enabled] = useState(true);
   const [t2R, setT2R] = useState(2.0);
   const [t2Ratio, setT2Ratio] = useState(0.25);
+  const [finalTargetEnabled, setFinalTargetEnabled] = useState(false);
+  const [finalTargetR, setFinalTargetR] = useState(5.0);
+  const [allowPostExitCandles, setAllowPostExitCandles] = useState(true);
   const [trailEnabled, setTrailEnabled] = useState(true);
   const [trailType, setTrailType] = useState<'STEP_R' | 'HIGH_WATER_POINTS'>('STEP_R');
   const [trailTriggerR, setTrailTriggerR] = useState(1.5);
@@ -88,6 +95,9 @@ export function RuleSimulatorPage() {
   const [stagMaxR, setStagMaxR] = useState(0.3);
   const [slippageR, setSlippageR] = useState(0.02);
   const [onlyCandles, setOnlyCandles] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM'>('OPTIMIZER');
+  const [applyingOptimizerName, setApplyingOptimizerName] = useState<string | null>(null);
 
   // Live progress job & results state
   const [job, setJob] = useState<IAutoExecutionSimulationJobStatus | null>(null);
@@ -161,7 +171,7 @@ export function RuleSimulatorPage() {
     toast.info(`Preset "${preset}" loaded — click Run Exact Simulation to test!`);
   };
 
-  const handleRunSimulation = async () => {
+  const handleRunSimulation = async (overrideRules?: IAutoExecutionSimulationInput) => {
     if (isRunning) return;
     if (pollRef.current) window.clearInterval(pollRef.current);
 
@@ -179,33 +189,43 @@ export function RuleSimulatorPage() {
       elapsedMs: 0,
     });
 
-    const payload = {
-      accountId: accountId !== 'ALL' ? accountId : undefined,
-      startDate: startDate || undefined,
-      endDate: endDate || undefined,
-      autoBreakevenEnabled: autoBe,
-      autoBreakevenTriggerR: Number(beR),
-      beCushionTicks: Number(beCushionTicks),
-      t1MultipleR: Number(t1R),
-      t1ExitRatio: Number(t1Ratio),
-      t1MoveSlToBe: t1MoveBe,
-      t2Enabled,
-      t2MultipleR: Number(t2R),
-      t2ExitRatio: Number(t2Ratio),
-      dynamicTrailingEnabled: trailEnabled,
-      dynamicTriggerR: Number(trailTriggerR),
-      dynamicTrailType: trailType,
-      dynamicStepR: Number(trailStepR),
-      dynamicTrailPoints: Number(trailPoints),
-      givebackAutoExitEnabled: givebackEnabled,
-      givebackMinPeakR: Number(givebackMinPeakR),
-      givebackMaxPercent: Number(givebackMaxPct),
-      stagnationAutoExitEnabled: stagEnabled,
-      stagnationMinutes: Number(stagMins),
-      stagnationMaxMoveR: Number(stagMaxR),
-      slippageRPerFill: Number(slippageR),
-      onlyCandleReplayed: onlyCandles,
-    };
+    const payload: IAutoExecutionSimulationInput = overrideRules
+      ? {
+          ...overrideRules,
+          accountId: accountId !== 'ALL' ? accountId : undefined,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+        }
+      : {
+          accountId: accountId !== 'ALL' ? accountId : undefined,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          autoBreakevenEnabled: autoBe,
+          autoBreakevenTriggerR: Number(beR),
+          beCushionTicks: Number(beCushionTicks),
+          t1MultipleR: Number(t1R),
+          t1ExitRatio: Number(t1Ratio),
+          t1MoveSlToBe: t1MoveBe,
+          t2Enabled,
+          t2MultipleR: Number(t2R),
+          t2ExitRatio: Number(t2Ratio),
+          finalTargetEnabled,
+          finalTargetR: Number(finalTargetR),
+          allowPostExitCandles,
+          dynamicTrailingEnabled: trailEnabled,
+          dynamicTriggerR: Number(trailTriggerR),
+          dynamicTrailType: trailType,
+          dynamicStepR: Number(trailStepR),
+          dynamicTrailPoints: Number(trailPoints),
+          givebackAutoExitEnabled: givebackEnabled,
+          givebackMinPeakR: Number(givebackMinPeakR),
+          givebackMaxPercent: Number(givebackMaxPct),
+          stagnationAutoExitEnabled: stagEnabled,
+          stagnationMinutes: Number(stagMins),
+          stagnationMaxMoveR: Number(stagMaxR),
+          slippageRPerFill: Number(slippageR),
+          onlyCandleReplayed: onlyCandles,
+        };
 
     try {
       const started = await api.autoExecution.startSimulation(payload);
@@ -305,6 +325,75 @@ export function RuleSimulatorPage() {
     }
   };
 
+  const handleInspectOptimizedScenario = (rules: IAutoExecutionSimulationInput, name: string) => {
+    setAutoBe(Boolean(rules.autoBreakevenEnabled));
+    setBeR(rules.autoBreakevenTriggerR ?? 1.0);
+    setBeCushionTicks(rules.beCushionTicks ?? 2);
+    setT1R(rules.t1MultipleR ?? 1.0);
+    setT1Ratio(rules.t1ExitRatio ?? 0);
+    setT1MoveBe(Boolean(rules.t1MoveSlToBe));
+    setT2Enabled(Boolean(rules.t2Enabled));
+    setT2R(rules.t2MultipleR ?? 2.0);
+    setT2Ratio(rules.t2ExitRatio ?? 0.25);
+    setFinalTargetEnabled(Boolean(rules.finalTargetEnabled));
+    setFinalTargetR(rules.finalTargetR ?? 5.0);
+    setAllowPostExitCandles(Boolean(rules.allowPostExitCandles));
+    setTrailEnabled(Boolean(rules.dynamicTrailingEnabled));
+    setTrailType(rules.dynamicTrailType === 'HIGH_WATER_POINTS' ? 'HIGH_WATER_POINTS' : 'STEP_R');
+    setTrailTriggerR(rules.dynamicTriggerR ?? 1.5);
+    setTrailStepR(rules.dynamicStepR ?? 0.5);
+    setTrailPoints(rules.dynamicTrailPoints ?? 15);
+    setGivebackEnabled(Boolean(rules.givebackAutoExitEnabled));
+    setGivebackMinPeakR(rules.givebackMinPeakR ?? 1.5);
+    setGivebackMaxPct(rules.givebackMaxPercent ?? 35);
+    setStagEnabled(Boolean(rules.stagnationAutoExitEnabled));
+    setStagMins(rules.stagnationMinutes ?? 45);
+    setStagMaxR(rules.stagnationMaxMoveR ?? 0.3);
+    setActiveTab('CUSTOM');
+    toast.info(`Loaded "${name}" — running full equity curve & trade math proof...`);
+    void handleRunSimulation(rules);
+  };
+
+  const handleApplyOptimizedScenario = async (rules: IAutoExecutionSimulationInput, name: string) => {
+    setApplyingOptimizerName(name);
+    try {
+      const payload = {
+        autoBreakevenEnabled: Boolean(rules.autoBreakevenEnabled),
+        autoBreakevenTriggerR: Number(rules.autoBreakevenTriggerR ?? 1.0),
+        t1MultipleR: Number(rules.t1MultipleR ?? 1.0),
+        t1ExitRatio: Number(rules.t1ExitRatio ?? 0),
+        t2Enabled: Boolean(rules.t2Enabled),
+        t2MultipleR: Number(rules.t2MultipleR ?? 2.0),
+        t2ExitRatio: Number(rules.t2ExitRatio ?? 0.25),
+        dynamicTrailingEnabled: Boolean(rules.dynamicTrailingEnabled),
+        dynamicTriggerR: Number(rules.dynamicTriggerR ?? 1.5),
+        dynamicTrailType: rules.dynamicTrailType || 'STEP_R',
+        dynamicStepR: Number(rules.dynamicStepR ?? 0.5),
+        dynamicTrailPoints: Number(rules.dynamicTrailPoints ?? 15),
+        givebackAutoExitEnabled: Boolean(rules.givebackAutoExitEnabled),
+        givebackMinPeakR: Number(rules.givebackMinPeakR ?? 1.5),
+        givebackMaxPercent: Number(rules.givebackMaxPercent ?? 35),
+        stagnationAutoExitEnabled: Boolean(rules.stagnationAutoExitEnabled),
+        stagnationMinutes: Number(rules.stagnationMinutes ?? 45),
+        stagnationMaxMoveR: Number(rules.stagnationMaxMoveR ?? 0.3),
+      };
+      if (accountId !== 'ALL') {
+        await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...payload });
+        toast.success(`Applied "${name}" to selected account live Auto-Execution profile!`);
+      } else {
+        await api.settings.updateProfile({
+          liveWatcherSettings: { ...payload, beCushionTicks: Number(rules.beCushionTicks ?? 2) },
+        });
+        await refreshUser();
+        toast.success(`Applied "${name}" to your Global Live Auto-Execution settings!`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to apply scenario settings.');
+    } finally {
+      setApplyingOptimizerName(null);
+    }
+  };
+
   const runnerPct = Math.max(0, Math.round((1 - t1Ratio - (t2Enabled ? t2Ratio : 0)) * 100));
   const activeStageIndex = job
     ? job.stage === 'COMPLETED'
@@ -368,68 +457,52 @@ export function RuleSimulatorPage() {
               </Button>
             </>
           )}
-          <Button
-            variant="contained"
-            color="secondary"
-            disabled={isRunning}
-            startIcon={isRunning ? <CircularProgress size={16} color="inherit" /> : <ScienceRounded />}
-            onClick={handleRunSimulation}
-            sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2, px: 2.5 }}
-          >
-            {isRunning ? `Analyzing (${job?.progressPercent ?? 0}%)...` : 'Run Exact Simulation'}
-          </Button>
+          {activeTab === 'CUSTOM' && (
+            <Button
+              variant="contained"
+              color="secondary"
+              disabled={isRunning}
+              startIcon={isRunning ? <CircularProgress size={16} color="inherit" /> : <ScienceRounded />}
+              onClick={() => handleRunSimulation()}
+              sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2, px: 2.5 }}
+            >
+              {isRunning ? `Analyzing (${job?.progressPercent ?? 0}%)...` : 'Run Exact Simulation'}
+            </Button>
+          )}
         </Box>
       </Box>
 
-      {/* 1-Click Presets Strip */}
+      {/* Lab Mode Tabs: Auto-Find Best Settings vs Custom Rule Builder */}
       <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
-        <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mr: 1 }}>
-              <AutoAwesomeRounded sx={{ fontSize: 16, color: 'secondary.main' }} />
-              <Typography variant="caption" sx={{ fontWeight: 800, textTransform: 'uppercase' }}>
-                Quick Rule Presets:
-              </Typography>
-              <FieldHelp tip="Load a proven execution profile in one click, then tweak any rule below and run the exact candle replay to compare results." />
-            </Box>
-            <Tooltip title="Loads the exact Auto-Execution settings currently saved in your Settings -> Execution & Scaling tab." arrow>
-              <Chip label="My Live Settings" clickable color="primary" variant="outlined" size="small" onClick={() => applyPreset('LIVE')} sx={{ fontWeight: 700 }} />
-            </Tooltip>
-            <Tooltip title="50% booked at +1R (SL->BE), 25% at +2R, 25% runner trailed by 0.5R steps with 35% giveback shield." arrow>
-              <Chip label="Balanced 50/25/25 Ladder" clickable size="small" onClick={() => applyPreset('BALANCED')} sx={{ fontWeight: 700 }} />
-            </Tooltip>
-            <Tooltip title="Early BE at +0.8R, 60% off at +1R, tight 25% giveback shield + 40m stagnation exit. Ideal for stopping round-trip givebacks." arrow>
-              <Chip label="Capital Protector (Anti-Giveback)" clickable size="small" onClick={() => applyPreset('PROTECTOR')} sx={{ fontWeight: 700 }} />
-            </Tooltip>
-            <Tooltip title="Light 30% T1 at +1.5R, 70% uncapped runner trailed by 0.75R steps. Designed for big trend sessions." arrow>
-              <Chip label="Trend Runner Trail" clickable size="small" onClick={() => applyPreset('RUNNER')} sx={{ fontWeight: 700 }} />
-            </Tooltip>
-            <Tooltip title="Tuned for Prop Firm evaluations (The5ers/FTMO): smooth equity curve, 0.9R BE, 50% at 1R, 30% at 1.8R, 30% giveback cap." arrow>
-              <Chip label="Prop Challenge Shield" clickable size="small" onClick={() => applyPreset('PROP')} sx={{ fontWeight: 700 }} />
-            </Tooltip>
-          </Box>
-        </CardContent>
-      </Card>
-
-      {/* Custom Rule Builder Card (Every field has detailed tooltip!) */}
-      <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
-        <CardContent sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <TuneRounded color="primary" sx={{ fontSize: 19 }} />
-              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
-                Custom Execution Rules &amp; Replay Scope
-              </Typography>
-            </Box>
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Tranche Split: T1 ${Math.round(t1Ratio * 100)}% · T2 ${t2Enabled ? Math.round(t2Ratio * 100) : 0}% · Runner ${runnerPct}%`}
-              sx={{ fontWeight: 800, fontSize: '0.7rem' }}
+        <Box sx={{ px: 2, pt: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+          <Tabs
+            value={activeTab}
+            onChange={(_, v) => setActiveTab(v)}
+            textColor="secondary"
+            indicatorColor="secondary"
+          >
+            <Tab
+              value="OPTIMIZER"
+              icon={<AutoAwesomeRounded sx={{ fontSize: 18 }} />}
+              iconPosition="start"
+              label="Auto-Find Best Settings (1:1 → 1:10 Edge Scan)"
+              sx={{ textTransform: 'none', fontWeight: 800, minHeight: 44 }}
             />
-          </Box>
+            <Tab
+              value="CUSTOM"
+              icon={<TuneRounded sx={{ fontSize: 18 }} />}
+              iconPosition="start"
+              label="Custom Rule Simulator & Math Proof"
+              sx={{ textTransform: 'none', fontWeight: 800, minHeight: 44 }}
+            />
+          </Tabs>
+          <Tooltip title="Scope controls (Account, Dates, Slippage, Exact Candles) apply to BOTH the Auto-Edge Scanner and the Custom Rule Simulator." arrow>
+            <Chip size="small" variant="outlined" label="Shared Scope & Realism Controls Below" sx={{ fontWeight: 700, fontSize: '0.68rem' }} />
+          </Tooltip>
+        </Box>
 
-          {/* Scope & Realism Row */}
+        {/* Shared Scope & Realism Bar */}
+        <CardContent sx={{ p: 1.75, pt: 1.5, '&:last-child': { pb: 1.75 } }}>
           <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
             <Grid size={{ xs: 12, sm: 3 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
@@ -480,17 +553,83 @@ export function RuleSimulatorPage() {
                   onChange={(e) => setSlippageR(Number(e.target.value))}
                   slotProps={{ htmlInput: { step: '0.01', min: '0', max: '0.2' } }}
                 />
-                <FieldHelp tip="Realistic spread, slippage & brokerage friction deducted on every simulated partial fill or stop-out (e.g. 0.02R = 2% of 1R per fill). Set to 0 for theoretical frictionless replay." />
+                <FieldHelp tip="Realistic spread, slippage & brokerage friction deducted on every simulated partial fill or stop-out (e.g. 0.02R = 2% of 1R per fill)." />
               </Box>
             </Grid>
             <Grid size={{ xs: 6, sm: 2.5 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <Switch size="small" checked={onlyCandles} onChange={(e) => setOnlyCandles(e.target.checked)} />
                 <Typography variant="caption" sx={{ fontWeight: 700 }}>Exact Candles Only</Typography>
-                <FieldHelp tip="When ON, skips trades that don't have stored OHLC candle snapshots yet so 100% of evaluated trades are exact bar-by-bar candle replays." />
+                <FieldHelp tip="When ON, skips trades without stored OHLC candle snapshots so 100% of evaluated trades are exact bar-by-bar candle replays." />
               </Box>
             </Grid>
           </Grid>
+        </CardContent>
+      </Card>
+
+      {activeTab === 'OPTIMIZER' && (
+        <AutoOptimizerPanel
+          accountId={accountId}
+          startDate={startDate}
+          endDate={endDate}
+          slippageR={slippageR}
+          onlyCandles={onlyCandles}
+          onInspectScenario={handleInspectOptimizedScenario}
+          onApplyScenario={handleApplyOptimizedScenario}
+          applyingName={applyingOptimizerName}
+        />
+      )}
+
+      {activeTab === 'CUSTOM' && (
+        <>
+
+      {/* 1-Click Presets Strip */}
+      <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+        <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mr: 1 }}>
+              <AutoAwesomeRounded sx={{ fontSize: 16, color: 'secondary.main' }} />
+              <Typography variant="caption" sx={{ fontWeight: 800, textTransform: 'uppercase' }}>
+                Quick Rule Presets:
+              </Typography>
+              <FieldHelp tip="Load a proven execution profile in one click, then tweak any rule below and run the exact candle replay to compare results." />
+            </Box>
+            <Tooltip title="Loads the exact Auto-Execution settings currently saved in your Settings -> Execution & Scaling tab." arrow>
+              <Chip label="My Live Settings" clickable color="primary" variant="outlined" size="small" onClick={() => applyPreset('LIVE')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="50% booked at +1R (SL->BE), 25% at +2R, 25% runner trailed by 0.5R steps with 35% giveback shield." arrow>
+              <Chip label="Balanced 50/25/25 Ladder" clickable size="small" onClick={() => applyPreset('BALANCED')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="Early BE at +0.8R, 60% off at +1R, tight 25% giveback shield + 40m stagnation exit. Ideal for stopping round-trip givebacks." arrow>
+              <Chip label="Capital Protector (Anti-Giveback)" clickable size="small" onClick={() => applyPreset('PROTECTOR')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="Light 30% T1 at +1.5R, 70% uncapped runner trailed by 0.75R steps. Designed for big trend sessions." arrow>
+              <Chip label="Trend Runner Trail" clickable size="small" onClick={() => applyPreset('RUNNER')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+            <Tooltip title="Tuned for Prop Firm evaluations (The5ers/FTMO): smooth equity curve, 0.9R BE, 50% at 1R, 30% at 1.8R, 30% giveback cap." arrow>
+              <Chip label="Prop Challenge Shield" clickable size="small" onClick={() => applyPreset('PROP')} sx={{ fontWeight: 700 }} />
+            </Tooltip>
+          </Box>
+        </CardContent>
+      </Card>
+
+      {/* Custom Rule Builder Card (Every field has detailed tooltip!) */}
+      <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
+        <CardContent sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <TuneRounded color="primary" sx={{ fontSize: 19 }} />
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                Custom Execution Rules &amp; High-RR Runner Targets
+              </Typography>
+            </Box>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={`Tranche Split: T1 ${Math.round(t1Ratio * 100)}% · T2 ${t2Enabled ? Math.round(t2Ratio * 100) : 0}% · Runner ${runnerPct}%${finalTargetEnabled ? ` (Cap 1:${finalTargetR})` : ''}`}
+              sx={{ fontWeight: 800, fontSize: '0.7rem' }}
+            />
+          </Box>
 
           <Divider />
 
@@ -550,6 +689,28 @@ export function RuleSimulatorPage() {
                     </Grid>
                     <Grid size={{ xs: 6 }}>
                       <TextField label="T2 Exit Ratio" size="small" fullWidth type="number" value={t2Ratio} onChange={(e) => setT2Ratio(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.05', min: '0', max: '1' } }} />
+                    </Grid>
+                  </Grid>
+                )}
+                <Divider />
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography variant="caption" sx={{ fontWeight: 700 }}>Final Runner Target (1:5 / 1:10)</Typography>
+                    <FieldHelp tip="Closes 100% of remaining runner once price reaches this exact Risk-Reward multiple (e.g. 3R, 5R, 7R, 10R)." />
+                  </Box>
+                  <Switch size="small" checked={finalTargetEnabled} onChange={(e) => setFinalTargetEnabled(e.target.checked)} />
+                </Box>
+                {finalTargetEnabled && (
+                  <Grid container spacing={1} sx={{ alignItems: 'center' }}>
+                    <Grid size={{ xs: 6 }}>
+                      <TextField label="Final Target (R)" size="small" fullWidth type="number" value={finalTargetR} onChange={(e) => setFinalTargetR(Number(e.target.value))} slotProps={{ htmlInput: { step: '0.5', min: '1', max: '20' } }} />
+                    </Grid>
+                    <Grid size={{ xs: 6 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                        <Switch size="small" checked={allowPostExitCandles} onChange={(e) => setAllowPostExitCandles(e.target.checked)} />
+                        <Typography variant="caption" sx={{ fontSize: '0.68rem', fontWeight: 700 }}>Post-Exit Bars</Typography>
+                        <FieldHelp tip="Continues replaying stored post-exit OHLC candles (checking original -1R SL first) to test holding for 1:5 or 1:10." />
+                      </Box>
                     </Grid>
                   </Grid>
                 )}
@@ -725,6 +886,8 @@ export function RuleSimulatorPage() {
             Pick a Quick Preset (or load your live settings), hover any ⓘ icon for exact formulas, and click <strong>Run Exact Simulation</strong> to see live progress, Before vs. After equity curves, per-currency P&amp;L deltas, and expandable tranche-by-tranche math proofs for every trade.
           </Typography>
         </Alert>
+      )}
+        </>
       )}
     </Box>
   );

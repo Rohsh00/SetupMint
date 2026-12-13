@@ -3403,6 +3403,9 @@ export interface IAutoExecutionSimulationInput {
   t2Enabled?: boolean;
   t2MultipleR?: number;
   t2ExitRatio?: number;
+  /** Optional Final Runner Target (TP3 / Full Cap, e.g. 3R, 5R, 7R, 10R). Closes 100% of remaining weight at target. */
+  finalTargetEnabled?: boolean;
+  finalTargetR?: number;
   dynamicTrailingEnabled?: boolean;
   dynamicTriggerR?: number;
   dynamicTrailType?: 'STEP_R' | 'HIGH_WATER_POINTS';
@@ -3416,6 +3419,8 @@ export interface IAutoExecutionSimulationInput {
   stagnationMaxMoveR?: number;
   slippageRPerFill?: number;
   onlyCandleReplayed?: boolean;
+  /** When true, continues replaying stored OHLC candles beyond actual exitTime (strictly checking initial -1R SL first) to evaluate high-RR holds like 1:5 / 1:10. */
+  allowPostExitCandles?: boolean;
 }
 
 export interface IAutoExecutionSimulationCurrencyBreakdown {
@@ -3524,6 +3529,136 @@ export interface IAutoExecutionSimulationJobStatus {
   candleReplayedSoFar: number;
   elapsedMs: number;
   result?: IAutoExecutionSimulationResult;
+  error?: string;
+}
+
+export type OptimizationObjective = 'BEST_EDGE' | 'MAX_PROFIT' | 'PROP_SAFE';
+
+export type OptimizerScenarioCategory =
+  | 'BASELINE'
+  | 'PURE_AUTO_BE'
+  | 'FIXED_RR_FULL'
+  | 'HIGH_RR_RUNNER'
+  | 'PARTIAL_LADDER'
+  | 'DYNAMIC_TRAIL'
+  | 'GIVEBACK_SHIELD'
+  | 'HYBRID_PRO';
+
+export type WalkForwardRobustness = 'ROBUST_EDGE' | 'MODERATE' | 'OVERFIT_RISK' | 'SMALL_SAMPLE';
+
+export interface IAutoExecutionOptimizerInput {
+  accountId?: string;
+  startDate?: string;
+  endDate?: string;
+  objective?: OptimizationObjective;
+  slippageRPerFill?: number;
+  onlyCandleReplayed?: boolean;
+  allowPostExitCandles?: boolean;
+  includeHighRrScenarios?: boolean;
+}
+
+export interface IAutoExecutionOptimizerCandidate {
+  id: string;
+  rank: number;
+  name: string;
+  category: OptimizerScenarioCategory;
+  categoryLabel: string;
+  rrTierLabel?: string; // e.g. '1:1', '1:2', '1:3', '1:5', '1:7', '1:10'
+  ruleSummary: string;
+  rules: IAutoExecutionSimulationInput;
+  // Core performance metrics
+  simulatedTotalR: number;
+  actualTotalR: number;
+  deltaR: number;
+  simulatedWinRate: number;
+  actualWinRate: number;
+  simulatedProfitFactor: number;
+  actualProfitFactor: number;
+  simulatedMaxDrawdownR: number;
+  actualMaxDrawdownR: number;
+  calmarRatio: number;
+  givebacksRescuedCount: number;
+  choppyBeStopOutsCount: number;
+  tradesImproved: number;
+  tradesHurt: number;
+  totalFrictionR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  // Quant anti-overfitting & edge scoring
+  edgeScore: number; // 0-100 composite score
+  objectiveScore: number;
+  robustness: WalkForwardRobustness;
+  inSampleDeltaR?: number;
+  outOfSampleDeltaR?: number;
+  inSampleSimR?: number;
+  outOfSampleSimR?: number;
+  beatsActual: boolean;
+}
+
+export interface IAutoExecutionRrTierSummary {
+  rrMultiple: number;
+  rrLabel: string; // e.g. '1:1', '1:2', '1:3', '1:5', '1:7', '1:10'
+  scenariosTestedInTier: number;
+  bestScenario: IAutoExecutionOptimizerCandidate;
+}
+
+export interface IAutoExecutionCategoryBest {
+  category: OptimizerScenarioCategory;
+  categoryLabel: string;
+  description: string;
+  scenariosTested: number;
+  profitableCount: number;
+  bestScenario: IAutoExecutionOptimizerCandidate;
+}
+
+export interface IAutoExecutionOptimizerResult {
+  objective: OptimizationObjective;
+  tradesEvaluated: number;
+  candleReplayedCount: number;
+  mfeEstimatedCount: number;
+  candleCoveragePercent: number;
+  totalCandlesScanned: number;
+  allowPostExitCandles: boolean;
+  totalScenariosTested: number;
+  profitableScenariosCount: number;
+  beatingActualCount: number;
+  robustEdgeCount: number;
+  actualBaseline: IAutoExecutionOptimizerCandidate;
+  maxProfitScenario: IAutoExecutionOptimizerCandidate;
+  bestEdgeScenario: IAutoExecutionOptimizerCandidate;
+  bestHighRrScenario: IAutoExecutionOptimizerCandidate | null;
+  bestPropSafeScenario: IAutoExecutionOptimizerCandidate;
+  categoryBest: IAutoExecutionCategoryBest[];
+  rrTierMatrix: IAutoExecutionRrTierSummary[];
+  topScenarios: IAutoExecutionOptimizerCandidate[];
+  allScenarios: IAutoExecutionOptimizerCandidate[];
+  warnings: string[];
+}
+
+export type OptimizerJobStage =
+  | 'QUEUED'
+  | 'LOADING_TRADES'
+  | 'LOADING_CANDLES'
+  | 'SCANNING_SCENARIOS'
+  | 'WALK_FORWARD_CHECK'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export interface IAutoExecutionOptimizerJobStatus {
+  jobId: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  stage: OptimizerJobStage;
+  progressPercent: number;
+  currentStatusText: string;
+  scenariosCompleted: number;
+  totalScenarios: number;
+  currentScenarioName?: string;
+  bestSoFarName?: string;
+  bestSoFarTotalR?: number;
+  bestSoFarDeltaR?: number;
+  totalTrades: number;
+  candlesScanned: number;
+  elapsedMs: number;
+  result?: IAutoExecutionOptimizerResult;
   error?: string;
 }
 

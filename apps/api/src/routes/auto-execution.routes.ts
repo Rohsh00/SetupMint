@@ -225,6 +225,28 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       return reply.send({ success: true, data: job });
     });
 
+    // Exhaustive Multi-Scenario Auto-Optimizer (1:1 -> 1:10 RR + all scenario families)
+    authed.post('/optimize', async (req: any, reply) => {
+      const result = await AutoExecutionAuditService.optimizeForUser(req.user!.id, req.body || {});
+      return reply.send({ success: true, data: result });
+    });
+
+    authed.post('/optimize/start', async (req: any, reply) => {
+      const job = AutoExecutionAuditService.startOptimizationJob(req.user!.id, req.body || {});
+      return reply.status(202).send({ success: true, data: job });
+    });
+
+    authed.get('/optimize/jobs/:jobId', async (req: any, reply) => {
+      const job = AutoExecutionAuditService.getOptimizationJob(req.user!.id, req.params.jobId);
+      if (!job) {
+        return reply.status(404).send({
+          success: false,
+          error: { code: 'JOB_NOT_FOUND', message: 'Optimization job not found or expired.' },
+        });
+      }
+      return reply.send({ success: true, data: job });
+    });
+
     // Feature #9: Generate / Rotate TradingView Guarded Webhook Secret
     authed.post('/webhook-secret/rotate', async (req: any, reply) => {
       const { secret, enabled } = await WebhookAutoEntryService.rotateSecret(req.user!.id);

@@ -1,0 +1,332 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  FormControl,
+  Grid,
+  InputLabel,
+  LinearProgress,
+  MenuItem,
+  Select,
+  Switch,
+  Tooltip,
+  Typography,
+  useTheme as useMuiTheme,
+  alpha,
+} from '@mui/material';
+import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
+import InfoOutlined from '@mui/icons-material/InfoOutlined';
+import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
+import RocketLaunchRounded from '@mui/icons-material/RocketLaunchRounded';
+import type {
+  IAutoExecutionOptimizerJobStatus,
+  IAutoExecutionOptimizerResult,
+  IAutoExecutionSimulationInput,
+  OptimizationObjective,
+} from '@tradevault/shared';
+import { api } from '../../lib/api.js';
+import { toast } from '../../context/ToastContext.js';
+import { OptimizerResultsSection } from './OptimizerResultsSection.js';
+
+interface Props {
+  accountId: string;
+  startDate: string;
+  endDate: string;
+  slippageR: number;
+  onlyCandles: boolean;
+  onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
+  onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
+  applyingName?: string | null;
+}
+
+function Hint({ tip }: { tip: string }) {
+  return (
+    <Tooltip title={tip} arrow placement="top">
+      <InfoOutlined sx={{ fontSize: 15, color: 'text.secondary', cursor: 'pointer', flexShrink: 0 }} />
+    </Tooltip>
+  );
+}
+
+const OPT_STAGES = [
+  { key: 'LOADING_TRADES', label: '1. Trades' },
+  { key: 'LOADING_CANDLES', label: '2. OHLC Candles' },
+  { key: 'SCANNING_SCENARIOS', label: '3. 1:1→1:10 Multi-Scan' },
+  { key: 'WALK_FORWARD_CHECK', label: '4. 70/30 Edge Check' },
+];
+
+export function AutoOptimizerPanel({
+  accountId,
+  startDate,
+  endDate,
+  slippageR,
+  onlyCandles,
+  onInspectScenario,
+  onApplyScenario,
+  applyingName,
+}: Props) {
+  const muiTheme = useMuiTheme();
+  const isDark = muiTheme.palette.mode === 'dark';
+
+  const [objective, setObjective] = useState<OptimizationObjective>('BEST_EDGE');
+  const [includeHighRr, setIncludeHighRr] = useState(true);
+  const [allowPostExit, setAllowPostExit] = useState(true);
+  const [isScanning, setIsScanning] = useState(false);
+  const [job, setJob] = useState<IAutoExecutionOptimizerJobStatus | null>(null);
+  const [result, setResult] = useState<IAutoExecutionOptimizerResult | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) window.clearInterval(pollRef.current);
+    };
+  }, []);
+
+  const handleRunOptimizer = async () => {
+    if (isScanning) return;
+    if (pollRef.current) window.clearInterval(pollRef.current);
+
+    setIsScanning(true);
+    setJob({
+      jobId: 'init',
+      status: 'RUNNING',
+      stage: 'LOADING_TRADES',
+      progressPercent: 4,
+      currentStatusText: 'Initializing exhaustive multi-scenario Auto-Optimizer...',
+      scenariosCompleted: 0,
+      totalScenarios: 0,
+      totalTrades: 0,
+      candlesScanned: 0,
+      elapsedMs: 0,
+    });
+
+    try {
+      const started = await api.autoExecution.startOptimization({
+        accountId: accountId !== 'ALL' ? accountId : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        objective,
+        slippageRPerFill: slippageR,
+        onlyCandleReplayed: onlyCandles,
+        includeHighRrScenarios: includeHighRr,
+        allowPostExitCandles: allowPostExit,
+      });
+      setJob(started);
+
+      pollRef.current = window.setInterval(async () => {
+        try {
+          const status = await api.autoExecution.getOptimizationJob(started.jobId);
+          setJob(status);
+          if (status.status === 'COMPLETED') {
+            if (pollRef.current) window.clearInterval(pollRef.current);
+            pollRef.current = null;
+            setIsScanning(false);
+            if (status.result) {
+              setResult(status.result);
+              toast.success(
+                `Auto-Scan complete! Best Max Profit: ${status.result.maxProfitScenario.name} (${status.result.maxProfitScenario.simulatedTotalR >= 0 ? '+' : ''}${status.result.maxProfitScenario.simulatedTotalR.toFixed(2)}R).`
+              );
+            }
+          } else if (status.status === 'FAILED') {
+            if (pollRef.current) window.clearInterval(pollRef.current);
+            pollRef.current = null;
+            setIsScanning(false);
+            toast.error(status.error || 'Auto-optimization failed.');
+          }
+        } catch (err: any) {
+          if (pollRef.current) window.clearInterval(pollRef.current);
+          pollRef.current = null;
+          setIsScanning(false);
+          toast.error(err?.message || 'Lost connection to Auto-Optimizer job.');
+        }
+      }, 220);
+    } catch (err: any) {
+      setIsScanning(false);
+      setJob(null);
+      toast.error(err?.message || 'Unable to launch Auto-Optimizer.');
+    }
+  };
+
+  const activeStageIndex = job
+    ? job.stage === 'COMPLETED'
+      ? 4
+      : OPT_STAGES.findIndex((s) => s.key === job.stage)
+    : -1;
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+      {/* Auto-Optimizer Control Card */}
+      <Card
+        variant="outlined"
+        sx={{
+          borderRadius: 2.5,
+          borderColor: alpha('#8b5cf6', 0.45),
+          bgcolor: alpha('#8b5cf6', isDark ? 0.06 : 0.03),
+        }}
+      >
+        <CardContent sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+            <Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                <AutoAwesomeRounded sx={{ color: 'secondary.main', fontSize: 22 }} />
+                <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                  Auto-Find Best Settings (Exhaustive 1:1 → 1:5 → 1:10 Edge Scanner)
+                </Typography>
+                <Hint tip="Automatically replays 150+ unique auto-execution scenarios across ALL 8 strategy families (Pure BE, Fixed Full-Exit 1:1–1:10, High-RR Runners, Partial Ladders, Dynamic Trail, Giveback Shield, Stagnation Stop, and Hybrid Suites) on your real historical trades & OHLC candles." />
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                No manual guesswork — scan every scenario family including 1:3, 1:5, 1:7, and 1:10 runners to find the exact rules where you make maximum profit and strongest 70/30 verified edge.
+              </Typography>
+            </Box>
+            <Button
+              variant="contained"
+              color="secondary"
+              disabled={isScanning}
+              startIcon={isScanning ? <CircularProgress size={16} color="inherit" /> : <RocketLaunchRounded />}
+              onClick={handleRunOptimizer}
+              sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2, px: 2.5 }}
+            >
+              {isScanning ? `Scanning (${job?.progressPercent ?? 0}%)...` : 'Run Auto-Edge Scan'}
+            </Button>
+          </Box>
+
+          <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Optimization Goal</InputLabel>
+                  <Select
+                    label="Optimization Goal"
+                    value={objective}
+                    onChange={(e) => setObjective(e.target.value as OptimizationObjective)}
+                  >
+                    <MenuItem value="BEST_EDGE">Best Risk-Adjusted Edge (Recommended)</MenuItem>
+                    <MenuItem value="MAX_PROFIT">Maximum Net Profit (Highest R &amp; Money)</MenuItem>
+                    <MenuItem value="PROP_SAFE">Prop-Safe / Minimum Drawdown Survival</MenuItem>
+                  </Select>
+                </FormControl>
+                <Hint tip="Best Edge ranks by Net R, Profit/Drawdown (Calmar), Profit Factor, and 70/30 Walk-Forward stability. Max Profit ranks strictly by highest total R earned. Prop-Safe prioritizes tiny drawdown and giveback rescues." />
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <Switch size="small" checked={includeHighRr} onChange={(e) => setIncludeHighRr(e.target.checked)} />
+                <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                  Include High-RR Scans (1:4, 1:5, 1:7, 1:10)
+                </Typography>
+                <Hint tip="Includes full-exit targets, 1-stage/2-stage partial runners, and loose trailing suites specifically targeting 1:4, 1:5, 1:7, and 1:10 Risk-Reward." />
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <Switch size="small" checked={allowPostExit} onChange={(e) => setAllowPostExit(e.target.checked)} />
+                <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                  Extend Post-Exit Candles for 1:5 / 1:10
+                </Typography>
+                <Hint tip="If you closed a winning trade early manually and stored OHLC candles continue after your exit, replays those bars (strictly checking original -1R SL first!) to prove whether holding would have hit 1:5 or 1:10 or stopped out." />
+              </Box>
+            </Grid>
+          </Grid>
+        </CardContent>
+      </Card>
+
+      {/* Live Scan Progress & Telemetry Banner */}
+      {job && (
+        <Card
+          variant="outlined"
+          sx={{
+            borderRadius: 2.5,
+            borderColor: job.status === 'FAILED' ? 'error.main' : job.status === 'COMPLETED' ? 'success.main' : 'secondary.main',
+            bgcolor: alpha(
+              job.status === 'FAILED' ? '#ef4444' : job.status === 'COMPLETED' ? '#10b981' : '#8b5cf6',
+              isDark ? 0.08 : 0.05
+            ),
+          }}
+        >
+          <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {job.status === 'RUNNING' && <CircularProgress size={16} color="secondary" />}
+                {job.status === 'COMPLETED' && <CheckCircleRounded sx={{ fontSize: 18, color: 'success.main' }} />}
+                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                  {job.status === 'RUNNING'
+                    ? 'Multi-Scenario Edge Scan Running'
+                    : job.status === 'COMPLETED'
+                      ? 'Auto-Edge Scan Completed'
+                      : 'Auto-Edge Scan Failed'}
+                </Typography>
+                <Chip
+                  size="small"
+                  color={job.status === 'COMPLETED' ? 'success' : job.status === 'FAILED' ? 'error' : 'secondary'}
+                  label={`${job.progressPercent}%`}
+                  sx={{ fontWeight: 900, height: 22 }}
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+                  {(job.elapsedMs / 1000).toFixed(2)}s
+                </Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                {OPT_STAGES.map((st, idx) => {
+                  const done = activeStageIndex > idx || job.status === 'COMPLETED';
+                  const active = activeStageIndex === idx && job.status === 'RUNNING';
+                  return (
+                    <Chip
+                      key={st.key}
+                      size="small"
+                      label={st.label}
+                      color={done ? 'success' : active ? 'secondary' : 'default'}
+                      variant={done || active ? 'filled' : 'outlined'}
+                      sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
+                    />
+                  );
+                })}
+              </Box>
+            </Box>
+
+            <LinearProgress
+              variant="determinate"
+              value={job.progressPercent}
+              color={job.status === 'COMPLETED' ? 'success' : job.status === 'FAILED' ? 'error' : 'secondary'}
+              sx={{ height: 8, borderRadius: 4, mb: 1 }}
+            />
+
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+              <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                {job.currentStatusText}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+                Scenarios: {job.scenariosCompleted}/{job.totalScenarios} · Trades: {job.totalTrades} · OHLC Bars: {job.candlesScanned.toLocaleString()}
+                {job.bestSoFarName && typeof job.bestSoFarTotalR === 'number'
+                  ? ` · Best So Far: ${job.bestSoFarTotalR >= 0 ? '+' : ''}${job.bestSoFarTotalR.toFixed(2)}R`
+                  : ''}
+              </Typography>
+            </Box>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Full Optimizer Output */}
+      {result ? (
+        <OptimizerResultsSection
+          result={result}
+          onInspectScenario={onInspectScenario}
+          onApplyScenario={onApplyScenario}
+          applyingName={applyingName}
+        />
+      ) : (
+        <Alert severity="info" sx={{ borderRadius: 2.5 }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+            Discover exactly which Auto-Execution rules &amp; RR targets (1:1 → 1:5 → 1:10) maximize your profit
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Click <strong>Run Auto-Edge Scan</strong> above to automatically test 150+ complete scenarios across all 8 families, compare every Risk-Reward tier from 1:1 up to 1:10, verify 70/30 out-of-sample robustness, and reveal the exact highest-profit settings for your account.
+          </Typography>
+        </Alert>
+      )}
+    </Box>
+  );
+}

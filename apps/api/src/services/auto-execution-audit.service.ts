@@ -9,7 +9,7 @@ import {
   type ILiveWatcherSettings,
 } from '@tradevault/shared';
 import { simulateAutoExecutionRules } from '@tradevault/financial-engine';
-import { AutoExecutionAuditLog, Trade, TradingAccount } from '../db/models/index.js';
+import { AutoExecutionAuditLog, Trade, TradeCandleSnapshot, TradingAccount } from '../db/models/index.js';
 
 export class AutoExecutionAuditService {
   /**
@@ -192,29 +192,83 @@ export class AutoExecutionAuditService {
       Trade.find(filter)
         .sort({ tradeDate: -1 })
         .limit(500)
-        .select('symbol tradeDate currency accountId risk calculated')
+        .select('symbol direction tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated')
         .lean(),
       TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
     ]);
+
+    // Batch-load stored OHLC TradeCandleSnapshots for exact bar-by-bar replay (prefer finest resolution)
+    const tradeIds = trades.map((t: any) => t._id);
+    const snapshots = tradeIds.length
+      ? await TradeCandleSnapshot.find({
+          userId: uId,
+          tradeId: { $in: tradeIds },
+        })
+          .select('tradeId resolution candles')
+          .lean()
+      : [];
+
+    const resRank = (res?: string): number => {
+      const r = String(res || '').toUpperCase();
+      if (r === '1' || r === '1M') return 1;
+      if (r === '3' || r === '3M') return 2;
+      if (r === '5' || r === '5M') return 3;
+      if (r === '15' || r === '15M') return 4;
+      if (r === '30' || r === '30M') return 5;
+      if (r === '60' || r === '1H') return 6;
+      return 10;
+    };
+
+    const bestSnapshotByTrade = new Map<string, { resolution: string; candles: any[] }>();
+    for (const snap of snapshots as any[]) {
+      if (!Array.isArray(snap.candles) || snap.candles.length === 0) continue;
+      const tid = snap.tradeId.toString();
+      const existing = bestSnapshotByTrade.get(tid);
+      if (!existing || resRank(snap.resolution) < resRank(existing.resolution)) {
+        bestSnapshotByTrade.set(tid, {
+          resolution: String(snap.resolution || '1'),
+          candles: snap.candles,
+        });
+      }
+    }
 
     const accCurrMap = new Map<string, string>(
       accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
     );
 
-    const historical = (trades as any[]).map((t) => ({
-      id: t._id.toString(),
-      symbol: t.symbol || 'UNKNOWN',
-      date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
-      currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
-      netPnL: Number(t.calculated?.netPnL ?? 0),
-      realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-      initialRiskAmount: t.risk?.initialRiskAmount,
-      peakMfeR:
-        t.calculated?.excursion?.maxFavorableR ??
-        t.calculated?.excursion?.mfeR ??
-        t.calculated?.liveMfeSummary?.peakMfeR,
-      maeR: t.calculated?.excursion?.maxAdverseR ?? t.calculated?.excursion?.maeR,
-    }));
+    const historical = (trades as any[]).map((t) => {
+      const tid = t._id.toString();
+      const snap = bestSnapshotByTrade.get(tid);
+      const entryPrice = Number(
+        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
+      );
+      const exitPrice = Number(
+        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
+      );
+      return {
+        id: tid,
+        symbol: t.symbol || 'UNKNOWN',
+        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
+        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
+        currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
+        netPnL: Number(t.calculated?.netPnL ?? 0),
+        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
+        initialRiskAmount: t.risk?.initialRiskAmount,
+        entryPrice: entryPrice > 0 ? entryPrice : undefined,
+        exitPrice: exitPrice > 0 ? exitPrice : undefined,
+        initialStopLoss: t.risk?.initialStopLoss,
+        tickSize: t.tickSize,
+        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
+        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
+        peakMfeR:
+          t.calculated?.excursion?.mfeR ??
+          t.calculated?.excursion?.maxFavorableR ??
+          t.calculated?.liveMfeSummary?.peakMfeR,
+        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
+        candles: snap?.candles,
+        candleResolution: snap?.resolution,
+      };
+    });
 
     return simulateAutoExecutionRules(historical, input);
   }

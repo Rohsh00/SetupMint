@@ -214,5 +214,111 @@ describe('Auto-Execution Financial Engine', () => {
     const inr = sim.byCurrency.find((c) => c.currency === 'INR')!;
     expect(inr.simulatedNetPnL).toBeGreaterThan(0); // Rescued the -1242 INR round-trip into strong profit!
     expect(sim.tradesImproved).toBeGreaterThanOrEqual(1);
+    expect(sim.mfeEstimatedCount).toBe(2);
+    expect(sim.candleReplayedCount).toBe(0);
+  });
+
+  it('7. Candle-by-Candle Replay catches mid-trade Auto-BE stop-out on choppy winner (zero lookahead bias)', () => {
+    const t0 = Date.parse('2026-12-10T10:00:00Z');
+    const sim = simulateAutoExecutionRules(
+      [
+        {
+          id: 'choppy-winner',
+          symbol: 'XAUUSD',
+          direction: 'LONG',
+          date: '2026-12-10',
+          currency: 'USD',
+          netPnL: 600,
+          realizedR: 3.0,
+          initialRiskAmount: 200,
+          entryPrice: 100,
+          exitPrice: 130,
+          initialStopLoss: 90,
+          tickSize: 0.1,
+          entryTimeMs: t0,
+          exitTimeMs: t0 + 15 * 60_000,
+          candleResolution: '5',
+          candles: [
+            // Bar 1: spikes to +1.1R (arms Auto-BE @ 100.2 for next bar)
+            { t: t0 / 1000, o: 100, h: 111, l: 99, c: 108 },
+            // Bar 2: pulls back to 99.5 BEFORE the big run -> MUST stop out Auto-BE runner!
+            { t: (t0 + 5 * 60_000) / 1000, o: 108, h: 109, l: 99.5, c: 106 },
+            // Bar 3: later rockets to 130 (+3R)
+            { t: (t0 + 10 * 60_000) / 1000, o: 106, h: 130, l: 105, c: 130 },
+          ],
+        },
+      ],
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: 1.0,
+        t1ExitRatio: 0, // no T1 partial, 100% runner to test pure Auto-BE stop-out
+        slippageRPerFill: 0.02,
+      }
+    );
+
+    expect(sim.candleReplayedCount).toBe(1);
+    const row = sim.topImpactedTrades[0];
+    expect(row.replayMethod).toBe('CANDLE_REPLAY');
+    expect(row.candleResolution).toBe('5');
+    expect(row.candleCount).toBe(3);
+    // Stopped out on Bar 2 at BE (+0.02R) minus 0.02R slippage = 0.00R (NOT +3.0R!)
+    expect(row.simulatedR).toBeCloseTo(0, 1);
+    expect(row.deltaR).toBeLessThan(-2.5);
+    expect(row.triggeredRules.some((r) => r.includes('Auto-BE SL hit'))).toBe(true);
+  });
+
+  it('8. Candle-by-Candle Replay accurately books T1 + Giveback Exit on SHORT round-trip reversal', () => {
+    const t0 = Date.parse('2026-12-09T09:00:00Z');
+    const sim = simulateAutoExecutionRules(
+      [
+        {
+          id: 'crude-short-roundtrip',
+          symbol: 'CRUDEOILMINI',
+          direction: 'SHORT',
+          date: '2026-12-09',
+          currency: 'INR',
+          netPnL: -2500,
+          realizedR: -0.5,
+          initialRiskAmount: 5000,
+          entryPrice: 6200,
+          exitPrice: 6210,
+          initialStopLoss: 6220, // 1R = 20 pts
+          tickSize: 1,
+          entryTimeMs: t0,
+          exitTimeMs: t0 + 20 * 60_000,
+          candleResolution: '5',
+          candles: [
+            // Bar 1: drops to 6178 (+1.1R -> books T1 50% @ +1.0R and moves SL to BE 6198)
+            { t: t0 / 1000, o: 6200, h: 6205, l: 6178, c: 6182 },
+            // Bar 2: drops to 6158 (+2.1R peak)
+            { t: (t0 + 5 * 60_000) / 1000, o: 6182, h: 6185, l: 6158, c: 6162 },
+            // Bar 3: bounces back to 6175 (+1.25R -> gave back >35% of +2.1R peak -> Giveback exits remaining 50% @ +1.365R!)
+            { t: (t0 + 10 * 60_000) / 1000, o: 6162, h: 6175, l: 6160, c: 6174 },
+            // Bar 4: full reversal to 6210 (-0.5R actual loss)
+            { t: (t0 + 15 * 60_000) / 1000, o: 6174, h: 6212, l: 6172, c: 6210 },
+          ],
+        },
+      ],
+      {
+        t1MultipleR: 1.0,
+        t1ExitRatio: 0.5,
+        t1MoveSlToBe: true,
+        givebackAutoExitEnabled: true,
+        givebackMinPeakR: 1.5,
+        givebackMaxPercent: 35,
+        slippageRPerFill: 0.02,
+      }
+    );
+
+    expect(sim.candleReplayedCount).toBe(1);
+    const row = sim.topImpactedTrades[0];
+    expect(row.replayMethod).toBe('CANDLE_REPLAY');
+    expect(row.peakMfeR).toBe(2.1);
+    // 50% @ (1.0 - 0.02) + 50% @ (1.365 - 0.02) = 0.49 + 0.6725 = +1.16R vs actual -0.50R!
+    expect(row.simulatedR).toBeGreaterThan(1.1);
+    expect(row.simulatedPnL).toBeGreaterThan(5500);
+    expect(row.estimatedFrictionR).toBeGreaterThan(0);
+    expect(row.triggeredRules.some((r) => r.includes('T1 50%'))).toBe(true);
+    expect(row.triggeredRules.some((r) => r.includes('Giveback Exit'))).toBe(true);
   });
 });

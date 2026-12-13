@@ -6,6 +6,7 @@ import {
   User,
   TradingAccount,
   Trade,
+  TradeCandleSnapshot,
   AutoExecutionAuditLog,
   PendingExecutionApproval,
 } from '../src/db/models/index.js';
@@ -54,8 +55,9 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     });
     accountId = acc._id.toString();
 
-    // Seed a closed trade with high peak MFE that round-tripped into a loss (for Simulator test)
-    await Trade.create({
+    // Seed a closed trade with stored 5m OHLC candles that spiked to +2.2R then round-tripped into a loss
+    const entryMs = Date.parse('2026-12-09T10:00:00.000Z');
+    const simTrade = await Trade.create({
       userId,
       accountId,
       symbol: 'XAUUSD',
@@ -65,9 +67,9 @@ describe('Auto-Execution Suite API & Services Integration', () => {
       direction: 'LONG',
       status: 'CLOSED',
       currency: 'USD',
-      tradeDate: new Date('2026-12-09T10:00:00.000Z'),
-      entryTime: new Date('2026-12-09T10:00:00.000Z'),
-      exitTime: new Date('2026-12-09T12:00:00.000Z'),
+      tradeDate: new Date(entryMs),
+      entryTime: new Date(entryMs),
+      exitTime: new Date(entryMs + 20 * 60_000),
       simpleExecution: { entryPrice: 2650, exitPrice: 2645, quantity: 1 },
       risk: { initialStopLoss: 2640, initialRiskAmount: 200 },
       calculated: {
@@ -83,6 +85,20 @@ describe('Auto-Execution Suite API & Services Integration', () => {
         excursion: { status: 'COMPUTED', mfeR: 2.2, maeR: 0.6 },
       },
     });
+
+    await TradeCandleSnapshot.create({
+      userId,
+      tradeId: simTrade._id,
+      symbol: 'XAUUSD',
+      resolution: '5',
+      provider: 'GLOBAL_CFD',
+      candles: [
+        { t: entryMs / 1000, o: 2650, h: 2661, l: 2649, c: 2660 }, // +1.1R -> hits T1 50% @ +1R, moves SL to BE
+        { t: (entryMs + 5 * 60_000) / 1000, o: 2660, h: 2672, l: 2659, c: 2670 }, // +2.2R peak
+        { t: (entryMs + 10 * 60_000) / 1000, o: 2670, h: 2671, l: 2662, c: 2663 }, // pulls back >35% -> Giveback exits runner!
+        { t: (entryMs + 15 * 60_000) / 1000, o: 2663, h: 2664, l: 2644, c: 2645 }, // later collapses to -0.52R actual
+      ],
+    });
   });
 
   afterAll(async () => {
@@ -90,6 +106,7 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     if (userId) {
       await PendingExecutionApproval.deleteMany({ userId });
       await AutoExecutionAuditLog.deleteMany({ userId });
+      await TradeCandleSnapshot.deleteMany({ userId });
       await Trade.deleteMany({ userId });
       await TradingAccount.deleteMany({ userId });
       await User.deleteOne({ _id: userId });
@@ -149,10 +166,15 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     expect(simRes.statusCode).toBe(200);
     const data = simRes.json().data;
     expect(data.tradesEvaluated).toBe(1);
+    expect(data.candleReplayedCount).toBe(1);
+    expect(data.mfeEstimatedCount).toBe(0);
     expect(data.tradesImproved).toBe(1);
     expect(data.simulatedTotalR).toBeGreaterThan(data.actualTotalR);
     expect(data.byCurrency[0].currency).toBe('USD');
     expect(data.byCurrency[0].deltaPnL).toBeGreaterThan(0);
+    expect(data.topImpactedTrades[0].replayMethod).toBe('CANDLE_REPLAY');
+    expect(data.topImpactedTrades[0].candleResolution).toBe('5');
+    expect(data.topImpactedTrades[0].candleCount).toBe(4);
   });
 
   it('3. Queues Semi-Auto Approval, resolves via API, and records Audit Log (Features #7 & #8)', async () => {

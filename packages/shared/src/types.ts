@@ -3396,22 +3396,32 @@ export interface IAutoExecutionSimulationInput {
   endDate?: string;
   autoBreakevenEnabled?: boolean;
   autoBreakevenTriggerR?: number;
+  beCushionTicks?: number;
   t1MultipleR?: number;
   t1ExitRatio?: number;
+  t1MoveSlToBe?: boolean;
   t2Enabled?: boolean;
   t2MultipleR?: number;
   t2ExitRatio?: number;
   dynamicTrailingEnabled?: boolean;
   dynamicTriggerR?: number;
+  dynamicTrailType?: 'STEP_R' | 'HIGH_WATER_POINTS';
   dynamicStepR?: number;
+  dynamicTrailPoints?: number;
   givebackAutoExitEnabled?: boolean;
   givebackMinPeakR?: number;
   givebackMaxPercent?: number;
+  stagnationAutoExitEnabled?: boolean;
+  stagnationMinutes?: number;
+  stagnationMaxMoveR?: number;
+  slippageRPerFill?: number;
+  onlyCandleReplayed?: boolean;
 }
 
 export interface IAutoExecutionSimulationCurrencyBreakdown {
   currency: string;
   tradesCount: number;
+  candleReplayedCount: number;
   actualNetPnL: number;
   simulatedNetPnL: number;
   deltaPnL: number;
@@ -3423,8 +3433,12 @@ export interface IAutoExecutionSimulationCurrencyBreakdown {
 export interface IAutoExecutionSimulationTradeRow {
   tradeId: string;
   symbol: string;
+  direction?: 'LONG' | 'SHORT';
   date: string;
   currency: string;
+  replayMethod: 'CANDLE_REPLAY' | 'MFE_ESTIMATE';
+  candleResolution?: string;
+  candleCount?: number;
   actualR: number;
   simulatedR: number;
   deltaR: number;
@@ -3432,17 +3446,22 @@ export interface IAutoExecutionSimulationTradeRow {
   simulatedPnL: number;
   deltaPnL: number;
   peakMfeR: number;
+  estimatedFrictionR?: number;
   triggeredRules: string[];
 }
 
 export interface IAutoExecutionSimulationResult {
   tradesEvaluated: number;
+  candleReplayedCount: number;
+  mfeEstimatedCount: number;
+  skippedNoRiskCount: number;
   tradesImproved: number;
   tradesHurt: number;
   tradesUnchanged: number;
   actualTotalR: number;
   simulatedTotalR: number;
   deltaR: number;
+  totalFrictionR: number;
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
   topImpactedTrades: IAutoExecutionSimulationTradeRow[];
 }

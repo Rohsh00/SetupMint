@@ -454,22 +454,314 @@ export function evaluateWeekendGapShield(
   return { shouldFlatten: false };
 }
 
+export interface SimulationCandle {
+  t: number; // epoch seconds or ms
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v?: number;
+}
+
 export interface SimulationHistoricalTrade {
   id: string;
   symbol: string;
+  direction?: 'LONG' | 'SHORT';
   date: string;
   currency: string;
   netPnL: number;
   realizedR?: number;
   initialRiskAmount?: number;
+  entryPrice?: number;
+  exitPrice?: number;
+  initialStopLoss?: number;
+  tickSize?: number;
+  entryTimeMs?: number;
+  exitTimeMs?: number;
   peakMfeR?: number;
   maeR?: number;
+  candles?: SimulationCandle[];
+  candleResolution?: string;
+}
+
+function normalizeCandleMs(t: number): number {
+  return t < 1e11 ? t * 1000 : t;
+}
+
+interface CandleReplayOutcome {
+  simRD: Decimal;
+  peakMfeR: number;
+  frictionR: Decimal;
+  candleCount: number;
+  triggeredRules: string[];
 }
 
 /**
- * Pure What-If Auto-Execution Simulator (Feature #8).
- * Replays Auto-BE, T1/T2 partial ladders, Dynamic Step-R Trailing, and Giveback Auto-Exit
- * across closed historical trades using Decimal.js precision & strict per-currency isolation.
+ * Chronological OHLC candle-by-candle bar replay with conservative intrabar ordering
+ * (checks moved protective stops BEFORE favorable excursion so mid-trade pullbacks that
+ * would have stopped out an Auto-BE or trailed runner are accurately captured).
+ */
+function replayTradeWithCandles(
+  t: SimulationHistoricalTrade,
+  actualRD: Decimal,
+  rules: {
+    autoBe: boolean;
+    beTriggerR: number;
+    beCushionTicks: number;
+    t1R: number;
+    t1Ratio: number;
+    t1MoveSlToBe: boolean;
+    t2Enabled: boolean;
+    t2R: number;
+    t2Ratio: number;
+    dynTrail: boolean;
+    dynTriggerR: number;
+    dynTrailType: 'STEP_R' | 'HIGH_WATER_POINTS';
+    dynStepR: number;
+    dynTrailPoints: number;
+    gbEnabled: boolean;
+    gbMinPeakR: number;
+    gbMaxPct: number;
+    stagEnabled: boolean;
+    stagMins: number;
+    stagMaxR: number;
+    slippageR: Decimal;
+  }
+): CandleReplayOutcome | null {
+  if (!t.candles || t.candles.length === 0 || !t.entryPrice || t.entryPrice <= 0) {
+    return null;
+  }
+
+  const direction: 'LONG' | 'SHORT' = t.direction === 'SHORT' ? 'SHORT' : 'LONG';
+  const entryD = new Decimal(t.entryPrice);
+  const tickD = new Decimal(t.tickSize && t.tickSize > 0 ? t.tickSize : 0.05);
+
+  // Determine exact 1R price distance
+  let riskDistD = new Decimal(0);
+  if (t.initialStopLoss && t.initialStopLoss > 0) {
+    riskDistD = entryD.minus(t.initialStopLoss).abs();
+  } else if (t.exitPrice && t.exitPrice > 0 && actualRD.abs().gt(0.01)) {
+    riskDistD = new Decimal(t.exitPrice).minus(entryD).abs().dividedBy(actualRD.abs());
+  }
+  if (riskDistD.lte(0)) {
+    return null;
+  }
+
+  // Filter candles strictly to the trade's active life [entryTimeMs, exitTimeMs]
+  const sortedCandles = [...t.candles]
+    .map((bar) => ({ ...bar, tMs: normalizeCandleMs(bar.t) }))
+    .filter((bar) => {
+      if (t.entryTimeMs && bar.tMs + 60_000 < t.entryTimeMs) return false;
+      if (t.exitTimeMs && bar.tMs > t.exitTimeMs + 60_000) return false;
+      return Number.isFinite(bar.h) && Number.isFinite(bar.l) && Number.isFinite(bar.c);
+    })
+    .sort((a, b) => a.tMs - b.tMs);
+
+  if (sortedCandles.length === 0) {
+    return null;
+  }
+
+  const priceToR = (p: Decimal): Decimal =>
+    direction === 'LONG'
+      ? p.minus(entryD).dividedBy(riskDistD)
+      : entryD.minus(p).dividedBy(riskDistD);
+
+  const rToPrice = (r: Decimal): Decimal =>
+    direction === 'LONG'
+      ? entryD.plus(riskDistD.times(r))
+      : entryD.minus(riskDistD.times(r));
+
+  const cushionD = tickD.times(Math.max(0, rules.beCushionTicks));
+  const bePriceD = direction === 'LONG' ? entryD.plus(cushionD) : entryD.minus(cushionD);
+
+  let remainingWeight = new Decimal(1);
+  let bankedR = new Decimal(0);
+  let totalFrictionR = new Decimal(0);
+  let peakR = new Decimal(0);
+  let peakFavorablePrice = entryD;
+  let t1Hit = false;
+  let t2Hit = false;
+  let activeMovedSlPrice: Decimal | null = null;
+  let activeSlLabel = '';
+  const triggeredRules: string[] = [];
+
+  const tightenSl = (candidateSl: Decimal, label: string) => {
+    if (!activeMovedSlPrice) {
+      activeMovedSlPrice = candidateSl;
+      activeSlLabel = label;
+      return true;
+    }
+    const isTighter =
+      direction === 'LONG'
+        ? candidateSl.gt(activeMovedSlPrice)
+        : candidateSl.lt(activeMovedSlPrice);
+    if (isTighter) {
+      activeMovedSlPrice = candidateSl;
+      activeSlLabel = label;
+      return true;
+    }
+    return false;
+  };
+
+  for (const bar of sortedCandles) {
+    if (remainingWeight.lte(0)) break;
+
+    const barLowD = new Decimal(bar.l);
+    const barHighD = new Decimal(bar.h);
+    const barCloseD = new Decimal(bar.c);
+
+    // 1. CONSERVATIVE STOP CHECK FIRST: did this candle hit an active moved SL (Auto-BE / Trail)?
+    const currentMovedSl = activeMovedSlPrice as Decimal | null;
+    if (currentMovedSl !== null) {
+      const stopHit =
+        direction === 'LONG'
+          ? barLowD.lte(currentMovedSl)
+          : barHighD.gte(currentMovedSl);
+      if (stopHit) {
+        const rawStopR = priceToR(currentMovedSl);
+        const netStopR = rawStopR.minus(rules.slippageR);
+        bankedR = bankedR.plus(remainingWeight.times(netStopR));
+        totalFrictionR = totalFrictionR.plus(remainingWeight.times(rules.slippageR));
+        triggeredRules.push(
+          `${activeSlLabel} hit @ ${netStopR.gte(0) ? '+' : ''}${netStopR.toFixed(2)}R (${currentMovedSl.toFixed(2)})`
+        );
+        remainingWeight = new Decimal(0);
+        break;
+      }
+    }
+
+    // 2. Track running peak favorable excursion
+    const barFavPrice = direction === 'LONG' ? barHighD : barLowD;
+    const barFavR = priceToR(barFavPrice);
+    const peakUpdatedThisBar = barFavR.gt(peakR);
+    if (peakUpdatedThisBar) {
+      peakR = barFavR;
+      peakFavorablePrice = barFavPrice;
+    }
+
+    // 3. T1 Partial Profit Booking
+    if (!t1Hit && rules.t1Ratio > 0 && barFavR.gte(rules.t1R)) {
+      t1Hit = true;
+      const w = Decimal.min(remainingWeight, new Decimal(rules.t1Ratio));
+      const fillR = new Decimal(rules.t1R).minus(rules.slippageR);
+      bankedR = bankedR.plus(w.times(fillR));
+      totalFrictionR = totalFrictionR.plus(w.times(rules.slippageR));
+      remainingWeight = remainingWeight.minus(w);
+      triggeredRules.push(`T1 ${w.times(100).toFixed(0)}% @ +${rules.t1R}R`);
+
+      if (rules.t1MoveSlToBe && remainingWeight.gt(0)) {
+        if (tightenSl(bePriceD, 'T1 BE SL')) {
+          triggeredRules.push(`SL -> BE (${bePriceD.toFixed(2)})`);
+        }
+      }
+    }
+
+    // 4. T2 Partial Profit Booking
+    if (!t2Hit && rules.t2Enabled && rules.t2Ratio > 0 && remainingWeight.gt(0) && barFavR.gte(rules.t2R)) {
+      t2Hit = true;
+      const w = Decimal.min(remainingWeight, new Decimal(rules.t2Ratio));
+      const fillR = new Decimal(rules.t2R).minus(rules.slippageR);
+      bankedR = bankedR.plus(w.times(fillR));
+      totalFrictionR = totalFrictionR.plus(w.times(rules.slippageR));
+      remainingWeight = remainingWeight.minus(w);
+      triggeredRules.push(`T2 ${w.times(100).toFixed(0)}% @ +${rules.t2R}R`);
+    }
+
+    if (remainingWeight.lte(0)) break;
+
+    // 5. Giveback Auto-Exit check on pullback after hitting minPeakR
+    if (rules.gbEnabled && peakR.gte(rules.gbMinPeakR)) {
+      const gbFloorR = peakR.times(new Decimal(100 - rules.gbMaxPct).dividedBy(100));
+      // If peak happened on an earlier bar, check intrabar low/high; if set on this bar, check bar close
+      const retracePrice = peakUpdatedThisBar
+        ? barCloseD
+        : direction === 'LONG'
+          ? barLowD
+          : barHighD;
+      const retraceR = priceToR(retracePrice);
+      if (retraceR.lte(gbFloorR)) {
+        const netGbR = gbFloorR.minus(rules.slippageR);
+        bankedR = bankedR.plus(remainingWeight.times(netGbR));
+        totalFrictionR = totalFrictionR.plus(remainingWeight.times(rules.slippageR));
+        triggeredRules.push(
+          `Giveback Exit @ ${netGbR.gte(0) ? '+' : ''}${netGbR.toFixed(2)}R (peak +${peakR.toFixed(2)}R)`
+        );
+        remainingWeight = new Decimal(0);
+        break;
+      }
+    }
+
+    // 6. Auto-BE & Continuous Dynamic Trailing SL updates (active starting next candle)
+    if (rules.autoBe && peakR.gte(rules.beTriggerR)) {
+      if (tightenSl(bePriceD, 'Auto-BE SL')) {
+        triggeredRules.push(`Auto-BE armed @ +${rules.beTriggerR}R`);
+      }
+    }
+
+    if (rules.dynTrail && peakR.gte(rules.dynTriggerR)) {
+      if (rules.dynTrailType === 'HIGH_WATER_POINTS') {
+        const dist = new Decimal(Math.max(tickD.toNumber(), rules.dynTrailPoints));
+        const ptsSl =
+          direction === 'LONG'
+            ? peakFavorablePrice.minus(dist)
+            : peakFavorablePrice.plus(dist);
+        const ptsR = priceToR(ptsSl);
+        if (ptsR.gte(0)) {
+          tightenSl(ptsSl, `Pts Trail SL`);
+        }
+      } else {
+        const lockedR = peakR
+          .dividedBy(rules.dynStepR)
+          .floor()
+          .times(rules.dynStepR)
+          .minus(rules.dynStepR);
+        if (lockedR.gte(0)) {
+          const stepSl = lockedR.eq(0) ? bePriceD : rToPrice(lockedR);
+          tightenSl(stepSl, `Step Trail (+${lockedR.toFixed(2)}R)`);
+        }
+      }
+    }
+
+    // 7. Stagnation Time-Stop check
+    if (rules.stagEnabled && t.entryTimeMs) {
+      const elapsedMins = (bar.tMs - t.entryTimeMs) / 60_000;
+      const closeR = priceToR(barCloseD);
+      if (
+        elapsedMins >= rules.stagMins &&
+        closeR.abs().lte(rules.stagMaxR) &&
+        peakR.lte(rules.stagMaxR + 0.15)
+      ) {
+        const netStagR = closeR.minus(rules.slippageR);
+        bankedR = bankedR.plus(remainingWeight.times(netStagR));
+        totalFrictionR = totalFrictionR.plus(remainingWeight.times(rules.slippageR));
+        triggeredRules.push(
+          `Stagnation Exit @ ${netStagR.gte(0) ? '+' : ''}${netStagR.toFixed(2)}R (${Math.round(elapsedMins)}m)`
+        );
+        remainingWeight = new Decimal(0);
+        break;
+      }
+    }
+  }
+
+  // Remaining runner exits at the trade's actual closing R
+  if (remainingWeight.gt(0)) {
+    bankedR = bankedR.plus(remainingWeight.times(actualRD));
+  }
+
+  return {
+    simRD: bankedR,
+    peakMfeR: Number(Decimal.max(peakR, actualRD.gt(0) ? actualRD : 0).toFixed(2)),
+    frictionR: totalFrictionR,
+    candleCount: sortedCandles.length,
+    triggeredRules,
+  };
+}
+
+/**
+ * Pure What-If Auto-Execution Simulator (Feature #8 — Upgraded with Exact OHLC Candle Replay).
+ * Replays Auto-BE, T1/T2 partial ladders, Dynamic Trailing, Giveback Auto-Exit, and Stagnation Time-Stop
+ * bar-by-bar on every trade with stored OHLC candles, falling back cleanly to MFE Estimate (explicitly badged)
+ * when candle snapshots are unavailable. Strictly per-currency isolated.
  */
 export function simulateAutoExecutionRules(
   trades: SimulationHistoricalTrade[],
@@ -477,23 +769,33 @@ export function simulateAutoExecutionRules(
 ): IAutoExecutionSimulationResult {
   const autoBe = Boolean(rules.autoBreakevenEnabled);
   const beTriggerR = rules.autoBreakevenTriggerR ?? 1.0;
+  const beCushionTicks = rules.beCushionTicks ?? 2;
   const t1R = rules.t1MultipleR ?? 1.0;
   const t1Ratio = Math.min(1, Math.max(0, rules.t1ExitRatio ?? 0.5));
+  const t1MoveSlToBe = rules.t1MoveSlToBe !== false;
   const t2Enabled = Boolean(rules.t2Enabled);
   const t2R = rules.t2MultipleR ?? 2.0;
   const t2Ratio = Math.min(1 - t1Ratio, Math.max(0, rules.t2ExitRatio ?? 0.25));
   const dynTrail = Boolean(rules.dynamicTrailingEnabled);
   const dynTriggerR = rules.dynamicTriggerR ?? 1.5;
+  const dynTrailType = rules.dynamicTrailType || 'STEP_R';
   const dynStepR = Math.max(0.25, rules.dynamicStepR ?? 0.5);
+  const dynTrailPoints = Math.max(0.5, rules.dynamicTrailPoints ?? 15);
   const gbEnabled = Boolean(rules.givebackAutoExitEnabled);
   const gbMinPeakR = rules.givebackMinPeakR ?? 1.5;
   const gbMaxPct = Math.min(90, Math.max(10, rules.givebackMaxPercent ?? 35));
+  const stagEnabled = Boolean(rules.stagnationAutoExitEnabled);
+  const stagMins = Math.max(5, rules.stagnationMinutes ?? 45);
+  const stagMaxR = Math.max(0.05, rules.stagnationMaxMoveR ?? 0.3);
+  const slippageR = new Decimal(Math.max(0, rules.slippageRPerFill ?? 0.02));
+  const onlyCandleReplayed = Boolean(rules.onlyCandleReplayed);
 
   const rows: IAutoExecutionSimulationTradeRow[] = [];
   const currencyMap = new Map<
     string,
     {
       tradesCount: number;
+      candleReplayedCount: number;
       actualPnL: Decimal;
       simPnL: Decimal;
       actualR: Decimal;
@@ -504,12 +806,15 @@ export function simulateAutoExecutionRules(
   let tradesImproved = 0;
   let tradesHurt = 0;
   let tradesUnchanged = 0;
+  let candleReplayedCount = 0;
+  let mfeEstimatedCount = 0;
+  let skippedNoRiskCount = 0;
   let totalActualR = new Decimal(0);
   let totalSimR = new Decimal(0);
+  let totalFrictionR = new Decimal(0);
 
   for (const t of trades) {
     const actualPnLD = new Decimal(t.netPnL || 0);
-    // Derive 1R monetary unit cleanly
     let riskUnitD: Decimal;
     let actualRD: Decimal;
 
@@ -523,78 +828,127 @@ export function simulateAutoExecutionRules(
       actualRD = new Decimal(t.realizedR);
       riskUnitD = actualPnLD.dividedBy(actualRD).abs();
     } else {
-      // Skip trades without risk telemetry so simulation stays mathematically grounded
+      skippedNoRiskCount++;
       continue;
     }
 
-    const peakMfeR = Math.max(
-      typeof t.peakMfeR === 'number' && Number.isFinite(t.peakMfeR) ? t.peakMfeR : 0,
-      actualRD.gt(0) ? actualRD.toNumber() : 0
-    );
+    // Attempt exact chronological OHLC candle-by-candle replay first
+    const candleOutcome = replayTradeWithCandles(t, actualRD, {
+      autoBe,
+      beTriggerR,
+      beCushionTicks,
+      t1R,
+      t1Ratio,
+      t1MoveSlToBe,
+      t2Enabled,
+      t2R,
+      t2Ratio,
+      dynTrail,
+      dynTriggerR,
+      dynTrailType,
+      dynStepR,
+      dynTrailPoints,
+      gbEnabled,
+      gbMinPeakR,
+      gbMaxPct,
+      stagEnabled,
+      stagMins,
+      stagMaxR,
+      slippageR,
+    });
 
-    const triggeredRules: string[] = [];
-    let remainingWeight = new Decimal(1);
-    let bankedR = new Decimal(0);
-
-    // 1. T1 Partial Profit Booking
-    if (t1Ratio > 0 && peakMfeR >= t1R) {
-      const w = Decimal.min(remainingWeight, new Decimal(t1Ratio));
-      bankedR = bankedR.plus(w.times(t1R));
-      remainingWeight = remainingWeight.minus(w);
-      triggeredRules.push(`T1 ${(w.times(100)).toFixed(0)}% @ +${t1R}R`);
+    if (onlyCandleReplayed && !candleOutcome) {
+      continue;
     }
 
-    // 2. T2 Partial Profit Booking
-    if (t2Enabled && t2Ratio > 0 && remainingWeight.gt(0) && peakMfeR >= t2R) {
-      const w = Decimal.min(remainingWeight, new Decimal(t2Ratio));
-      bankedR = bankedR.plus(w.times(t2R));
-      remainingWeight = remainingWeight.minus(w);
-      triggeredRules.push(`T2 ${(w.times(100)).toFixed(0)}% @ +${t2R}R`);
-    }
+    let simRD: Decimal;
+    let peakMfeR: number;
+    let rowFrictionR: Decimal;
+    let triggeredRules: string[];
+    let replayMethod: 'CANDLE_REPLAY' | 'MFE_ESTIMATE';
+    let candleCount: number | undefined;
 
-    // 3. Determine floor R for remaining runner (from Auto-BE, Dynamic Step-R Trail, and Giveback Radar)
-    let runnerExitR = actualRD;
+    if (candleOutcome) {
+      replayMethod = 'CANDLE_REPLAY';
+      candleReplayedCount++;
+      simRD = candleOutcome.simRD;
+      peakMfeR = candleOutcome.peakMfeR;
+      rowFrictionR = candleOutcome.frictionR;
+      triggeredRules = candleOutcome.triggeredRules;
+      candleCount = candleOutcome.candleCount;
+    } else {
+      replayMethod = 'MFE_ESTIMATE';
+      mfeEstimatedCount++;
+      peakMfeR = Math.max(
+        typeof t.peakMfeR === 'number' && Number.isFinite(t.peakMfeR) ? t.peakMfeR : 0,
+        actualRD.gt(0) ? actualRD.toNumber() : 0
+      );
+      triggeredRules = [];
+      let remainingWeight = new Decimal(1);
+      let bankedR = new Decimal(0);
+      rowFrictionR = new Decimal(0);
 
-    if (remainingWeight.gt(0)) {
-      let protectedFloorR: Decimal | null = null;
-
-      if (autoBe && peakMfeR >= beTriggerR) {
-        protectedFloorR = new Decimal(0.05); // BE + small cushion
-        triggeredRules.push(`Auto-BE @ +${beTriggerR}R`);
+      if (t1Ratio > 0 && peakMfeR >= t1R) {
+        const w = Decimal.min(remainingWeight, new Decimal(t1Ratio));
+        bankedR = bankedR.plus(w.times(new Decimal(t1R).minus(slippageR)));
+        rowFrictionR = rowFrictionR.plus(w.times(slippageR));
+        remainingWeight = remainingWeight.minus(w);
+        triggeredRules.push(`T1 ${w.times(100).toFixed(0)}% @ +${t1R}R`);
       }
 
-      if (dynTrail && peakMfeR >= dynTriggerR) {
-        const trailFloor = new Decimal(peakMfeR)
-          .dividedBy(dynStepR)
-          .floor()
-          .times(dynStepR)
-          .minus(dynStepR);
-        if (trailFloor.gt(protectedFloorR ?? new Decimal(-999))) {
-          protectedFloorR = trailFloor;
-          triggeredRules.push(`Trail Floor +${trailFloor.toFixed(2)}R`);
+      if (t2Enabled && t2Ratio > 0 && remainingWeight.gt(0) && peakMfeR >= t2R) {
+        const w = Decimal.min(remainingWeight, new Decimal(t2Ratio));
+        bankedR = bankedR.plus(w.times(new Decimal(t2R).minus(slippageR)));
+        rowFrictionR = rowFrictionR.plus(w.times(slippageR));
+        remainingWeight = remainingWeight.minus(w);
+        triggeredRules.push(`T2 ${w.times(100).toFixed(0)}% @ +${t2R}R`);
+      }
+
+      let runnerExitR = actualRD;
+      if (remainingWeight.gt(0)) {
+        let protectedFloorR: Decimal | null = null;
+
+        if ((autoBe && peakMfeR >= beTriggerR) || (t1MoveSlToBe && t1Ratio > 0 && peakMfeR >= t1R)) {
+          protectedFloorR = new Decimal(0.02);
+          triggeredRules.push(`BE Floor (Est.)`);
+        }
+
+        if (dynTrail && peakMfeR >= dynTriggerR && dynTrailType === 'STEP_R') {
+          const trailFloor = new Decimal(peakMfeR)
+            .dividedBy(dynStepR)
+            .floor()
+            .times(dynStepR)
+            .minus(dynStepR);
+          if (trailFloor.gt(protectedFloorR ?? new Decimal(-999))) {
+            protectedFloorR = trailFloor;
+            triggeredRules.push(`Trail Floor +${trailFloor.toFixed(2)}R (Est.)`);
+          }
+        }
+
+        if (gbEnabled && peakMfeR >= gbMinPeakR) {
+          const gbFloor = new Decimal(peakMfeR).times(new Decimal(100 - gbMaxPct).dividedBy(100));
+          if (gbFloor.gt(protectedFloorR ?? new Decimal(-999))) {
+            protectedFloorR = gbFloor;
+            triggeredRules.push(`Giveback Shield +${gbFloor.toFixed(2)}R (Est.)`);
+          }
+        }
+
+        if (protectedFloorR !== null && runnerExitR.lt(protectedFloorR)) {
+          runnerExitR = protectedFloorR.minus(slippageR);
+          rowFrictionR = rowFrictionR.plus(remainingWeight.times(slippageR));
         }
       }
 
-      if (gbEnabled && peakMfeR >= gbMinPeakR) {
-        const gbFloor = new Decimal(peakMfeR).times(new Decimal(100 - gbMaxPct).dividedBy(100));
-        if (gbFloor.gt(protectedFloorR ?? new Decimal(-999))) {
-          protectedFloorR = gbFloor;
-          triggeredRules.push(`Giveback Shield +${gbFloor.toFixed(2)}R`);
-        }
-      }
-
-      if (protectedFloorR !== null && runnerExitR.lt(protectedFloorR)) {
-        runnerExitR = protectedFloorR;
-      }
+      simRD = bankedR.plus(remainingWeight.times(runnerExitR));
     }
 
-    const simRD = bankedR.plus(remainingWeight.times(runnerExitR));
     const simPnLD = simRD.times(riskUnitD);
     const deltaRD = simRD.minus(actualRD);
     const deltaPnLD = simPnLD.minus(actualPnLD);
 
     totalActualR = totalActualR.plus(actualRD);
     totalSimR = totalSimR.plus(simRD);
+    totalFrictionR = totalFrictionR.plus(rowFrictionR);
 
     if (deltaRD.gt(0.02)) tradesImproved++;
     else if (deltaRD.lt(-0.02)) tradesHurt++;
@@ -603,12 +957,14 @@ export function simulateAutoExecutionRules(
     const cur = (t.currency || 'USD').toUpperCase();
     const bucket = currencyMap.get(cur) || {
       tradesCount: 0,
+      candleReplayedCount: 0,
       actualPnL: new Decimal(0),
       simPnL: new Decimal(0),
       actualR: new Decimal(0),
       simR: new Decimal(0),
     };
     bucket.tradesCount++;
+    if (replayMethod === 'CANDLE_REPLAY') bucket.candleReplayedCount++;
     bucket.actualPnL = bucket.actualPnL.plus(actualPnLD);
     bucket.simPnL = bucket.simPnL.plus(simPnLD);
     bucket.actualR = bucket.actualR.plus(actualRD);
@@ -618,8 +974,12 @@ export function simulateAutoExecutionRules(
     rows.push({
       tradeId: t.id,
       symbol: t.symbol,
+      direction: t.direction,
       date: t.date,
       currency: cur,
+      replayMethod,
+      candleResolution: replayMethod === 'CANDLE_REPLAY' ? t.candleResolution : undefined,
+      candleCount,
       actualR: Number(actualRD.toFixed(2)),
       simulatedR: Number(simRD.toFixed(2)),
       deltaR: Number(deltaRD.toFixed(2)),
@@ -627,6 +987,7 @@ export function simulateAutoExecutionRules(
       simulatedPnL: Number(simPnLD.toFixed(2)),
       deltaPnL: Number(deltaPnLD.toFixed(2)),
       peakMfeR: Number(peakMfeR.toFixed(2)),
+      estimatedFrictionR: Number(rowFrictionR.toFixed(3)),
       triggeredRules,
     });
   }
@@ -635,6 +996,7 @@ export function simulateAutoExecutionRules(
     ([currency, b]) => ({
       currency,
       tradesCount: b.tradesCount,
+      candleReplayedCount: b.candleReplayedCount,
       actualNetPnL: Number(b.actualPnL.toFixed(2)),
       simulatedNetPnL: Number(b.simPnL.toFixed(2)),
       deltaPnL: Number(b.simPnL.minus(b.actualPnL).toFixed(2)),
@@ -648,13 +1010,17 @@ export function simulateAutoExecutionRules(
 
   return {
     tradesEvaluated: rows.length,
+    candleReplayedCount,
+    mfeEstimatedCount,
+    skippedNoRiskCount,
     tradesImproved,
     tradesHurt,
     tradesUnchanged,
     actualTotalR: Number(totalActualR.toFixed(2)),
     simulatedTotalR: Number(totalSimR.toFixed(2)),
     deltaR: Number(totalSimR.minus(totalActualR).toFixed(2)),
+    totalFrictionR: Number(totalFrictionR.toFixed(2)),
     byCurrency,
-    topImpactedTrades: rows.slice(0, 15),
+    topImpactedTrades: rows.slice(0, 50),
   };
 }

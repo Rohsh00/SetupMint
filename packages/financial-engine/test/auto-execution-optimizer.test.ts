@@ -264,4 +264,82 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
     expect(res.byDate.length).toBe(1);
     expect(res.byDate[0].key).toBe('2026-01-05');
   });
+
+  it('detects 1-Trade Spikes and ranks broad multi-trade Consistent Profit rules ahead of single-trade flukes', () => {
+    // 6 giveback trades across 6 different days where price reaches +1.6R then reverses to -0.8R (rescued by Auto-BE @ 1.0R!)
+    // + 1 single monster outlier trade that reaches +12.5R then exits at +1.5R (ONLY Fixed 1:12 catches it; 1 trade!)
+    const trades: SimulationHistoricalTrade[] = [];
+    for (let i = 0; i < 6; i++) {
+      const base = Date.UTC(2026, 0, 1 + i * 2, 10, 0, 0);
+      trades.push({
+        id: `gb_${i}`,
+        symbol: 'CRUDEOILMINI',
+        direction: 'LONG',
+        date: `2026-01-${String(1 + i * 2).padStart(2, '0')}`,
+        currency: 'INR',
+        netPnL: -800,
+        realizedR: -0.8,
+        initialRiskAmount: 1000,
+        entryPrice: 100,
+        exitPrice: 92,
+        initialStopLoss: 90,
+        tickSize: 0.05,
+        entryTimeMs: base,
+        exitTimeMs: base + 15 * 60_000,
+        candles: [
+          { t: base / 1000, o: 100, h: 116, l: 99, c: 115 }, // hits +1.6R
+          { t: (base + 5 * 60_000) / 1000, o: 115, h: 115, l: 91, c: 92 }, // reverses to -0.8R!
+        ],
+        candleResolution: '5',
+      });
+    }
+
+    // Single monster outlier trade on Jan 15
+    const baseOut = Date.UTC(2026, 0, 15, 10, 0, 0);
+    trades.push({
+      id: 'outlier_1',
+      symbol: 'CRUDEOILMINI',
+      direction: 'LONG',
+      date: '2026-01-15',
+      currency: 'INR',
+      netPnL: 1500,
+      realizedR: 1.5,
+      initialRiskAmount: 1000,
+      entryPrice: 100,
+      exitPrice: 115,
+      initialStopLoss: 90,
+      tickSize: 0.05,
+      entryTimeMs: baseOut,
+      exitTimeMs: baseOut + 15 * 60_000,
+      candles: [
+        { t: baseOut / 1000, o: 100, h: 108, l: 99, c: 107 },
+        { t: (baseOut + 5 * 60_000) / 1000, o: 107, h: 225, l: 106, c: 115 }, // 1-trade +12.5R spike!
+      ],
+      candleResolution: '5',
+    });
+
+    const opt = optimizeAutoExecutionRules(trades, {
+      objective: 'CONSISTENT_PROFIT',
+      includeHighRrScenarios: true,
+      allowPostExitCandles: false,
+      slippageRPerFill: 0.02,
+    });
+
+    // Fixed 1:12 (No BE) ONLY improved 1 trade -> MUST be tagged SINGLE_TRADE_SPIKE!
+    const fixed12 = opt.allScenarios.find((s) => s.name === 'Fixed 1:12 Full Target (No BE)');
+    expect(fixed12).toBeDefined();
+    expect(fixed12!.consistency.isSingleTradeSpike).toBe(true);
+    expect(fixed12!.consistency.badge).toBe('SINGLE_TRADE_SPIKE');
+    expect(fixed12!.consistency.top1ContributionPercent).toBeGreaterThanOrEqual(95);
+
+    // Best Consistent scenario MUST be a broad multi-trade rule (NOT a 1-trade spike!)
+    expect(opt.consistentEdgeCount).toBeGreaterThan(0);
+    expect(opt.bestConsistentScenario.consistency.isSingleTradeSpike).toBe(false);
+    expect(opt.bestConsistentScenario.consistency.badge).toBe('CONSISTENT_EDGE');
+    expect(opt.bestConsistentScenario.tradesImproved).toBeGreaterThanOrEqual(5);
+    expect(opt.bestConsistentScenario.consistency.daysImproved).toBeGreaterThanOrEqual(5);
+    expect(opt.bestConsistentScenario.consistency.bootstrapBeatActualPercent).toBeGreaterThanOrEqual(70);
+    // And in CONSISTENT_PROFIT objective, rank #1 MUST NOT be a 1-trade spike!
+    expect(opt.topScenarios[0].consistency.isSingleTradeSpike).toBe(false);
+  });
 });

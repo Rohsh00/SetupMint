@@ -36,7 +36,13 @@ export class AutoExecutionAiAdvisorService {
         : await AutoExecutionAuditService.optimizeForUser(params.userId, params.optimizerInput || {});
 
     const baseline = opt.actualBaseline;
-    const winner = opt.anyScenarioBeatsActual ? opt.bestEdgeScenario : opt.maxProfitScenario;
+    const consistentWinner = opt.bestConsistentScenario || opt.bestEdgeScenario;
+    const winner =
+      opt.consistentEdgeCount > 0
+        ? consistentWinner
+        : opt.anyScenarioBeatsActual
+          ? consistentWinner
+          : opt.maxProfitScenario;
     const maxP = opt.maxProfitScenario;
     const highRr = opt.bestHighRrScenario;
     const isSingle = opt.isSingleCurrency && Boolean(opt.primaryCurrency);
@@ -44,6 +50,16 @@ export class AutoExecutionAiAdvisorService {
 
     // 1. Deterministic Quant Leak Detection from the exact 200+ scenario matrix
     const detectedLeaks: IAutoExecutionAiLeakItem[] = [];
+
+    // Leak 0: Single-Trade Outlier Warning if raw max profit was carried by 1 trade!
+    if (maxP.consistency?.isSingleTradeSpike) {
+      detectedLeaks.push({
+        title: 'Raw Max Profit Is a 1-Trade Spike (Not Broad Consistency)',
+        severity: 'HIGH',
+        impactSummary: `${maxP.consistency.top1ContributionPercent}% from 1 trade (${maxP.consistency.top1TradeSymbol || ''})`,
+        explanation: `"${maxP.name}" got ${maxP.consistency.top1ContributionPercent}% of its extra gain from a single trade (${maxP.consistency.top1TradeSymbol} on ${maxP.consistency.top1TradeDate}). Without that 1 trade, extra gain drops to ${fmtR(maxP.consistency.exTop1DeltaR)}. Prefer "${consistentWinner.name}" (Consistency ${consistentWinner.consistency?.consistencyScore ?? 0}/100) or test a wider multi-month range.`,
+      });
+    }
 
     // Leak A: Check Tight 1.0R Auto-BE Choke Cost
     const tightBe = opt.allScenarios.find(
@@ -123,14 +139,19 @@ export class AutoExecutionAiAdvisorService {
       : fmtR(baseline.actualTotalR);
 
     const deterministicReport: IAutoExecutionAiAdvisorReport = {
-      headlineVerdict: opt.anyScenarioBeatsActual
-        ? `Strong Automation Edge: "${winner.name}" adds ${isSingle ? fmtCurr(winner.deltaPrimaryPnL ?? 0, cur) : fmtR(winner.deltaR)} over your actual exits`
-        : `Manual Exits Win Here: Keep your real exits (${baselineMoneyStr}) and avoid tight automation`,
+      headlineVerdict:
+        opt.consistentEdgeCount > 0
+          ? `Consistent Multi-Trade Edge: "${winner.name}" adds ${isSingle ? fmtCurr(winner.deltaPrimaryPnL ?? 0, cur) : fmtR(winner.deltaR)} (Consistency ${winner.consistency?.consistencyScore ?? 0}/100)`
+          : opt.anyScenarioBeatsActual && maxP.consistency?.isSingleTradeSpike
+            ? `Caution — 1-Trade Spike Detected: "${maxP.name}" relies on 1 trade (${maxP.consistency.top1ContributionPercent}% share); test a wider date range`
+            : opt.anyScenarioBeatsActual
+              ? `Automation Edge Found: "${winner.name}" adds ${isSingle ? fmtCurr(winner.deltaPrimaryPnL ?? 0, cur) : fmtR(winner.deltaR)} over your actual exits`
+              : `Manual Exits Win Here: Keep your real exits (${baselineMoneyStr}) and avoid tight automation`,
       confidenceGrade,
       recommendedProfileName: opt.anyScenarioBeatsActual ? winner.name : 'Keep Manual Exits + Wide Safety Net',
       recommendedRules: opt.anyScenarioBeatsActual ? winner.rules : baseline.rules,
       executiveAnalysis: opt.anyScenarioBeatsActual
-        ? `Across ${opt.tradesEvaluated} evaluated trades (${opt.candleCoveragePercent}% exact OHLC bar-by-bar replay) and ${opt.totalScenariosTested} scanned scenarios, ${opt.beatingActualCount} configuration(s) beat your actual profit of ${baselineMoneyStr}. Top money earner "${maxP.name}" achieved ${isSingle ? fmtCurr(maxP.simulatedPrimaryPnL ?? 0, cur) : fmtR(maxP.simulatedTotalR)} (${fmtR(maxP.simulatedTotalR)}, Win Rate ${maxP.simulatedWinRate}%, Profit Factor ${maxP.simulatedProfitFactor}, Max DD ${maxP.simulatedMaxDrawdownR}R).`
+        ? `Across ${opt.tradesEvaluated} evaluated trades (${opt.candleCoveragePercent}% exact OHLC replay) and ${opt.totalScenariosTested} scanned scenarios, ${opt.beatingActualCount} beat actual profit and ${opt.consistentEdgeCount} passed multi-trade Consistency Edge verification. Recommended consistent rule "${winner.name}" earned ${winnerMoneyStr} (Consistency ${winner.consistency?.consistencyScore ?? 0}/100, improved ${winner.tradesImproved} trades across ${winner.consistency?.daysImproved ?? 0}/${winner.consistency?.daysEvaluated ?? 0} days, ${winner.consistency?.bootstrapBeatActualPercent ?? 0}% bootstrap repeatability).`
         : `Across ${opt.tradesEvaluated} evaluated trades and ${opt.totalScenariosTested} tested rule configurations, your actual trading (${baselineMoneyStr}) outperformed every automated rule. Tight breakeven and early partial cuts reduced net profit more than they saved.`,
       whyWinnerWorks: opt.anyScenarioBeatsActual
         ? `Settings (${winner.ruleSummary}) fit your real excursion profile: they preserved big winners while improving ${winner.tradesImproved} trade(s) and hurting only ${winner.tradesHurt} trade(s) (70/30 walk-forward status: ${winner.robustness.replace('_', ' ')}).`
@@ -191,8 +212,23 @@ export class AutoExecutionAiAdvisorService {
           pf: maxP.simulatedProfitFactor,
           maxDdR: maxP.simulatedMaxDrawdownR,
           robustness: maxP.robustness,
-          inSampleDeltaR: maxP.inSampleDeltaR,
-          outOfSampleDeltaR: maxP.outOfSampleDeltaR,
+          consistencyBadge: maxP.consistency?.badge,
+          consistencyScore: maxP.consistency?.consistencyScore,
+          top1ContributionPercent: maxP.consistency?.top1ContributionPercent,
+          exTop1DeltaR: maxP.consistency?.exTop1DeltaR,
+          bootstrapBeatActualPercent: maxP.consistency?.bootstrapBeatActualPercent,
+        },
+        bestConsistent: {
+          name: consistentWinner.name,
+          rules: consistentWinner.ruleSummary,
+          totalR: consistentWinner.simulatedTotalR,
+          money: consistentWinner.simulatedPrimaryPnL,
+          deltaMoney: consistentWinner.deltaPrimaryPnL,
+          consistencyBadge: consistentWinner.consistency?.badge,
+          consistencyScore: consistentWinner.consistency?.consistencyScore,
+          daysImprovedPercent: consistentWinner.consistency?.daysImprovedPercent,
+          weeksImprovedPercent: consistentWinner.consistency?.weeksImprovedPercent,
+          bootstrapBeatActualPercent: consistentWinner.consistency?.bootstrapBeatActualPercent,
         },
         bestEdge: {
           name: opt.bestEdgeScenario.name,

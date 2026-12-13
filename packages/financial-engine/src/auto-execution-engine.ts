@@ -1,5 +1,7 @@
 import Decimal from './decimal.js';
 import type {
+  ConsistencyBadge,
+  IAutoExecutionConsistencyMetrics,
   IAutoExecutionDrilldownBucket,
   IAutoExecutionEquityPoint,
   IAutoExecutionSimulationCurrencyBreakdown,
@@ -935,9 +937,232 @@ export interface SimulationProgressEvent {
   candleReplayedSoFar: number;
 }
 
+function getIsoWeekKey(dateStr: string): string {
+  const ts = Date.parse(`${dateStr}T00:00:00Z`);
+  if (!Number.isFinite(ts)) return dateStr || 'Unknown';
+  const d = new Date(ts);
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function computeEquitySmoothnessPercent(curve: IAutoExecutionEquityPoint[]): number {
+  const n = curve.length;
+  if (n < 3) return 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += i + 1;
+    sumY += curve[i].simulatedCumR;
+  }
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = i + 1 - meanX;
+    const dy = curve[i].simulatedCumR - meanY;
+    sxy += dx * dy;
+    sxx += dx * dx;
+    syy += dy * dy;
+  }
+  if (sxx <= 0 || syy <= 0 || sxy <= 0) return 0; // downward or flat curve has 0 positive smoothness
+  const r2 = (sxy * sxy) / (sxx * syy);
+  return Math.max(0, Math.min(100, Math.round(r2 * 100)));
+}
+
+function computeConsistencyMetrics(params: {
+  rows: IAutoExecutionSimulationTradeRow[];
+  equityCurve: IAutoExecutionEquityPoint[];
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  byDate: IAutoExecutionDrilldownBucket[];
+  tradesImproved: number;
+  tradesHurt: number;
+  totalActualR: Decimal;
+  totalSimR: Decimal;
+}): IAutoExecutionConsistencyMetrics {
+  const { rows, equityCurve, byCurrency, byDate, tradesImproved, tradesHurt, totalActualR, totalSimR } = params;
+  const n = rows.length;
+  const isSingle = byCurrency.length === 1;
+  const singleCurr = isSingle ? byCurrency[0] : undefined;
+  const totalDeltaR = totalSimR.minus(totalActualR).toNumber();
+  const totalSimRNum = totalSimR.toNumber();
+
+  if (n === 0) {
+    return {
+      consistencyScore: 0,
+      badge: 'LOW_SAMPLE',
+      isSingleTradeSpike: false,
+      top1ContributionPercent: 0,
+      exTop1SimulatedR: 0,
+      exTop1DeltaR: 0,
+      daysEvaluated: 0,
+      daysImproved: 0,
+      daysImprovedPercent: 0,
+      weeksEvaluated: 0,
+      weeksImproved: 0,
+      weeksImprovedPercent: 0,
+      equitySmoothnessPercent: 0,
+      bootstrapBeatActualPercent: 0,
+      summaryReason: 'No evaluated trades available for consistency analysis.',
+    };
+  }
+
+  // 1. Identify #1 highest-impact trade (by real money delta when single-currency, else by deltaR)
+  let top1 = rows[0];
+  let top1Metric = isSingle ? top1.deltaPnL : top1.deltaR;
+  for (let i = 1; i < n; i++) {
+    const m = isSingle ? rows[i].deltaPnL : rows[i].deltaR;
+    if (m > top1Metric) {
+      top1 = rows[i];
+      top1Metric = m;
+    }
+  }
+
+  // Ex-Top-1 background stress test (all trades still counted in real totals!)
+  const exTop1SimulatedR = Number((totalSimRNum - top1.simulatedR).toFixed(2));
+  const exTop1DeltaR = Number((totalDeltaR - top1.deltaR).toFixed(2));
+  const exTop1PrimaryPnL = singleCurr
+    ? Number((singleCurr.simulatedNetPnL - top1.simulatedPnL).toFixed(2))
+    : undefined;
+  const exTop1DeltaPrimaryPnL = singleCurr
+    ? Number((singleCurr.deltaPnL - top1.deltaPnL).toFixed(2))
+    : undefined;
+
+  // Top-1 Concentration %
+  let top1ContributionPercent = 0;
+  if (singleCurr && singleCurr.deltaPnL > 0.01) {
+    top1ContributionPercent = Math.max(0, Math.min(100, Number(((top1.deltaPnL / singleCurr.deltaPnL) * 100).toFixed(1))));
+  } else if (!singleCurr && totalDeltaR > 0.01) {
+    top1ContributionPercent = Math.max(0, Math.min(100, Number(((top1.deltaR / totalDeltaR) * 100).toFixed(1))));
+  } else if (totalSimRNum > 0.01) {
+    const maxSimRow = rows.reduce((best, r) => (r.simulatedR > best.simulatedR ? r : best), rows[0]);
+    top1ContributionPercent = Math.max(0, Math.min(100, Number(((maxSimRow.simulatedR / totalSimRNum) * 100).toFixed(1))));
+  }
+
+  // 2. Multi-Day & Multi-Week Consistency
+  const daysEvaluated = byDate.length;
+  const daysImproved = byDate.filter((d) => {
+    if (isSingle && d.byCurrency.length === 1) return d.byCurrency[0].deltaPnL > 0.01;
+    return d.deltaR > 0.01;
+  }).length;
+  const daysImprovedPercent = daysEvaluated > 0 ? Number(((daysImproved / daysEvaluated) * 100).toFixed(1)) : 0;
+
+  const weekDeltas = new Map<string, number>();
+  for (const r of rows) {
+    const wk = getIsoWeekKey(r.date);
+    const val = isSingle ? r.deltaPnL : r.deltaR;
+    weekDeltas.set(wk, (weekDeltas.get(wk) || 0) + val);
+  }
+  const weeksEvaluated = weekDeltas.size;
+  let weeksImproved = 0;
+  for (const v of weekDeltas.values()) {
+    if (v > 0.01) weeksImproved++;
+  }
+  const weeksImprovedPercent = weeksEvaluated > 0 ? Number(((weeksImproved / weeksEvaluated) * 100).toFixed(1)) : 0;
+
+  // 3. Equity Curve Smoothness (R^2)
+  const equitySmoothnessPercent = computeEquitySmoothnessPercent(equityCurve);
+
+  // 4. Deterministic 300-run Bootstrap Resampling Probability of Beating Actual
+  const deltas = rows.map((r) => (isSingle ? r.deltaPnL : r.deltaR));
+  const trials = 300;
+  const rand = mulberry32(n * 2654435761 + Math.round(Math.abs(totalDeltaR * 100)));
+  let beatCount = 0;
+  for (let t = 0; t < trials; t++) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      sum += deltas[Math.floor(rand() * n)];
+    }
+    if (sum > 0.01) beatCount++;
+  }
+  const bootstrapBeatActualPercent = Number(((beatCount / trials) * 100).toFixed(1));
+
+  const beatsActual = singleCurr ? singleCurr.deltaPnL > 0.01 : totalDeltaR > 0.02;
+  const exTop1StillBeats = singleCurr ? (exTop1DeltaPrimaryPnL ?? 0) > 0.01 : exTop1DeltaR > 0.01;
+
+  // Single-trade spike detector:
+  // If the rule beats actual overall, yet removing 1 trade wipes out the gain OR >65% came from 1 trade OR <2 trades improved -> 1-Trade Spike!
+  const isSingleTradeSpike = Boolean(
+    beatsActual &&
+      (tradesImproved < 2 || top1ContributionPercent > 65 || !exTop1StillBeats)
+  );
+
+  // 5. Composite Consistency Score (0 - 100)
+  let score = 20;
+  if (beatsActual) score += 15;
+  if (exTop1StillBeats) score += 20;
+  score += Math.round((100 - top1ContributionPercent) * 0.15); // lower single-trade share = higher score
+  score += Math.round(daysImprovedPercent * 0.12);
+  score += Math.round(equitySmoothnessPercent * 0.08);
+  score += Math.round(bootstrapBeatActualPercent * 0.15);
+  const netBreadth = tradesImproved - tradesHurt;
+  if (netBreadth >= 3) score += 8;
+  else if (netBreadth >= 1) score += 4;
+  else if (netBreadth < 0) score -= 12;
+  if (isSingleTradeSpike) score = Math.min(score, 42);
+  if (!beatsActual) score = Math.min(score, 48);
+  const consistencyScore = Math.max(0, Math.min(100, Math.round(score)));
+
+  let badge: ConsistencyBadge = 'MODERATE';
+  let summaryReason = '';
+  if (n < 5) {
+    badge = 'LOW_SAMPLE';
+    summaryReason = `Only ${n} trade(s) evaluated — need 5+ trades to verify multi-trade consistency.`;
+  } else if (isSingleTradeSpike) {
+    badge = 'SINGLE_TRADE_SPIKE';
+    summaryReason = `1-Trade Spike: ${top1ContributionPercent}% of extra gain came from 1 trade (${top1.symbol} on ${top1.date}). Without that trade, extra gain drops to ${exTop1DeltaR >= 0 ? '+' : ''}${exTop1DeltaR}R.`;
+  } else if (beatsActual && tradesImproved >= 2 && exTop1StillBeats && bootstrapBeatActualPercent >= 60 && consistencyScore >= 55) {
+    badge = 'CONSISTENT_EDGE';
+    summaryReason = `Consistent multi-trade edge: improved ${tradesImproved} trades across ${daysImproved}/${daysEvaluated} days (${bootstrapBeatActualPercent}% bootstrap confidence) and still beats actual without the #1 trade.`;
+  } else if (!beatsActual) {
+    badge = 'MODERATE';
+    summaryReason = `Did not beat your actual profit overall (${tradesImproved} improved vs ${tradesHurt} reduced).`;
+  } else {
+    badge = 'MODERATE';
+    summaryReason = `Moderate consistency: ${tradesImproved} trades improved across ${daysImproved}/${daysEvaluated} days (${top1ContributionPercent}% from #1 trade, ${bootstrapBeatActualPercent}% bootstrap confidence).`;
+  }
+
+  return {
+    consistencyScore,
+    badge,
+    isSingleTradeSpike,
+    top1ContributionPercent,
+    top1TradeSymbol: top1.symbol,
+    top1TradeDate: top1.date,
+    top1TradeDeltaR: top1.deltaR,
+    exTop1SimulatedR,
+    exTop1DeltaR,
+    exTop1PrimaryPnL,
+    exTop1DeltaPrimaryPnL,
+    daysEvaluated,
+    daysImproved,
+    daysImprovedPercent,
+    weeksEvaluated,
+    weeksImproved,
+    weeksImprovedPercent,
+    equitySmoothnessPercent,
+    bootstrapBeatActualPercent,
+    summaryReason,
+  };
+}
+
 /**
  * Pure What-If Auto-Execution Simulator (Feature #8 — Upgraded with Exact OHLC Candle Replay,
- * Step-by-Step Tranche Math Proof, Equity Curves, and Before/After KPIs).
+ * Step-by-Step Tranche Math Proof, Equity Curves, Before/After KPIs, and Multi-Trade Consistency Audit).
  */
 export function simulateAutoExecutionRules(
   trades: SimulationHistoricalTrade[],
@@ -1421,6 +1646,17 @@ export function simulateAutoExecutionRules(
   const byDirection = buildDrilldown((r) => r.direction || 'LONG', (k) => k, 'DELTA');
   const byDate = buildDrilldown((r) => r.date || 'Unknown', (k) => k, 'DATE_DESC');
 
+  const consistency = computeConsistencyMetrics({
+    rows,
+    equityCurve,
+    byCurrency,
+    byDate,
+    tradesImproved,
+    tradesHurt,
+    totalActualR,
+    totalSimR,
+  });
+
   rows.sort((a, b) => Math.abs(b.deltaR) - Math.abs(a.deltaR));
 
   const n = rows.length;
@@ -1449,6 +1685,7 @@ export function simulateAutoExecutionRules(
     actualMaxDrawdownR: Number(actualMaxDdR.toFixed(2)),
     simulatedMaxDrawdownR: Number(simMaxDdR.toFixed(2)),
     totalFrictionR: Number(totalFrictionR.toFixed(2)),
+    consistency,
     byCurrency,
     bySymbol,
     byDirection,

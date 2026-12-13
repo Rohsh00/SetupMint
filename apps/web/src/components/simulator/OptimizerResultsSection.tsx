@@ -31,6 +31,7 @@ import InfoOutlined from '@mui/icons-material/InfoOutlined';
 import VisibilityRounded from '@mui/icons-material/VisibilityRounded';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
 import type {
+  ConsistencyBadge,
   IAutoExecutionOptimizerCandidate,
   IAutoExecutionOptimizerResult,
   IAutoExecutionSimulationInput,
@@ -77,6 +78,33 @@ function fmtDeltaCurrencyList(cand: IAutoExecutionOptimizerCandidate): string {
       return `${sign}${sym}${Math.abs(b.deltaPnL).toLocaleString(undefined, { maximumFractionDigits: 0 })} vs actual`;
     })
     .join(' · ');
+}
+
+function ConsistencyChip({ cand }: { cand: IAutoExecutionOptimizerCandidate }) {
+  const c = cand.consistency;
+  if (!c) return null;
+  const map: Record<
+    ConsistencyBadge,
+    { label: string; color: 'success' | 'info' | 'warning' | 'default' }
+  > = {
+    CONSISTENT_EDGE: { label: `Consistent (${c.consistencyScore})`, color: 'success' },
+    MODERATE: { label: `Moderate (${c.consistencyScore})`, color: 'info' },
+    SINGLE_TRADE_SPIKE: { label: '1-Trade Spike', color: 'warning' },
+    LOW_SAMPLE: { label: 'Low Sample', color: 'default' },
+  };
+  const cfg = map[c.badge] || map.MODERATE;
+  const tip = `${c.summaryReason} | Days improved: ${c.daysImproved}/${c.daysEvaluated} (${c.daysImprovedPercent}%) · Weeks improved: ${c.weeksImproved}/${c.weeksEvaluated} (${c.weeksImprovedPercent}%) · Top-1 trade share: ${c.top1ContributionPercent}% · Bootstrap confidence: ${c.bootstrapBeatActualPercent}% · Equity smoothness: ${c.equitySmoothnessPercent}%`;
+  return (
+    <Tooltip title={tip} arrow>
+      <Chip
+        size="small"
+        color={cfg.color}
+        variant={c.badge === 'CONSISTENT_EDGE' || c.badge === 'SINGLE_TRADE_SPIKE' ? 'filled' : 'outlined'}
+        label={cfg.label}
+        sx={{ height: 20, fontSize: '0.64rem', fontWeight: 800, cursor: 'pointer' }}
+      />
+    </Tooltip>
+  );
 }
 
 function RobustnessChip({ cand }: { cand: IAutoExecutionOptimizerCandidate }) {
@@ -133,6 +161,7 @@ export function OptimizerResultsSection({
   const [rrFilter, setRrFilter] = useState<string>('ALL');
   const [profitableOnly, setProfitableOnly] = useState(false);
   const [robustOnly, setRobustOnly] = useState(false);
+  const [hideSpikes, setHideSpikes] = useState(false);
   const [showAllRows, setShowAllRows] = useState(false);
 
   const filteredScenarios = useMemo(() => {
@@ -141,11 +170,19 @@ export function OptimizerResultsSection({
       if (rrFilter !== 'ALL' && c.rrTierLabel !== rrFilter) return false;
       if (profitableOnly && c.simulatedTotalR <= 0) return false;
       if (robustOnly && c.robustness !== 'ROBUST_EDGE') return false;
+      if (hideSpikes && c.consistency?.isSingleTradeSpike) return false;
       return true;
     });
-  }, [result.allScenarios, categoryFilter, rrFilter, profitableOnly, robustOnly]);
+  }, [result.allScenarios, categoryFilter, rrFilter, profitableOnly, robustOnly, hideSpikes]);
 
   const visibleRows = showAllRows ? filteredScenarios : filteredScenarios.slice(0, 25);
+
+  const primaryWinner =
+    result.consistentEdgeCount > 0 && result.bestConsistentScenario
+      ? result.bestConsistentScenario
+      : result.objective === 'CONSISTENT_PROFIT' && result.bestConsistentScenario
+        ? result.bestConsistentScenario
+        : result.maxProfitScenario;
 
   const champions: Array<{
     key: string;
@@ -156,27 +193,29 @@ export function OptimizerResultsSection({
     cand: IAutoExecutionOptimizerCandidate;
   }> = [
     {
-      key: 'maxProfit',
-      badge: 'MAX PROFIT SCENARIO',
-      tip: 'Single highest total Net R & per-currency profit across every scenario tested (1:1 through 1:10).',
+      key: 'consistent',
+      badge: 'BEST CONSISTENT PROFIT',
+      tip: 'Highest overall real profit that works consistently across MANY trades, days, and weeks — automatically downgrading 1-trade lucky spikes.',
       color: '#10b981',
-      icon: <EmojiEventsRounded sx={{ fontSize: 18, color: '#10b981' }} />,
-      cand: result.maxProfitScenario,
+      icon: <AutoGraphRounded sx={{ fontSize: 18, color: '#10b981' }} />,
+      cand: result.bestConsistentScenario || result.bestEdgeScenario,
     },
     {
-      key: 'bestEdge',
-      badge: 'BEST RISK-ADJUSTED EDGE',
-      tip: 'Highest composite Edge Score balancing Net R, Calmar ratio (Profit/Drawdown), Profit Factor, and 70/30 Walk-Forward Robustness.',
+      key: 'maxProfit',
+      badge: result.maxProfitScenario.consistency?.isSingleTradeSpike
+        ? 'RAW MAX PROFIT (1-TRADE SPIKE)'
+        : 'MAX OVERALL PROFIT',
+      tip: 'Single highest raw total profit across every scenario tested (1:1 through 1:15). Check the Consistency tag to see whether it is broad or carried by 1 trade.',
       color: '#8b5cf6',
-      icon: <AutoGraphRounded sx={{ fontSize: 18, color: '#8b5cf6' }} />,
-      cand: result.bestEdgeScenario,
+      icon: <EmojiEventsRounded sx={{ fontSize: 18, color: '#8b5cf6' }} />,
+      cand: result.maxProfitScenario,
     },
     ...(result.bestHighRrScenario
       ? [
           {
             key: 'highRr',
-            badge: `BEST HIGH-RR (${result.bestHighRrScenario.rrTierLabel || '1:5–1:10'})`,
-            tip: 'Top-performing High-RR target/runner setup across 1:3, 1:4, 1:5, 1:7, and 1:10 scenarios.',
+            badge: `BEST HIGH-RR (${result.bestHighRrScenario.rrTierLabel || '1:5–1:15'})`,
+            tip: 'Top-performing High-RR target/runner setup across 1:3 through 1:15 scenarios.',
             color: '#f59e0b',
             icon: <RocketLaunchRounded sx={{ fontSize: 18, color: '#f59e0b' }} />,
             cand: result.bestHighRrScenario,
@@ -195,44 +234,52 @@ export function OptimizerResultsSection({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
-      {/* Executive Answer Banner: Exact Max Profit On Which Scenario (Honest Money-First Verdict!) */}
+      {/* Executive Answer Banner: Consistent Overall Profit First (Warns Clearly on 1-Trade Spikes!) */}
       <Card
         variant="outlined"
         sx={{
           borderRadius: 2.5,
-          borderColor: result.anyScenarioBeatsActual ? 'success.main' : 'warning.main',
-          bgcolor: alpha(result.anyScenarioBeatsActual ? '#10b981' : '#f59e0b', isDark ? 0.09 : 0.05),
+          borderColor:
+            result.consistentEdgeCount > 0
+              ? 'success.main'
+              : result.anyScenarioBeatsActual
+                ? 'warning.main'
+                : 'warning.main',
+          bgcolor: alpha(result.consistentEdgeCount > 0 ? '#10b981' : '#f59e0b', isDark ? 0.09 : 0.05),
         }}
       >
         <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-                <EmojiEventsRounded sx={{ color: result.anyScenarioBeatsActual ? 'success.main' : 'warning.main', fontSize: 22 }} />
+                <EmojiEventsRounded sx={{ color: result.consistentEdgeCount > 0 ? 'success.main' : 'warning.main', fontSize: 22 }} />
                 <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
-                  {result.anyScenarioBeatsActual
-                    ? `Max Profit Found On: ${result.maxProfitScenario.name}`
-                    : `Your Actual Trading Beat All Automated Rules (Closest: ${result.maxProfitScenario.name})`}
+                  {result.consistentEdgeCount > 0
+                    ? `Best Consistent Profit Rule: ${primaryWinner.name}`
+                    : result.anyScenarioBeatsActual
+                      ? `Top Profit (1-Trade Spike Warning): ${primaryWinner.name}`
+                      : `Your Actual Trading Beat All Automated Rules (Closest: ${primaryWinner.name})`}
                 </Typography>
                 <Chip
                   size="small"
-                  color={result.anyScenarioBeatsActual ? 'success' : 'warning'}
+                  color={result.consistentEdgeCount > 0 ? 'success' : 'warning'}
                   label={
-                    result.isSingleCurrency && typeof result.maxProfitScenario.simulatedPrimaryPnL === 'number'
-                      ? `${fmtCurrencyList(result.maxProfitScenario)} (${fmtDeltaCurrencyList(result.maxProfitScenario)}) · ${fmtR(result.maxProfitScenario.simulatedTotalR)}`
-                      : `${fmtR(result.maxProfitScenario.simulatedTotalR)} (${fmtR(result.maxProfitScenario.deltaR)} vs Actual)`
+                    result.isSingleCurrency && typeof primaryWinner.simulatedPrimaryPnL === 'number'
+                      ? `${fmtCurrencyList(primaryWinner)} (${fmtDeltaCurrencyList(primaryWinner)}) · ${fmtR(primaryWinner.simulatedTotalR)}`
+                      : `${fmtR(primaryWinner.simulatedTotalR)} (${fmtR(primaryWinner.deltaR)} vs Actual)`
                   }
                   sx={{ fontWeight: 900 }}
                 />
-                <RobustnessChip cand={result.maxProfitScenario} />
+                <ConsistencyChip cand={primaryWinner} />
+                <RobustnessChip cand={primaryWinner} />
               </Box>
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                <strong>Settings:</strong> {result.maxProfitScenario.ruleSummary} ·{' '}
+                <strong>Settings:</strong> {primaryWinner.ruleSummary} ·{' '}
                 <strong>Actual Baseline:</strong> {fmtCurrencyList(result.actualBaseline)} ({fmtR(result.actualBaseline.simulatedTotalR)}) ·{' '}
-                <strong>Scanned:</strong> {result.totalScenariosTested} scenarios ·{' '}
-                <strong>{result.beatingActualCount}</strong> beat your actual profit ·{' '}
-                <strong>{result.profitableScenariosCount}</strong> profitable ·{' '}
-                <strong>{result.robustEdgeCount}</strong> passed 70/30 Robust Edge check.
+                <strong>Consistent Edge Rules:</strong> {result.consistentEdgeCount} ·{' '}
+                <strong>Beat Actual:</strong> {result.beatingActualCount}/{result.totalScenariosTested} ·{' '}
+                <strong>Days Improved:</strong> {primaryWinner.consistency?.daysImproved ?? 0}/{primaryWinner.consistency?.daysEvaluated ?? 0} ({primaryWinner.consistency?.daysImprovedPercent ?? 0}%) ·{' '}
+                <strong>Repeatability:</strong> {primaryWinner.consistency?.bootstrapBeatActualPercent ?? 0}%
               </Typography>
             </Box>
             <Box sx={{ display: 'flex', gap: 1 }}>
@@ -241,7 +288,7 @@ export function OptimizerResultsSection({
                 variant="outlined"
                 color="secondary"
                 startIcon={<VisibilityRounded />}
-                onClick={() => onDrillDownScenario(result.maxProfitScenario)}
+                onClick={() => onDrillDownScenario(primaryWinner)}
                 sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
               >
                 Drill Down Proof
@@ -252,10 +299,10 @@ export function OptimizerResultsSection({
                 color="success"
                 disabled={Boolean(applyingName)}
                 startIcon={<CheckCircleRounded />}
-                onClick={() => onApplyScenario(result.maxProfitScenario.rules, result.maxProfitScenario.name)}
+                onClick={() => onApplyScenario(primaryWinner.rules, primaryWinner.name)}
                 sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
               >
-                {applyingName === result.maxProfitScenario.name ? 'Applying...' : 'Apply Best Live'}
+                {applyingName === primaryWinner.name ? 'Applying...' : 'Apply Best Live'}
               </Button>
             </Box>
           </Box>
@@ -329,7 +376,7 @@ export function OptimizerResultsSection({
                   <Chip size="small" label={`WR ${ch.cand.simulatedWinRate}%`} sx={{ height: 19, fontSize: '0.64rem', fontWeight: 700 }} />
                   <Chip size="small" label={`PF ${ch.cand.simulatedProfitFactor}`} sx={{ height: 19, fontSize: '0.64rem', fontWeight: 700 }} />
                   <Chip size="small" label={`DD ${ch.cand.simulatedMaxDrawdownR}R`} sx={{ height: 19, fontSize: '0.64rem', fontWeight: 700 }} />
-                  <Chip size="small" label={`Edge ${ch.cand.edgeScore}/100`} color="secondary" variant="outlined" sx={{ height: 19, fontSize: '0.64rem', fontWeight: 800 }} />
+                  <ConsistencyChip cand={ch.cand} />
                   <RobustnessChip cand={ch.cand} />
                 </Box>
 
@@ -576,6 +623,10 @@ export function OptimizerResultsSection({
                 <Typography variant="caption" sx={{ fontWeight: 700 }}>Profitable Only</Typography>
               </Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                <Switch size="small" checked={hideSpikes} onChange={(e) => setHideSpikes(e.target.checked)} />
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>Hide 1-Trade Spikes</Typography>
+              </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
                 <Switch size="small" checked={robustOnly} onChange={(e) => setRobustOnly(e.target.checked)} />
                 <Typography variant="caption" sx={{ fontWeight: 700 }}>Robust Edge Only</Typography>
               </Box>
@@ -630,8 +681,8 @@ export function OptimizerResultsSection({
                       {c.simulatedMaxDrawdownR}R
                     </TableCell>
                     <TableCell align="center">
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
-                        <Chip size="small" label={`${c.edgeScore}`} color="secondary" variant="outlined" sx={{ height: 19, fontSize: '0.64rem', fontWeight: 800 }} />
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                        <ConsistencyChip cand={c} />
                         <RobustnessChip cand={c} />
                       </Box>
                     </TableCell>

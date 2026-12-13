@@ -1,5 +1,6 @@
 import type {
   IAutoExecutionCategoryBest,
+  IAutoExecutionConsistencyMetrics,
   IAutoExecutionOptimizerCandidate,
   IAutoExecutionOptimizerInput,
   IAutoExecutionOptimizerResult,
@@ -695,10 +696,13 @@ function computeCandidateScores(
     simulatedMaxDrawdownR: number;
     givebacksRescuedCount: number;
     choppyBeStopOutsCount: number;
+    tradesImproved?: number;
+    tradesHurt?: number;
     robustness: WalkForwardRobustness;
     simulatedPrimaryPnL?: number;
     actualPrimaryPnL?: number;
     deltaPrimaryPnL?: number;
+    consistency?: IAutoExecutionConsistencyMetrics;
   },
   objective: OptimizationObjective,
   avgRiskUnitMoney?: number
@@ -716,7 +720,6 @@ function computeCandidateScores(
           ? 0.72
           : 0.92;
 
-  // When single-currency, convert real money P&L into normalized risk-units so position-size weighting is respected!
   const hasMoney =
     typeof c.simulatedPrimaryPnL === 'number' &&
     typeof c.deltaPrimaryPnL === 'number' &&
@@ -724,8 +727,18 @@ function computeCandidateScores(
     avgRiskUnitMoney > 0;
   const normSimMoneyR = hasMoney ? c.simulatedPrimaryPnL! / avgRiskUnitMoney! : c.simulatedTotalR;
   const normDeltaMoneyR = hasMoney ? c.deltaPrimaryPnL! / avgRiskUnitMoney! : c.deltaR;
-  // Penalize any scenario that actually LOSES real money compared to actual trading
   const moneyLossPenalty = hasMoney && c.deltaPrimaryPnL! < -0.01 ? Math.abs(normDeltaMoneyR) * 60 : 0;
+
+  const cons = c.consistency;
+  const isSpike = Boolean(cons?.isSingleTradeSpike);
+  const normExTop1DeltaR =
+    hasMoney && typeof cons?.exTop1DeltaPrimaryPnL === 'number'
+      ? cons.exTop1DeltaPrimaryPnL / avgRiskUnitMoney!
+      : (cons?.exTop1DeltaR ?? c.deltaR);
+  const normExTop1SimR =
+    hasMoney && typeof cons?.exTop1PrimaryPnL === 'number'
+      ? cons.exTop1PrimaryPnL / avgRiskUnitMoney!
+      : (cons?.exTop1SimulatedR ?? c.simulatedTotalR);
 
   // Composite 0-100 Edge Score
   let rawEdge = 45;
@@ -736,6 +749,8 @@ function computeCandidateScores(
   if (c.robustness === 'ROBUST_EDGE') rawEdge += 8;
   if (c.robustness === 'OVERFIT_RISK') rawEdge -= 14;
   if (hasMoney && c.deltaPrimaryPnL! < -0.01) rawEdge -= 12;
+  if (isSpike) rawEdge -= 18;
+  else if (cons?.badge === 'CONSISTENT_EDGE') rawEdge += 10;
   const edgeScore = Math.max(0, Math.min(100, Math.round(rawEdge)));
 
   let objectiveScore = 0;
@@ -743,29 +758,57 @@ function computeCandidateScores(
     objectiveScore = hasMoney
       ? c.simulatedPrimaryPnL! * 100 + c.deltaPrimaryPnL! * 25 + c.simulatedTotalR * 5 - c.simulatedMaxDrawdownR * 2
       : c.simulatedTotalR * 100 + c.deltaR * 20 - c.simulatedMaxDrawdownR * 2;
+  } else if (objective === 'CONSISTENT_PROFIT') {
+    // Overall best real profit that works CONSISTENTLY across many trades, days, and weeks (heavily penalizes 1-trade spikes!)
+    const breadth = (c.tradesImproved ?? 0) - (c.tradesHurt ?? 0);
+    const spikePenalty = isSpike ? 600 : 0;
+    const consBonus = cons?.badge === 'CONSISTENT_EDGE' ? 220 : 0;
+    objectiveScore =
+      (normSimMoneyR * 35 +
+        normDeltaMoneyR * 30 +
+        normExTop1SimR * 30 +
+        normExTop1DeltaR * 50 +
+        (cons?.consistencyScore ?? 40) * 3.0 +
+        (cons?.daysImprovedPercent ?? 0) * 1.2 +
+        (cons?.weeksImprovedPercent ?? 0) * 1.0 +
+        (cons?.bootstrapBeatActualPercent ?? 50) * 1.5 +
+        (cons?.equitySmoothnessPercent ?? 0) * 0.6 +
+        breadth * 14 +
+        calmar * 15 -
+        c.simulatedMaxDrawdownR * 8) *
+        robustnessMult +
+      consBonus -
+      spikePenalty -
+      moneyLossPenalty;
   } else if (objective === 'PROP_SAFE') {
+    const spikePenalty = isSpike ? 250 : 0;
     objectiveScore =
       (normSimMoneyR * 35 +
         normDeltaMoneyR * 35 +
         calmar * 18 +
         c.givebacksRescuedCount * 4 +
-        c.simulatedWinRate * 0.4 -
+        c.simulatedWinRate * 0.4 +
+        (cons?.consistencyScore ?? 40) * 1.0 -
         c.simulatedMaxDrawdownR * 18 -
         c.choppyBeStopOutsCount * 2) *
         robustnessMult -
+      spikePenalty -
       moneyLossPenalty;
   } else {
-    // BEST_EDGE (Risk-Adjusted + Money-Consistent + Walk-Forward Robust)
+    // BEST_EDGE (Risk-Adjusted + Money-Consistent + Walk-Forward Robust + Anti-Outlier)
+    const spikePenalty = isSpike ? 180 : 0;
     objectiveScore =
       (normSimMoneyR * 45 +
         normDeltaMoneyR * 40 +
         c.simulatedTotalR * 10 +
         calmar * 20 +
         cappedPf * 8 +
-        c.simulatedWinRate * 0.25 -
+        c.simulatedWinRate * 0.25 +
+        (cons?.consistencyScore ?? 40) * 1.2 -
         c.simulatedMaxDrawdownR * 8 -
         c.choppyBeStopOutsCount * 1.5) *
         robustnessMult -
+      spikePenalty -
       moneyLossPenalty;
   }
 
@@ -867,10 +910,13 @@ function evaluateSingleScenario(
       simulatedMaxDrawdownR: sim.simulatedMaxDrawdownR,
       givebacksRescuedCount: sim.givebacksRescuedCount,
       choppyBeStopOutsCount: sim.choppyBeStopOutsCount,
+      tradesImproved: sim.tradesImproved,
+      tradesHurt: sim.tradesHurt,
       robustness,
       simulatedPrimaryPnL: singleCurr?.simulatedNetPnL,
       actualPrimaryPnL: singleCurr?.actualNetPnL,
       deltaPrimaryPnL: singleCurr?.deltaPnL,
+      consistency: sim.consistency,
     },
     objective,
     avgRiskUnitMoney
@@ -916,6 +962,7 @@ function evaluateSingleScenario(
     inSampleSimR,
     outOfSampleSimR,
     beatsActual,
+    consistency: sim.consistency,
   };
 
   return {
@@ -960,6 +1007,13 @@ function finalizeOptimizerResult(
 
   const maxProfitScenario =
     [...nonBaseline].sort((a, b) => compareByProfit(a, b, isSingleCurrency))[0] || actualBaseline;
+
+  const bestConsistentScenario =
+    [...nonBaseline].sort((a, b) => {
+      const sA = computeCandidateScores(a, 'CONSISTENT_PROFIT', meta.avgRiskUnitMoney).objectiveScore;
+      const sB = computeCandidateScores(b, 'CONSISTENT_PROFIT', meta.avgRiskUnitMoney).objectiveScore;
+      return sB - sA;
+    })[0] || actualBaseline;
 
   const bestEdgeScenario =
     [...nonBaseline].sort((a, b) => {
@@ -1039,6 +1093,7 @@ function finalizeOptimizerResult(
     });
 
   const beatingActualCount = nonBaseline.filter((c) => c.beatsActual).length;
+  const consistentEdgeCount = nonBaseline.filter((c) => c.consistency.badge === 'CONSISTENT_EDGE').length;
   const anyScenarioBeatsActual = beatingActualCount > 0;
 
   const warnings: string[] = [];
@@ -1050,6 +1105,10 @@ function finalizeOptimizerResult(
   if (!anyScenarioBeatsActual && meta.tradesEvaluated > 0) {
     warnings.push(
       'Your manual exits already outperformed every automated rule in this date range — keeping manual management or loosening triggers is currently more profitable.'
+    );
+  } else if (consistentEdgeCount === 0 && maxProfitScenario.consistency.isSingleTradeSpike) {
+    warnings.push(
+      `Outlier Warning: The top raw profit rule ("${maxProfitScenario.name}") got ${maxProfitScenario.consistency.top1ContributionPercent}% of its extra gain from 1 trade (${maxProfitScenario.consistency.top1TradeSymbol} on ${maxProfitScenario.consistency.top1TradeDate}). Expand your date range (30–90+ days) to confirm multi-trade consistency before arming live.`
     );
   }
   if (meta.tradesEvaluated < 15) {
@@ -1087,8 +1146,10 @@ function finalizeOptimizerResult(
         : c.simulatedTotalR > 0
     ).length,
     beatingActualCount,
+    consistentEdgeCount,
     robustEdgeCount: nonBaseline.filter((c) => c.robustness === 'ROBUST_EDGE').length,
     actualBaseline,
+    bestConsistentScenario,
     maxProfitScenario,
     bestEdgeScenario,
     bestHighRrScenario,
@@ -1109,7 +1170,7 @@ export function optimizeAutoExecutionRules(
   input: IAutoExecutionOptimizerInput = {},
   onProgress?: (ev: OptimizerProgressEvent) => void
 ): IAutoExecutionOptimizerResult {
-  const objective: OptimizationObjective = input.objective || 'BEST_EDGE';
+  const objective: OptimizationObjective = input.objective || 'CONSISTENT_PROFIT';
   const allowPostExitCandles = Boolean(input.allowPostExitCandles);
   const chronologicalTrades = [...trades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
@@ -1199,7 +1260,7 @@ export async function optimizeAutoExecutionRulesAsync(
   input: IAutoExecutionOptimizerInput = {},
   onProgress?: (ev: OptimizerProgressEvent) => void
 ): Promise<IAutoExecutionOptimizerResult> {
-  const objective: OptimizationObjective = input.objective || 'BEST_EDGE';
+  const objective: OptimizationObjective = input.objective || 'CONSISTENT_PROFIT';
   const allowPostExitCandles = Boolean(input.allowPostExitCandles);
   const chronologicalTrades = [...trades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))

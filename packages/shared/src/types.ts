@@ -3494,6 +3494,35 @@ export interface IAutoExecutionDrilldownBucket {
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
 }
 
+export type ConsistencyBadge =
+  | 'CONSISTENT_EDGE'
+  | 'MODERATE'
+  | 'SINGLE_TRADE_SPIKE'
+  | 'LOW_SAMPLE';
+
+export interface IAutoExecutionConsistencyMetrics {
+  consistencyScore: number; // 0 - 100
+  badge: ConsistencyBadge;
+  isSingleTradeSpike: boolean;
+  top1ContributionPercent: number; // % of net extra gain (or sim profit) carried by #1 best trade
+  top1TradeSymbol?: string;
+  top1TradeDate?: string;
+  top1TradeDeltaR?: number;
+  exTop1SimulatedR: number;
+  exTop1DeltaR: number;
+  exTop1PrimaryPnL?: number;
+  exTop1DeltaPrimaryPnL?: number;
+  daysEvaluated: number;
+  daysImproved: number;
+  daysImprovedPercent: number;
+  weeksEvaluated: number;
+  weeksImproved: number;
+  weeksImprovedPercent: number;
+  equitySmoothnessPercent: number; // 0 - 100 R^2 linearity of simulated equity curve
+  bootstrapBeatActualPercent: number; // 0 - 100 deterministic 400-run bootstrap probability
+  summaryReason: string;
+}
+
 export interface IAutoExecutionSimulationResult {
   tradesEvaluated: number;
   candleReplayedCount: number;
@@ -3516,6 +3545,7 @@ export interface IAutoExecutionSimulationResult {
   actualMaxDrawdownR: number;
   simulatedMaxDrawdownR: number;
   totalFrictionR: number;
+  consistency: IAutoExecutionConsistencyMetrics;
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
   bySymbol: IAutoExecutionDrilldownBucket[];
   byDirection: IAutoExecutionDrilldownBucket[];
@@ -3548,7 +3578,7 @@ export interface IAutoExecutionSimulationJobStatus {
   error?: string;
 }
 
-export type OptimizationObjective = 'BEST_EDGE' | 'MAX_PROFIT' | 'PROP_SAFE';
+export type OptimizationObjective = 'CONSISTENT_PROFIT' | 'BEST_EDGE' | 'MAX_PROFIT' | 'PROP_SAFE';
 
 export type OptimizerScenarioCategory =
   | 'BASELINE'
@@ -3613,6 +3643,7 @@ export interface IAutoExecutionOptimizerCandidate {
   inSampleSimR?: number;
   outOfSampleSimR?: number;
   beatsActual: boolean;
+  consistency: IAutoExecutionConsistencyMetrics;
 }
 
 export interface IAutoExecutionRrTierSummary {
@@ -3646,8 +3677,10 @@ export interface IAutoExecutionOptimizerResult {
   totalScenariosTested: number;
   profitableScenariosCount: number;
   beatingActualCount: number;
+  consistentEdgeCount: number;
   robustEdgeCount: number;
   actualBaseline: IAutoExecutionOptimizerCandidate;
+  bestConsistentScenario: IAutoExecutionOptimizerCandidate;
   maxProfitScenario: IAutoExecutionOptimizerCandidate;
   bestEdgeScenario: IAutoExecutionOptimizerCandidate;
   bestHighRrScenario: IAutoExecutionOptimizerCandidate | null;

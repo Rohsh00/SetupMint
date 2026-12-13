@@ -258,6 +258,149 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
         </Card>
       )}
 
+      {/* Consistency & Anti-Single-Trade Repeatability Audit */}
+      {result.consistency && (
+        <Card
+          variant="outlined"
+          sx={{
+            borderRadius: 2.5,
+            borderColor:
+              result.consistency.badge === 'CONSISTENT_EDGE'
+                ? 'success.main'
+                : result.consistency.badge === 'SINGLE_TRADE_SPIKE'
+                  ? 'warning.main'
+                  : 'divider',
+            bgcolor:
+              result.consistency.badge === 'CONSISTENT_EDGE'
+                ? alpha('#10b981', isDark ? 0.06 : 0.03)
+                : result.consistency.badge === 'SINGLE_TRADE_SPIKE'
+                  ? alpha('#f59e0b', isDark ? 0.08 : 0.04)
+                  : undefined,
+          }}
+        >
+          <CardContent sx={{ p: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.25 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                  Consistency &amp; Multi-Trade Repeatability Audit
+                </Typography>
+                <MetricHelp text="Verifies that overall profit is earned consistently across MANY trades, days, and weeks — not carried by 1 lucky trade. All trades remain counted in your real totals." />
+                <Chip
+                  size="small"
+                  color={
+                    result.consistency.badge === 'CONSISTENT_EDGE'
+                      ? 'success'
+                      : result.consistency.badge === 'SINGLE_TRADE_SPIKE'
+                        ? 'warning'
+                        : result.consistency.badge === 'MODERATE'
+                          ? 'info'
+                          : 'default'
+                  }
+                  label={
+                    result.consistency.badge === 'CONSISTENT_EDGE'
+                      ? `Consistent Edge (${result.consistency.consistencyScore}/100)`
+                      : result.consistency.badge === 'SINGLE_TRADE_SPIKE'
+                        ? `1-Trade Spike Warning (${result.consistency.consistencyScore}/100)`
+                        : `${result.consistency.badge.replace('_', ' ')} (${result.consistency.consistencyScore}/100)`
+                  }
+                  sx={{ fontWeight: 900, height: 22 }}
+                />
+              </Box>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                {result.consistency.summaryReason}
+              </Typography>
+            </Box>
+
+            <Grid container spacing={1.25}>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                <Box sx={{ p: 1.15, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', fontWeight: 700 }}>
+                    Top-1 Trade Share
+                    <MetricHelp text="Percentage of this rule's net extra profit coming from its single best trade. Under 50% = healthy spread; over 65% = single-trade dependency." />
+                  </Typography>
+                  <Typography
+                    variant="subtitle1"
+                    sx={{
+                      fontWeight: 900,
+                      color: result.consistency.top1ContributionPercent > 65 ? 'warning.main' : 'success.main',
+                    }}
+                  >
+                    {result.consistency.top1ContributionPercent}%
+                  </Typography>
+                </Box>
+              </Grid>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                <Box sx={{ p: 1.15, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', fontWeight: 700 }}>
+                    Without #1 Trade
+                    <MetricHelp text="Background stress test showing what extra gain remains if your single luckiest trade hadn't happened. Positive = real repeatable edge." />
+                  </Typography>
+                  <Typography
+                    variant="subtitle1"
+                    sx={{
+                      fontWeight: 900,
+                      color: result.consistency.exTop1DeltaR > 0 ? 'success.main' : 'warning.main',
+                    }}
+                  >
+                    {result.consistency.exTop1DeltaR >= 0 ? '+' : ''}{result.consistency.exTop1DeltaR}R
+                  </Typography>
+                </Box>
+              </Grid>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                <Box sx={{ p: 1.15, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', fontWeight: 700 }}>
+                    Days Improved
+                    <MetricHelp text="Number of distinct trading days where this auto-execution rule beat your actual exits." />
+                  </Typography>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                    {result.consistency.daysImproved}/{result.consistency.daysEvaluated} ({result.consistency.daysImprovedPercent}%)
+                  </Typography>
+                </Box>
+              </Grid>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                <Box sx={{ p: 1.15, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', fontWeight: 700 }}>
+                    Weeks Improved
+                    <MetricHelp text="Number of separate calendar weeks where this rule beat your actual results." />
+                  </Typography>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                    {result.consistency.weeksImproved}/{result.consistency.weeksEvaluated} ({result.consistency.weeksImprovedPercent}%)
+                  </Typography>
+                </Box>
+              </Grid>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                <Box sx={{ p: 1.15, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', fontWeight: 700 }}>
+                    Curve Smoothness
+                    <MetricHelp text="Equity curve linearity (R² from 0-100%). Higher means steady stair-step compounding instead of flat periods with 1 giant jump." />
+                  </Typography>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                    {result.consistency.equitySmoothnessPercent}%
+                  </Typography>
+                </Box>
+              </Grid>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
+                <Box sx={{ p: 1.15, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', fontWeight: 700 }}>
+                    Repeatability Prob
+                    <MetricHelp text="300-run bootstrap resampling probability that this rule continues beating your actual trading over future trade sequences. 70%+ indicates reliable edge." />
+                  </Typography>
+                  <Typography
+                    variant="subtitle1"
+                    sx={{
+                      fontWeight: 900,
+                      color: result.consistency.bootstrapBeatActualPercent >= 65 ? 'success.main' : 'warning.main',
+                    }}
+                  >
+                    {result.consistency.bootstrapBeatActualPercent}%
+                  </Typography>
+                </Box>
+              </Grid>
+            </Grid>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Interactive Dimensional Drill-Down (By Symbol / By Direction / By Day) */}
       {((result.bySymbol?.length || 0) > 0 || (result.byDirection?.length || 0) > 0) && (
         <Card variant="outlined" sx={{ borderRadius: 2.5 }}>

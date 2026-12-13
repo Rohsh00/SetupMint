@@ -75,7 +75,7 @@ export function AutoOptimizerPanel({
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
 
-  const [objective, setObjective] = useState<OptimizationObjective>('BEST_EDGE');
+  const [objective, setObjective] = useState<OptimizationObjective>('CONSISTENT_PROFIT');
   const [includeHighRr, setIncludeHighRr] = useState(true);
   const [allowPostExit, setAllowPostExit] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -213,12 +213,13 @@ export function AutoOptimizerPanel({
                     value={objective}
                     onChange={(e) => setObjective(e.target.value as OptimizationObjective)}
                   >
-                    <MenuItem value="BEST_EDGE">Best Risk-Adjusted Edge (Recommended)</MenuItem>
-                    <MenuItem value="MAX_PROFIT">Maximum Net Profit (Highest R &amp; Money)</MenuItem>
+                    <MenuItem value="CONSISTENT_PROFIT">Best Consistent Overall Profit (Recommended)</MenuItem>
+                    <MenuItem value="BEST_EDGE">Best Risk-Adjusted Edge</MenuItem>
+                    <MenuItem value="MAX_PROFIT">Maximum Raw Profit (Allows 1-Trade Spikes)</MenuItem>
                     <MenuItem value="PROP_SAFE">Prop-Safe / Minimum Drawdown Survival</MenuItem>
                   </Select>
                 </FormControl>
-                <Hint tip="Best Edge ranks by Net R, Profit/Drawdown (Calmar), Profit Factor, and 70/30 Walk-Forward stability. Max Profit ranks strictly by highest total R earned. Prop-Safe prioritizes tiny drawdown and giveback rescues." />
+                <Hint tip="Best Consistent Overall Profit finds the rule with the highest real money profit that works steadily across MANY trades, days, and weeks — automatically downgrading 1-trade lucky spikes. Maximum Raw Profit ranks strictly by highest raw total even if 1 trade carried it." />
               </Box>
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>

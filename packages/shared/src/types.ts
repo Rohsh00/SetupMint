@@ -3287,9 +3287,13 @@ export interface IAccountAutoExecutionProfile {
   t1MultipleR?: number;
   t1ExitRatio?: number;
   t1TrailingAction?: 'TRUE_BE_WITH_FEES' | 'NOMINAL_BE' | 'CUSTOM_POINTS' | 'NONE';
+  t1TrailPoints?: number;
+  beCushionTicks?: number;
   t2Enabled?: boolean;
   t2MultipleR?: number;
   t2ExitRatio?: number;
+  t2TrailingAction?: 'TRAIL_T1' | 'CUSTOM_POINTS' | 'NONE';
+  t2TrailPoints?: number;
   isFreeRunner?: boolean;
   t3MultipleR?: number;
   autoBreakevenEnabled?: boolean;
@@ -3317,6 +3321,7 @@ export interface IAccountAutoExecutionProfile {
   newsBlackoutPolicy?: 'LOCK_BE_IF_GREEN' | 'PARTIAL_50_AND_BE' | 'AUTO_FLATTEN_BEFORE_NEWS';
   newsBlackoutMinutesBefore?: number;
   weekendGapShieldEnabled?: boolean;
+  weekendFlattenMinutesBeforeClose?: number;
   stagnationAutoExitEnabled?: boolean;
   stagnationMinutes?: number;
   stagnationMaxMoveR?: number;
@@ -3326,6 +3331,7 @@ export interface IAccountAutoExecutionProfile {
   scaleInCondition?: 'AFTER_TRUE_BE' | 'AFTER_T1' | 'ALWAYS';
   executionConfirmationMode?: 'FULL_AUTO' | 'CONFIRM_TELEGRAM' | 'COUNTDOWN_ABORT';
   countdownAbortSeconds?: number;
+  limitFallbackToMarketSeconds?: number;
   misSquareOffEnabled?: boolean;
   misSquareOffTime?: string;
 }

@@ -289,6 +289,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'newsBlackoutPolicy',
         'executionConfirmationMode',
         'webhookDefaultAccountId',
+        'appliedScenarioName',
+        'appliedAt',
       ] as const;
 
       for (const k of stringKeys) {

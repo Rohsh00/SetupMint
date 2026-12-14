@@ -191,6 +191,8 @@ const UserSchema = new Schema<IUserDoc>(
       webhookExecutionSecret: { type: String },
       webhookDefaultAccountId: { type: String },
       webhookDefaultRiskPercent: { type: Number, default: DEFAULT_LIVE_WATCHER_SETTINGS.webhookDefaultRiskPercent },
+      appliedScenarioName: { type: String },
+      appliedAt: { type: String },
       givebackAutoExitEnabled: { type: Boolean, default: DEFAULT_LIVE_WATCHER_SETTINGS.givebackAutoExitEnabled },
       givebackMinPeakR: { type: Number, default: DEFAULT_LIVE_WATCHER_SETTINGS.givebackMinPeakR },
       givebackMaxPercent: { type: Number, default: DEFAULT_LIVE_WATCHER_SETTINGS.givebackMaxPercent },

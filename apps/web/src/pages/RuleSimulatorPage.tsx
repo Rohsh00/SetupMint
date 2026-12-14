@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -46,6 +47,11 @@ import { useDateRange } from '../context/DateRangeContext.js';
 import { toast } from '../context/ToastContext.js';
 import { SimulatorResultsView } from '../components/simulator/SimulatorResultsView.js';
 import { AutoOptimizerPanel } from '../components/simulator/AutoOptimizerPanel.js';
+import {
+  mapLiveProfileToSimRules,
+  mapSimRulesToLivePayload,
+  summarizeLiveProfile,
+} from '../lib/autoExecutionMapper.js';
 
 function FieldHelp({ tip }: { tip: string }) {
   return (
@@ -62,82 +68,10 @@ const STAGE_STEPS = [
   { key: 'COMPUTING_METRICS', label: '4. Curves & Math' },
 ];
 
-function summarizeLiveProfile(p: any): string {
-  if (!p) return 'No active execution rules configured';
-  const parts: string[] = [];
-  if (p.autoBreakevenEnabled) {
-    parts.push(`Auto-BE @ ${p.autoBreakevenTriggerR ?? 1}R`);
-  }
-  const t1Ratio = Number(p.t1ExitRatio ?? 0);
-  if (t1Ratio >= 0.99 && p.t1MultipleR) {
-    parts.push(`Full Exit 100% @ 1:${p.t1MultipleR}`);
-  } else if (t1Ratio > 0 && p.t1MultipleR) {
-    parts.push(
-      `T1 ${Math.round(t1Ratio * 100)}% @ ${p.t1MultipleR}R${p.t1TrailingAction && p.t1TrailingAction !== 'NONE' ? ' (SL→BE)' : ''}`
-    );
-  }
-  if (p.t2Enabled && Number(p.t2ExitRatio ?? 0) > 0 && p.t2MultipleR) {
-    parts.push(`T2 ${Math.round(Number(p.t2ExitRatio) * 100)}% @ ${p.t2MultipleR}R`);
-  }
-  if (p.isFreeRunner === false && p.t3MultipleR && t1Ratio < 0.99) {
-    parts.push(`Final Target @ 1:${p.t3MultipleR}`);
-  }
-  if (p.dynamicTrailingEnabled) {
-    parts.push(
-      `Trail ${p.dynamicTrailType === 'HIGH_WATER_POINTS' ? `${p.dynamicTrailPoints ?? 15}pts` : `${p.dynamicStepR ?? 0.5}R step`} @ ${p.dynamicTriggerR ?? 1.5}R`
-    );
-  }
-  if (p.givebackAutoExitEnabled) {
-    parts.push(`Giveback ${p.givebackMaxPercent ?? 35}% off ${p.givebackMinPeakR ?? 1.5}R+`);
-  }
-  if (p.stagnationAutoExitEnabled) {
-    parts.push(`Stag ${p.stagnationMinutes ?? 45}m (±${p.stagnationMaxMoveR ?? 0.3}R)`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'All automated rules currently OFF';
-}
-
-function mapSimRulesToLivePayload(
-  rules: IAutoExecutionSimulationInput,
-  scenarioName: string,
-  preserveAutoExecute?: boolean
-) {
-  const hasFinalTarget = Boolean(rules.finalTargetEnabled && (rules.finalTargetR ?? 0) > 0);
-  const rawT1Ratio = Number(rules.t1ExitRatio ?? 0);
-  const isFullFixedTarget = hasFinalTarget && rawT1Ratio <= 0;
-
-  return {
-    ...(preserveAutoExecute !== undefined ? { defaultAutoExecute: preserveAutoExecute } : {}),
-    autoBreakevenEnabled: Boolean(rules.autoBreakevenEnabled),
-    autoBreakevenTriggerR: Number(rules.autoBreakevenTriggerR ?? 1.0),
-    t1MultipleR: isFullFixedTarget ? Number(rules.finalTargetR) : Number(rules.t1MultipleR ?? 1.0),
-    t1ExitRatio: isFullFixedTarget ? 1.0 : rawT1Ratio,
-    t1TrailingAction: (rules.t1MoveSlToBe ? 'TRUE_BE_WITH_FEES' : 'NONE') as
-      | 'TRUE_BE_WITH_FEES'
-      | 'NONE',
-    t2Enabled: isFullFixedTarget ? false : Boolean(rules.t2Enabled),
-    t2MultipleR: Number(rules.t2MultipleR ?? 2.0),
-    t2ExitRatio: isFullFixedTarget ? 0 : Number(rules.t2ExitRatio ?? 0.25),
-    isFreeRunner: !hasFinalTarget,
-    t3MultipleR: hasFinalTarget ? Number(rules.finalTargetR) : 3.5,
-    dynamicTrailingEnabled: Boolean(rules.dynamicTrailingEnabled),
-    dynamicTriggerR: Number(rules.dynamicTriggerR ?? 1.5),
-    dynamicTrailType: (rules.dynamicTrailType || 'STEP_R') as 'STEP_R' | 'HIGH_WATER_POINTS',
-    dynamicStepR: Number(rules.dynamicStepR ?? 0.5),
-    dynamicTrailPoints: Number(rules.dynamicTrailPoints ?? 15),
-    givebackAutoExitEnabled: Boolean(rules.givebackAutoExitEnabled),
-    givebackMinPeakR: Number(rules.givebackMinPeakR ?? 1.5),
-    givebackMaxPercent: Number(rules.givebackMaxPercent ?? 35),
-    stagnationAutoExitEnabled: Boolean(rules.stagnationAutoExitEnabled),
-    stagnationMinutes: Number(rules.stagnationMinutes ?? 45),
-    stagnationMaxMoveR: Number(rules.stagnationMaxMoveR ?? 0.3),
-    appliedScenarioName: scenarioName,
-    appliedAt: new Date().toISOString(),
-  };
-}
-
 export function RuleSimulatorPage() {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
+  const queryClient = useQueryClient();
   const { user, refreshUser } = useAuth();
   const { accounts, selectedAccountId } = useAccountScope();
   const { startDate: globalStart, endDate: globalEnd } = useDateRange();
@@ -244,16 +178,18 @@ export function RuleSimulatorPage() {
 
   const applyPreset = (preset: 'LIVE' | 'BALANCED' | 'PROTECTOR' | 'RUNNER' | 'PROP') => {
     if (preset === 'LIVE') {
-      const s = { ...DEFAULT_LIVE_WATCHER_SETTINGS, ...(user?.liveWatcherSettings || {}) };
+      const s = mapLiveProfileToSimRules(effectiveLiveRules);
       setAutoBe(Boolean(s.autoBreakevenEnabled));
       setBeR(s.autoBreakevenTriggerR ?? 1.0);
       setBeCushionTicks(s.beCushionTicks ?? 2);
       setT1R(s.t1MultipleR ?? 1.0);
       setT1Ratio(s.t1ExitRatio ?? 0.5);
-      setT1MoveBe(s.t1TrailingAction !== 'NONE');
+      setT1MoveBe(Boolean(s.t1MoveSlToBe));
       setT2Enabled(Boolean(s.t2Enabled));
       setT2R(s.t2MultipleR ?? 2.0);
       setT2Ratio(s.t2ExitRatio ?? 0.25);
+      setFinalTargetEnabled(Boolean(s.finalTargetEnabled));
+      setFinalTargetR(s.finalTargetR ?? 5.0);
       setTrailEnabled(Boolean(s.dynamicTrailingEnabled));
       setTrailType(s.dynamicTrailType === 'HIGH_WATER_POINTS' ? 'HIGH_WATER_POINTS' : 'STEP_R');
       setTrailTriggerR(s.dynamicTriggerR ?? 1.5);
@@ -265,7 +201,9 @@ export function RuleSimulatorPage() {
       setStagEnabled(Boolean(s.stagnationAutoExitEnabled));
       setStagMins(s.stagnationMinutes ?? 45);
       setStagMaxR(s.stagnationMaxMoveR ?? 0.3);
-      toast.info('Loaded your current live Auto-Execution settings.');
+      toast.info(
+        `Loaded live Auto-Execution rules for ${accountId !== 'ALL' ? selectedAccObj?.name || 'selected account' : 'Global Live'}.`
+      );
       return;
     }
 
@@ -425,6 +363,7 @@ export function RuleSimulatorPage() {
         const mapped = mapSimRulesToLivePayload(customRules, label, accountOverride?.defaultAutoExecute);
         await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...mapped });
         await fetchAccountLiveProfile(accountId);
+        await queryClient.invalidateQueries({ queryKey: ['auto-exec-account-profile', accountId] });
         toast.success('Applied custom rules to the selected account profile!');
       } else {
         const mapped = mapSimRulesToLivePayload(customRules, label);
@@ -480,6 +419,7 @@ export function RuleSimulatorPage() {
         const mapped = mapSimRulesToLivePayload(rules, name, accountOverride?.defaultAutoExecute);
         await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...mapped });
         await fetchAccountLiveProfile(accountId);
+        await queryClient.invalidateQueries({ queryKey: ['auto-exec-account-profile', accountId] });
         toast.success(`Applied "${name}" to selected account live Auto-Execution profile!`);
       } else {
         const mapped = mapSimRulesToLivePayload(rules, name);
@@ -520,6 +460,7 @@ export function RuleSimulatorPage() {
           defaultAutoExecute: nextArmed,
         });
         await fetchAccountLiveProfile(accountId);
+        await queryClient.invalidateQueries({ queryKey: ['auto-exec-account-profile', accountId] });
       } else {
         await api.settings.updateProfile({
           liveWatcherSettings: { defaultAutoExecute: nextArmed },
@@ -689,11 +630,11 @@ export function RuleSimulatorPage() {
                 variant="outlined"
                 color="inherit"
                 component={RouterLink}
-                to="/settings"
+                to={accountId !== 'ALL' ? `/settings?tab=execution&account=${accountId}` : '/settings?tab=execution'}
                 startIcon={<SettingsRounded />}
                 sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2 }}
               >
-                Verify in Settings
+                Manage in Auto-Execution Center
               </Button>
             </Box>
           </Box>

@@ -409,17 +409,24 @@ export function calculateTargetLadder(params: {
               : (totalSteps >= 3
                 ? RISK_AND_ALERT_THRESHOLDS.LADDER_T1_RATIO_3STEP
                 : RISK_AND_ALERT_THRESHOLDS.LADDER_T1_RATIO_2STEP));
-          exitSteps = Math.max(
-            1,
-            Math.min(totalSteps - 1, new Decimal(totalSteps).times(t1ExitRatio).floor().toNumber())
-          );
+          if (t1ExitRatio <= 0) {
+            exitSteps = 0;
+          } else if (t1ExitRatio >= 0.99) {
+            exitSteps = totalSteps;
+            t1ExitRatio = 1.0;
+          } else {
+            exitSteps = Math.max(
+              1,
+              Math.min(totalSteps - 1, new Decimal(totalSteps).times(t1ExitRatio).floor().toNumber())
+            );
+          }
         }
         t1ExitQty = Number(new Decimal(exitSteps).times(lotStep).toFixed(4));
         t1ExitLots = t1ExitQty;
       } else {
-        t1ExitQty = totalQty;
-        t1ExitLots = totalLots;
-        t1ExitRatio = 1.0;
+        t1ExitRatio = rules?.t1?.exitRatio !== undefined && rules.t1.exitRatio <= 0 ? 0 : 1.0;
+        t1ExitQty = t1ExitRatio <= 0 ? 0 : totalQty;
+        t1ExitLots = t1ExitRatio <= 0 ? 0 : totalLots;
       }
     } else {
       if (totalLots > 1) {
@@ -438,17 +445,24 @@ export function calculateTargetLadder(params: {
               : (totalLots >= 3
                 ? RISK_AND_ALERT_THRESHOLDS.LADDER_T1_RATIO_3STEP
                 : RISK_AND_ALERT_THRESHOLDS.LADDER_T1_RATIO_2STEP));
-          t1ExitLots = Math.max(
-            1,
-            Math.min(totalLots - 1, new Decimal(totalLots).times(t1ExitRatio).floor().toNumber())
-          );
+          if (t1ExitRatio <= 0) {
+            t1ExitLots = 0;
+          } else if (t1ExitRatio >= 0.99) {
+            t1ExitLots = totalLots;
+            t1ExitRatio = 1.0;
+          } else {
+            t1ExitLots = Math.max(
+              1,
+              Math.min(totalLots - 1, new Decimal(totalLots).times(t1ExitRatio).floor().toNumber())
+            );
+          }
         }
         t1ExitQty = t1ExitLots * lotSizeNum;
       } else {
-        // Single lot cannot scale partially; T1 closes 100% of position
-        t1ExitQty = totalQty;
-        t1ExitLots = 1;
-        t1ExitRatio = 1.0;
+        // Single lot cannot scale partially; T1 closes 100% unless T1 exit is disabled (pure runner)
+        t1ExitRatio = rules?.t1?.exitRatio !== undefined && rules.t1.exitRatio <= 0 ? 0 : 1.0;
+        t1ExitQty = t1ExitRatio <= 0 ? 0 : totalQty;
+        t1ExitLots = t1ExitRatio <= 0 ? 0 : 1;
       }
     }
   }
@@ -589,26 +603,29 @@ export function calculateTargetLadder(params: {
 
   const steps: ILiveTargetLadderStep[] = [];
 
-  // Step 1: Target 1 (R1)
-  steps.push({
-    targetIndex: 1,
-    name: `T1 (+${t1TargetR.toFixed(1)}R)`,
-    targetR: t1TargetR,
-    targetPrice: Number(t1Price.toFixed(2)),
-    plannedExitRatio: isT1AlreadyExecuted ? 0 : t1ExitRatio,
-    plannedExitQty: isT1AlreadyExecuted ? 0 : t1ExitQty,
-    plannedExitLots: isT1AlreadyExecuted ? 0 : (isFractionalLot ? t1ExitLots : (totalLots > 1 ? t1ExitLots : 1)),
-    lotSize: lotSizeNum,
-    suggestedStopLoss: t1StopLoss,
-    suggestedStopLabel: isT1AlreadyExecuted ? `Executed (BE Locked @ ${sym}${t1StopLoss})` : t1StopLabel,
-    distancePoints: Number(t1Dist.toFixed(2)),
-    distancePercent: Number(t1Dist.dividedBy(dLtp).abs().times(100).toFixed(2)),
-    progressPercent: isT1AlreadyExecuted ? 100 : t1Progress,
-    status: isT1AlreadyExecuted ? 'EXECUTED' : isT1Met ? 'MET' : t1Progress > 0 ? 'IN_PROGRESS' : 'PENDING',
-    isActionable: isT1AlreadyExecuted ? false : isT1Met,
-    autoExecuteEnabled: isT1AlreadyExecuted ? false : (rules?.t1?.autoExecuteEnabled ?? rules?.autoExecuteEnabled ?? false),
-    cushionTicks: rules?.t1?.cushionTicks ?? 2,
-  });
+  // Step 1: Target 1 (R1) — skipped when t1ExitRatio <= 0 (100% Pure Free Runner mode)
+  const isT1SkippedPureRunner = !isT1AlreadyExecuted && t1ExitRatio <= 0;
+  if (!isT1SkippedPureRunner) {
+    steps.push({
+      targetIndex: 1,
+      name: `T1 (+${t1TargetR.toFixed(1)}R)`,
+      targetR: t1TargetR,
+      targetPrice: Number(t1Price.toFixed(2)),
+      plannedExitRatio: isT1AlreadyExecuted ? 0 : t1ExitRatio,
+      plannedExitQty: isT1AlreadyExecuted ? 0 : t1ExitQty,
+      plannedExitLots: isT1AlreadyExecuted ? 0 : (isFractionalLot ? t1ExitLots : (totalLots > 1 ? t1ExitLots : 1)),
+      lotSize: lotSizeNum,
+      suggestedStopLoss: t1StopLoss,
+      suggestedStopLabel: isT1AlreadyExecuted ? `Executed (BE Locked @ ${sym}${t1StopLoss})` : t1StopLabel,
+      distancePoints: Number(t1Dist.toFixed(2)),
+      distancePercent: Number(t1Dist.dividedBy(dLtp).abs().times(100).toFixed(2)),
+      progressPercent: isT1AlreadyExecuted ? 100 : t1Progress,
+      status: isT1AlreadyExecuted ? 'EXECUTED' : isT1Met ? 'MET' : t1Progress > 0 ? 'IN_PROGRESS' : 'PENDING',
+      isActionable: isT1AlreadyExecuted ? false : isT1Met,
+      autoExecuteEnabled: isT1AlreadyExecuted ? false : (rules?.t1?.autoExecuteEnabled ?? rules?.autoExecuteEnabled ?? false),
+      cushionTicks: rules?.t1?.cushionTicks ?? 2,
+    });
+  }
 
   // Step 2: Target 2 (R2) if enabled
   if (t2Enabled) {

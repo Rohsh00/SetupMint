@@ -41,7 +41,7 @@ import { api, BASE_URL } from '../lib/api.js';
 import { getCurrencySymbol } from '../lib/utils.js';
 import { toast } from '../context/ToastContext.js';
 
-import { ExecutionSettingsTab } from './settings/ExecutionSettingsTab.js';
+import { AutoExecutionCommandCenter } from './settings/AutoExecutionCommandCenter.js';
 import { RiskGuardrailsTab } from './settings/RiskGuardrailsTab.js';
 import { TelegramMobileTab } from './settings/TelegramMobileTab.js';
 import { MarketStructureTab, formatResLabel } from './settings/MarketStructureTab.js';
@@ -1969,112 +1969,8 @@ export function SettingsPage() {
         <Tab icon={<PersonRounded sx={{ fontSize: 18 }} />} iconPosition="start" label="Profile & System" />
       </Tabs>
 
-      {/* TAB 0: EXECUTION & SCALING */}
-      {activeTab === 0 && (
-        <ExecutionSettingsTab
-          settingsCurrency={settingsCurrency}
-          defaultAutoExecute={defaultAutoExecute}
-          setDefaultAutoExecute={setDefaultAutoExecute}
-          defaultTargetMode={defaultTargetMode}
-          onApplyPresetMode={handleApplyPresetMode}
-          targetDistributionMode={targetDistributionMode}
-          setTargetDistributionMode={setTargetDistributionMode}
-          executionAlgorithm={executionAlgorithm}
-          setExecutionAlgorithm={setExecutionAlgorithm}
-          maxSlippagePercent={maxSlippagePercent}
-          setMaxSlippagePercent={setMaxSlippagePercent}
-          maxSlippagePoints={maxSlippagePoints}
-          setMaxSlippagePoints={setMaxSlippagePoints}
-          spreadSurgeProtectionEnabled={spreadSurgeProtectionEnabled}
-          setSpreadSurgeProtectionEnabled={setSpreadSurgeProtectionEnabled}
-          spreadSurgeMultiplier={spreadSurgeMultiplier}
-          setSpreadSurgeMultiplier={setSpreadSurgeMultiplier}
-          antiLoopProtectionEnabled={antiLoopProtectionEnabled}
-          setAntiLoopProtectionEnabled={setAntiLoopProtectionEnabled}
-          orderRateLimitPer5Sec={orderRateLimitPer5Sec}
-          setOrderRateLimitPer5Sec={setOrderRateLimitPer5Sec}
-          beCushionTicks={beCushionTicks}
-          setBeCushionTicks={setBeCushionTicks}
-          assetProfile={assetProfile}
-          setAssetProfile={setAssetProfile}
-          onApplyAssetProfile={handleApplyAssetProfile}
-          openingBellFreezeEnabled={openingBellFreezeEnabled}
-          setOpeningBellFreezeEnabled={setOpeningBellFreezeEnabled}
-          openingBellFreezeMinutes={openingBellFreezeMinutes}
-          setOpeningBellFreezeMinutes={setOpeningBellFreezeMinutes}
-          macroNewsLockoutEnabled={macroNewsLockoutEnabled}
-          setMacroNewsLockoutEnabled={setMacroNewsLockoutEnabled}
-          scaleInEnabled={scaleInEnabled}
-          setScaleInEnabled={setScaleInEnabled}
-          scaleInTriggerR={scaleInTriggerR}
-          setScaleInTriggerR={setScaleInTriggerR}
-          scaleInSizePercent={scaleInSizePercent}
-          setScaleInSizePercent={setScaleInSizePercent}
-          scaleInCondition={scaleInCondition}
-          setScaleInCondition={setScaleInCondition}
-          telegramNotifyOnAutoExecution={telegramNotifyOnAutoExecution}
-          setTelegramNotifyOnAutoExecution={setTelegramNotifyOnAutoExecution}
-          onAutoTuneFromAnalytics={handleAutoTuneFromAnalytics}
-          isAutoTuning={isAutoTuning}
-          t1MultipleR={t1MultipleR}
-          setT1MultipleR={setT1MultipleR}
-          t1ExitPercent={t1ExitPercent}
-          setT1ExitPercent={setT1ExitPercent}
-          t1TrailingAction={t1TrailingAction}
-          setT1TrailingAction={setT1TrailingAction}
-          t1TrailPoints={t1TrailPoints}
-          setT1TrailPoints={setT1TrailPoints}
-          t2Enabled={t2Enabled}
-          setT2Enabled={setT2Enabled}
-          t2MultipleR={t2MultipleR}
-          setT2MultipleR={setT2MultipleR}
-          t2ExitPercent={t2ExitPercent}
-          setT2ExitPercent={setT2ExitPercent}
-          t2TrailingAction={t2TrailingAction}
-          setT2TrailingAction={setT2TrailingAction}
-          t2TrailPoints={t2TrailPoints}
-          setT2TrailPoints={setT2TrailPoints}
-          isFreeRunner={isFreeRunner}
-          setIsFreeRunner={setIsFreeRunner}
-          t3MultipleR={t3MultipleR}
-          setT3MultipleR={setT3MultipleR}
-          dynamicTrailingEnabled={dynamicTrailingEnabled}
-          setDynamicTrailingEnabled={setDynamicTrailingEnabled}
-          dynamicTriggerR={dynamicTriggerR}
-          setDynamicTriggerR={setDynamicTriggerR}
-          dynamicTrailType={dynamicTrailType}
-          setDynamicTrailType={setDynamicTrailType}
-          dynamicStepR={dynamicStepR}
-          setDynamicStepR={setDynamicStepR}
-          dynamicTrailPoints={dynamicTrailPoints}
-          setDynamicTrailPoints={setDynamicTrailPoints}
-          givebackAutoExitEnabled={givebackAutoExitEnabled}
-          setGivebackAutoExitEnabled={setGivebackAutoExitEnabled}
-          givebackMinPeakR={givebackMinPeakR}
-          setGivebackMinPeakR={setGivebackMinPeakR}
-          givebackMaxPercent={givebackMaxPercent}
-          setGivebackMaxPercent={setGivebackMaxPercent}
-          misSquareOffEnabled={misSquareOffEnabled}
-          setMisSquareOffEnabled={setMisSquareOffEnabled}
-          misSquareOffTime={misSquareOffTime}
-          setMisSquareOffTime={setMisSquareOffTime}
-          scalperHotkeysEnabled={scalperHotkeysEnabled}
-          setScalperHotkeysEnabled={setScalperHotkeysEnabled}
-          soundAlertsEnabled={soundAlertsEnabled}
-          setSoundAlertsEnabled={setSoundAlertsEnabled}
-          defaultRefreshIntervalSec={defaultRefreshIntervalSec}
-          setDefaultRefreshIntervalSec={setDefaultRefreshIntervalSec}
-          paperExecutionMode={paperExecutionMode}
-          setPaperExecutionMode={setPaperExecutionMode}
-          serverSideExecutionEnabled={serverSideExecutionEnabled}
-          setServerSideExecutionEnabled={setServerSideExecutionEnabled}
-          isSaving={liveWatcherMutation.isPending}
-          saveSuccess={watcherSuccess}
-          saveError={watcherError}
-          onSave={handleWatcherSubmit}
-          onResetDefaults={handleResetWatcherDefaults}
-        />
-      )}
+      {/* TAB 0: UNIFIED AUTO-EXECUTION COMMAND CENTER */}
+      {activeTab === 0 && <AutoExecutionCommandCenter />}
 
       {/* TAB 1: RISK & GUARDRAILS */}
       {activeTab === 1 && (

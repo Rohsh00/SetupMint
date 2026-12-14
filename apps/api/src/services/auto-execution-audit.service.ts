@@ -741,6 +741,91 @@ export class AutoExecutionAuditService {
   }
 
   /**
+   * Loads closed trades + stored OHLC candles once for a given scope so callers
+   * (such as batch Shadow-Test scorecards) can replay many rule sets without repeated DB hits.
+   */
+  static async loadHistoricalTradesForUser(
+    userId: string,
+    input: {
+      accountId?: string;
+      symbol?: string;
+      startDate?: string;
+      endDate?: string;
+      allowPostExitCandles?: boolean;
+    }
+  ): Promise<SimulationHistoricalTrade[]> {
+    const uId = new mongoose.Types.ObjectId(userId);
+    const filter: any = { userId: uId, status: 'CLOSED' };
+
+    if (input.accountId && input.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(input.accountId)) {
+      filter.accountId = new mongoose.Types.ObjectId(input.accountId);
+    }
+    if (input.symbol && input.symbol.trim().toUpperCase() !== 'ALL') {
+      filter.symbol = new RegExp(`^${input.symbol.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    }
+    if (input.startDate || input.endDate) {
+      filter.tradeDate = {};
+      if (input.startDate) filter.tradeDate.$gte = new Date(`${input.startDate}T00:00:00.000Z`);
+      if (input.endDate) filter.tradeDate.$lte = new Date(`${input.endDate}T23:59:59.999Z`);
+    }
+
+    const [trades, accounts] = await Promise.all([
+      Trade.find(filter)
+        .sort({ tradeDate: -1 })
+        .limit(500)
+        .select('symbol direction tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated')
+        .lean(),
+      TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
+    ]);
+
+    if (trades.length === 0) return [];
+
+    const { bestSnapshotByTrade } = await OhlcVaultService.loadCandlesForTrades(
+      uId,
+      trades,
+      Boolean(input.allowPostExitCandles)
+    );
+
+    const accCurrMap = new Map<string, string>(
+      accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
+    );
+
+    return (trades as any[]).map((t) => {
+      const tid = t._id.toString();
+      const snap = bestSnapshotByTrade.get(tid);
+      const entryPrice = Number(
+        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
+      );
+      const exitPrice = Number(
+        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
+      );
+      return {
+        id: tid,
+        symbol: t.symbol || 'UNKNOWN',
+        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
+        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
+        currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
+        netPnL: Number(t.calculated?.netPnL ?? 0),
+        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
+        initialRiskAmount: t.risk?.initialRiskAmount,
+        entryPrice: entryPrice > 0 ? entryPrice : undefined,
+        exitPrice: exitPrice > 0 ? exitPrice : undefined,
+        initialStopLoss: t.risk?.initialStopLoss,
+        tickSize: t.tickSize,
+        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
+        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
+        peakMfeR:
+          t.calculated?.excursion?.mfeR ??
+          t.calculated?.excursion?.maxFavorableR ??
+          t.calculated?.liveMfeSummary?.peakMfeR,
+        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
+        candles: snap?.candles,
+        candleResolution: snap?.resolution,
+      };
+    });
+  }
+
+  /**
    * Exhaustive Multi-Scenario Auto-Optimizer over the user's real closed trades & stored OHLC candles.
    */
   static async optimizeForUser(

@@ -7,6 +7,7 @@ import type {
   IShadowTestScorecard,
 } from '@tradevault/shared';
 import { DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
+import { simulateAutoExecutionRules, type SimulationHistoricalTrade } from '@tradevault/financial-engine';
 import { TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
 
@@ -168,10 +169,38 @@ export class AutoExecutionIntelligenceService {
       status: 'ACTIVE',
     };
 
-    // Keep up to 6 most recent shadow tests
-    const next = [cfg, ...existing.filter((x) => x.status === 'ACTIVE')].slice(0, 6);
+    const activeExisting = existing.filter((x) => x.status === 'ACTIVE');
+    const sameSymbolCount = activeExisting.filter((x) => {
+      const xSym = x.symbol && x.symbol !== 'ALL' ? String(x.symbol).trim().toUpperCase() : '';
+      return xSym === normSymbol;
+    }).length;
+
+    const MAX_PER_SYMBOL = 25;
+    const MAX_TOTAL_ACTIVE = 100;
+
+    if (sameSymbolCount >= MAX_PER_SYMBOL) {
+      const err: any = new Error(
+        `Maximum ${MAX_PER_SYMBOL} active Shadow-Tests reached for ${normSymbol || 'All Symbols'}. Remove an old one before adding more.`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (activeExisting.length >= MAX_TOTAL_ACTIVE) {
+      const err: any = new Error(
+        `Maximum ${MAX_TOTAL_ACTIVE} total active Shadow-Tests reached. Remove an old one before adding more.`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
     await User.findByIdAndUpdate(userId, {
-      $set: { 'liveWatcherSettings.shadowTests': next },
+      $push: {
+        'liveWatcherSettings.shadowTests': {
+          $each: [cfg],
+          $position: 0,
+        },
+      },
     });
 
     return cfg;
@@ -179,6 +208,8 @@ export class AutoExecutionIntelligenceService {
 
   /**
    * Evaluates live forward Shadow P&L vs Manual P&L for every active Shadow-Test.
+   * Loads trades + OHLC candles ONCE per unique (accountId, symbol, startDate) bucket
+   * so 30+ active shadow tests across multiple instruments evaluate in milliseconds.
    */
   static async listShadowTestScorecards(userId: string): Promise<IShadowTestScorecard[]> {
     const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
@@ -187,8 +218,39 @@ export class AutoExecutionIntelligenceService {
       : [];
 
     const active = tests.filter((t) => t.status === 'ACTIVE');
-    const scorecards: IShadowTestScorecard[] = [];
+    if (active.length === 0) return [];
+
     const nowMs = Date.now();
+
+    // Preload trades + OHLC once per unique (accountId, symbol, startDateYmd, allowPostExit) bucket
+    const bucketCache = new Map<string, SimulationHistoricalTrade[]>();
+    const uniqueBuckets = new Map<
+      string,
+      { accountId?: string; symbol?: string; startDate: string; allowPostExitCandles: boolean }
+    >();
+
+    for (const cfg of active) {
+      const startDateYmd = cfg.startedAt.slice(0, 10);
+      const allowPostExit = Boolean(cfg.rules?.allowPostExitCandles);
+      const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${allowPostExit ? '1' : '0'}`;
+      if (!uniqueBuckets.has(key)) {
+        uniqueBuckets.set(key, {
+          accountId: cfg.accountId,
+          symbol: cfg.symbol,
+          startDate: startDateYmd,
+          allowPostExitCandles: allowPostExit,
+        });
+      }
+    }
+
+    await Promise.all(
+      Array.from(uniqueBuckets.entries()).map(async ([key, scope]) => {
+        const trades = await AutoExecutionAuditService.loadHistoricalTradesForUser(userId, scope);
+        bucketCache.set(key, trades);
+      })
+    );
+
+    const scorecards: IShadowTestScorecard[] = [];
 
     for (const cfg of active) {
       const startMs = Date.parse(cfg.startedAt);
@@ -196,8 +258,11 @@ export class AutoExecutionIntelligenceService {
       const daysRemaining = Math.max(0, cfg.durationDays - daysElapsed);
       const progressPercent = Math.min(100, Math.round(((nowMs - startMs) / (cfg.durationDays * 86400_000)) * 100));
       const startDateYmd = cfg.startedAt.slice(0, 10);
+      const allowPostExit = Boolean(cfg.rules?.allowPostExitCandles);
+      const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${allowPostExit ? '1' : '0'}`;
+      const bucketTrades = bucketCache.get(key) || [];
 
-      const sim = await AutoExecutionAuditService.simulateForUser(userId, {
+      const sim = simulateAutoExecutionRules(bucketTrades, {
         ...cfg.rules,
         accountId: cfg.accountId,
         symbol: cfg.symbol,

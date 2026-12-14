@@ -589,7 +589,7 @@ function replayTradeWithCandles(
     slippageR: Decimal;
     allowPostExitCandles: boolean;
   }
-): CandleReplayOutcome | null {
+): CandleReplayOutcome | 'REJECTED_CORRUPT' | null {
   if (!t.candles || t.candles.length === 0 || !t.entryPrice || t.entryPrice <= 0) {
     return null;
   }
@@ -598,9 +598,14 @@ function replayTradeWithCandles(
   const entryD = new Decimal(t.entryPrice);
 
   let riskDistD = new Decimal(0);
-  if (t.initialStopLoss && t.initialStopLoss > 0) {
+  const hasProtectiveSl = Boolean(
+    t.initialStopLoss &&
+      t.initialStopLoss > 0 &&
+      (direction === 'LONG' ? t.initialStopLoss < t.entryPrice : t.initialStopLoss > t.entryPrice)
+  );
+  if (hasProtectiveSl && t.initialStopLoss) {
     riskDistD = entryD.minus(t.initialStopLoss).abs();
-  } else if (t.exitPrice && t.exitPrice > 0 && actualRD.abs().gt(0.01)) {
+  } else if (t.exitPrice && t.exitPrice > 0 && actualRD.abs().gte(0.15)) {
     riskDistD = new Decimal(t.exitPrice).minus(entryD).abs().dividedBy(actualRD.abs());
   }
   if (riskDistD.lte(0)) {
@@ -642,7 +647,7 @@ function replayTradeWithCandles(
   const clampedEntry = Math.min(Math.max(t.entryPrice, firstBar.l), firstBar.h);
   const basisOffset = t.entryPrice - clampedEntry;
   if (Math.abs(basisOffset) / t.entryPrice > 0.025) {
-    return null;
+    return 'REJECTED_CORRUPT';
   }
 
   // ── INTEGRITY GUARD 2: Exit-Bar Alignment Verification ──
@@ -652,7 +657,7 @@ function replayTradeWithCandles(
     const adjLastH = lastBar.h + basisOffset;
     const clampedExit = Math.min(Math.max(t.exitPrice, adjLastL), adjLastH);
     if (Math.abs(t.exitPrice - clampedExit) / t.exitPrice > 0.025) {
-      return null;
+      return 'REJECTED_CORRUPT';
     }
   }
 
@@ -1344,7 +1349,7 @@ export function simulateAutoExecutionRules(
       riskUnitD = new Decimal(t.initialRiskAmount);
       // Use full-precision netPnL / initialRiskAmount when available so unchanged trades have zero rounding drift
       actualRD = actualPnLD.dividedBy(riskUnitD);
-    } else if (typeof t.realizedR === 'number' && Number.isFinite(t.realizedR) && Math.abs(t.realizedR) > 0.01) {
+    } else if (typeof t.realizedR === 'number' && Number.isFinite(t.realizedR) && Math.abs(t.realizedR) >= 0.15) {
       actualRD = new Decimal(t.realizedR);
       riskUnitD = actualPnLD.dividedBy(actualRD).abs();
     } else {
@@ -1386,7 +1391,7 @@ export function simulateAutoExecutionRules(
       allowPostExitCandles,
     });
 
-    if (onlyCandleReplayed && !candleOutcome) {
+    if (onlyCandleReplayed && (!candleOutcome || candleOutcome === 'REJECTED_CORRUPT')) {
       onProgress?.({
         processed: i + 1,
         total: chronologicalTrades.length,
@@ -1406,7 +1411,7 @@ export function simulateAutoExecutionRules(
     let candleCount: number | undefined;
     let riskDistancePoints: number | undefined;
 
-    if (candleOutcome) {
+    if (candleOutcome && candleOutcome !== 'REJECTED_CORRUPT') {
       replayMethod = 'CANDLE_REPLAY';
       candleReplayedCount++;
       totalCandlesScanned += candleOutcome.candleCount;
@@ -1420,6 +1425,25 @@ export function simulateAutoExecutionRules(
       if (candleOutcome.stoppedAtBe && actualRD.gt(simRD.plus(0.25))) {
         choppyBeStopOutsCount++;
       }
+    } else if (candleOutcome === 'REJECTED_CORRUPT') {
+      // Corrupted candle snapshot (>2.5% price mismatch) — NEVER fall back to corrupted peakMfeR;
+      // preserve exact actual trade outcome with 0 delta so phantom profit can never be manufactured!
+      replayMethod = 'MFE_ESTIMATE';
+      mfeEstimatedCount++;
+      simRD = actualRD;
+      peakMfeR = actualRD.gt(0) ? actualRD.toNumber() : 0;
+      rowFrictionR = new Decimal(0);
+      triggeredRules = ['Misaligned OHLC snapshot rejected (>2.5% gap) — kept actual outcome'];
+      tranches = [
+        {
+          label: 'Actual Exit (OHLC Rejected)',
+          weightPercent: 100,
+          exitR: Number(actualRD.toFixed(2)),
+          frictionR: 0,
+          contributionR: Number(actualRD.toFixed(3)),
+          price: t.exitPrice,
+        },
+      ];
     } else {
       replayMethod = 'MFE_ESTIMATE';
       mfeEstimatedCount++;

@@ -4,6 +4,7 @@ import { MarketDataIntegration, IMarketDataIntegrationDoc } from '../../db/model
 import { AngelOneInstrument } from '../../db/models/AngelOneInstrument.js';
 import { Instrument } from '../../db/models/Instrument.js';
 import { TradeCandleSnapshot } from '../../db/models/TradeCandleSnapshot.js';
+import { OhlcVaultService } from './ohlc-vault.service.js';
 import { encryptSecret, decryptSecret } from '../crypto.service.js';
 import { config } from '../../config.js';
 import { IMarketDataIntegrationStatus, CandleUnavailableReason, CandleFallbackProvider, ITradeCandle } from '@tradevault/shared';
@@ -692,5 +693,15 @@ export class MarketDataService {
       },
       { upsert: true, new: true }
     );
+
+    // Dual-write into the shared, gzip-compressed MarketCandleDay OHLC Vault
+    void OhlcVaultService.upsertCandles(
+      result.symbol,
+      result.resolution,
+      mergedCandles,
+      result.provider || 'FYERS'
+    ).catch((err) => {
+      console.warn('[MarketDataService] OhlcVaultService dual-write warning:', err?.message);
+    });
   }
 }

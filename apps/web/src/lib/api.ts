@@ -1873,6 +1873,46 @@ export const api = {
         `/auto-execution/symbols${qs ? `?${qs}` : ''}`
       );
     },
+    getOhlcCoverage: (params: { accountId?: string; symbol?: string; startDate?: string; endDate?: string } = {}) => {
+      const q = new URLSearchParams();
+      if (params.accountId && params.accountId !== 'ALL') q.set('accountId', params.accountId);
+      if (params.symbol && params.symbol !== 'ALL') q.set('symbol', params.symbol);
+      if (params.startDate) q.set('startDate', params.startDate);
+      if (params.endDate) q.set('endDate', params.endDate);
+      const qs = q.toString();
+      return request<{
+        totalTrades: number;
+        exact1mCount: number;
+        exact5mCount: number;
+        otherExactCount: number;
+        coveredCount: number;
+        missingCount: number;
+        coveragePercent: number;
+        vaultDaysCount: number;
+        missingTradeIds: string[];
+      }>(`/auto-execution/ohlc-coverage${qs ? `?${qs}` : ''}`);
+    },
+    backfillOhlc: (params: { accountId?: string; symbol?: string; startDate?: string; endDate?: string; maxFetch?: number } = {}) =>
+      request<{
+        migratedSnapshots: number;
+        vaultDaysUpdated: number;
+        fetchedCount: number;
+        failedCount: number;
+        coverage: {
+          totalTrades: number;
+          exact1mCount: number;
+          exact5mCount: number;
+          otherExactCount: number;
+          coveredCount: number;
+          missingCount: number;
+          coveragePercent: number;
+          vaultDaysCount: number;
+          missingTradeIds: string[];
+        };
+      }>('/auto-execution/ohlc-backfill', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      }),
     simulate: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
       request<import('@tradevault/shared').IAutoExecutionSimulationResult>(
         '/auto-execution/simulate',

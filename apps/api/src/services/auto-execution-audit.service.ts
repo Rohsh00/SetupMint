@@ -19,6 +19,7 @@ import {
   type SimulationHistoricalTrade,
 } from '@tradevault/financial-engine';
 import { AutoExecutionAuditLog, Trade, TradeCandleSnapshot, TradingAccount } from '../db/models/index.js';
+import { OhlcVaultService } from './market-data/ohlc-vault.service.js';
 
 export class AutoExecutionAuditService {
   private static simJobs = new Map<
@@ -654,17 +655,17 @@ export class AutoExecutionAuditService {
       { totalTrades: trades.length }
     );
 
-    // Chunked, window-trimmed OHLC snapshot loader for exact bar-by-bar replay
-    const { bestSnapshotByTrade } = await this.loadTrimmedSnapshotsForTrades(
+    // Vault-first dual-read OHLC loader (MarketCandleDay gzip vault -> legacy TradeCandleSnapshot fallback)
+    const { bestSnapshotByTrade } = await OhlcVaultService.loadCandlesForTrades(
       uId,
       trades,
       Boolean(input.allowPostExitCandles),
-      (loaded, totalSnaps, activeBars) => {
-        const pct = totalSnaps > 0 ? Math.min(44, Math.round(30 + (loaded / totalSnaps) * 14)) : 44;
+      (loaded, totalTrades, activeBars, source) => {
+        const pct = totalTrades > 0 ? Math.min(44, Math.round(30 + (loaded / totalTrades) * 14)) : 44;
         hooks?.onStage?.(
           'LOADING_CANDLES',
           pct,
-          `Loaded OHLC candles for ${loaded}/${totalSnaps} trade(s) (${activeBars.toLocaleString()} active bars)...`,
+          `Loaded OHLC candles (${source === 'VAULT' ? 'Shared Vault' : 'Snapshot Cache'}) for ${loaded}/${totalTrades} trade(s) (${activeBars.toLocaleString()} active bars)...`,
           { totalTrades: trades.length, candlesScanned: activeBars }
         );
       }
@@ -788,16 +789,16 @@ export class AutoExecutionAuditService {
     );
 
     const { bestSnapshotByTrade, totalActiveBars: totalSnapshotBars } =
-      await this.loadTrimmedSnapshotsForTrades(
+      await OhlcVaultService.loadCandlesForTrades(
         uId,
         trades,
         Boolean(input.allowPostExitCandles),
-        (loaded, totalSnaps, activeBars) => {
-          const pct = totalSnaps > 0 ? Math.min(29, Math.round(22 + (loaded / totalSnaps) * 7)) : 29;
+        (loaded, totalTrades, activeBars, source) => {
+          const pct = totalTrades > 0 ? Math.min(29, Math.round(22 + (loaded / totalTrades) * 7)) : 29;
           hooks?.onStage?.(
             'LOADING_CANDLES',
             pct,
-            `Loaded OHLC candles for ${loaded}/${totalSnaps} trade(s) (${activeBars.toLocaleString()} active trade bars)...`,
+            `Loaded OHLC candles (${source === 'VAULT' ? 'Shared Vault' : 'Snapshot Cache'}) for ${loaded}/${totalTrades} trade(s) (${activeBars.toLocaleString()} active bars)...`,
             { totalTrades: trades.length, candlesScanned: activeBars }
           );
         }

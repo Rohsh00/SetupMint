@@ -1,8 +1,10 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
-import { TradingAccount, User } from '../db/models/index.js';
+import { Trade, TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from '../services/auto-execution-audit.service.js';
+import { OhlcVaultService } from '../services/market-data/ohlc-vault.service.js';
+import { MarketDataService } from '../services/market-data/market-data.service.js';
 import { AutoExecutionAiAdvisorService } from '../services/auto-execution-ai-advisor.service.js';
 import { SemiAutoApprovalService } from '../services/semi-auto-approval.service.js';
 import { WebhookAutoEntryService } from '../services/webhook-auto-entry.service.js';
@@ -436,6 +438,93 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
         endDate,
       });
       return reply.send({ success: true, data: { symbols } });
+    });
+
+    // OHLC Vault Coverage Health for current Rule Simulator scope
+    authed.get('/ohlc-coverage', async (req: any, reply) => {
+      const { accountId, symbol, startDate, endDate } = req.query || {};
+      const stats = await OhlcVaultService.getCoverageStats(req.user!.id, {
+        accountId,
+        symbol,
+        startDate,
+        endDate,
+      });
+      return reply.send({ success: true, data: stats });
+    });
+
+    // 1-Click OHLC Vault Backfill (migrates legacy snapshots + fetches missing 1m/5m candles for up to 25 trades)
+    authed.post('/ohlc-backfill', async (req: any, reply) => {
+      const { accountId, symbol, startDate, endDate, maxFetch } = req.body || {};
+      const migration = await OhlcVaultService.migrateLegacySnapshotsToVault(req.user!.id, 80);
+      const before = await OhlcVaultService.getCoverageStats(req.user!.id, {
+        accountId,
+        symbol,
+        startDate,
+        endDate,
+      });
+
+      const limit = Math.min(25, Math.max(1, Number(maxFetch ?? 15)));
+      const targets = before.missingTradeIds.slice(0, limit);
+      const targetTrades = targets.length
+        ? await Trade.find({ _id: { $in: targets }, userId: req.user!.id }).lean()
+        : [];
+      let fetchedCount = 0;
+      let failedCount = 0;
+
+      for (const tr of targetTrades as any[]) {
+        try {
+          const entryMs = tr.entryTime ? new Date(tr.entryTime).getTime() : new Date(tr.tradeDate).getTime();
+          const exitMs = tr.exitTime ? new Date(tr.exitTime).getTime() : entryMs + 4 * 3600_000;
+          const from = new Date(entryMs - 30 * 60_000);
+          const to = new Date(exitMs + 30 * 60_000);
+
+          const res1m = await MarketDataService.getCandlesWithFallback({
+            trade: tr,
+            resolution: '1',
+            from,
+            to,
+            userId: req.user!.id,
+            forceRefetch: false,
+          });
+          if (res1m.ok && res1m.candles.length > 0) {
+            fetchedCount += 1;
+            continue;
+          }
+          const res5m = await MarketDataService.getCandlesWithFallback({
+            trade: tr,
+            resolution: '5',
+            from,
+            to,
+            userId: req.user!.id,
+            forceRefetch: false,
+          });
+          if (res5m.ok && res5m.candles.length > 0) {
+            fetchedCount += 1;
+          } else {
+            failedCount += 1;
+          }
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      const after = await OhlcVaultService.getCoverageStats(req.user!.id, {
+        accountId,
+        symbol,
+        startDate,
+        endDate,
+      });
+
+      return reply.send({
+        success: true,
+        data: {
+          migratedSnapshots: migration.scanned,
+          vaultDaysUpdated: migration.daysUpdated,
+          fetchedCount,
+          failedCount,
+          coverage: after,
+        },
+      });
     });
 
     // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades (immediate)

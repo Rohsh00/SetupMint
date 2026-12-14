@@ -79,6 +79,16 @@ export function RuleSimulatorPage() {
   const [accountId, setAccountId] = useState<string>(selectedAccountId || 'ALL');
   const [symbol, setSymbol] = useState<string>('ALL');
   const [availableSymbols, setAvailableSymbols] = useState<Array<{ symbol: string; count: number; currencies: string[] }>>([]);
+  const [ohlcCoverage, setOhlcCoverage] = useState<{
+    totalTrades: number;
+    exact1mCount: number;
+    exact5mCount: number;
+    coveredCount: number;
+    missingCount: number;
+    coveragePercent: number;
+    vaultDaysCount: number;
+  } | null>(null);
+  const [backfillingOhlc, setBackfillingOhlc] = useState(false);
   const [startDate, setStartDate] = useState<string>(globalStart || '');
   const [endDate, setEndDate] = useState<string>(globalEnd || '');
 
@@ -168,6 +178,48 @@ export function RuleSimulatorPage() {
       cancelled = true;
     };
   }, [accountId, startDate, endDate]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.autoExecution
+      .getOhlcCoverage({
+        accountId: accountId !== 'ALL' ? accountId : undefined,
+        symbol: symbol !== 'ALL' ? symbol : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+      })
+      .then((res) => {
+        if (!cancelled) setOhlcCoverage(res);
+      })
+      .catch(() => {
+        if (!cancelled) setOhlcCoverage(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, symbol, startDate, endDate]);
+
+  const handleBackfillOhlc = async () => {
+    if (backfillingOhlc) return;
+    setBackfillingOhlc(true);
+    try {
+      const res = await api.autoExecution.backfillOhlc({
+        accountId: accountId !== 'ALL' ? accountId : undefined,
+        symbol: symbol !== 'ALL' ? symbol : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        maxFetch: 15,
+      });
+      setOhlcCoverage(res.coverage);
+      toast.success(
+        `OHLC Vault updated: ${res.coverage.coveredCount}/${res.coverage.totalTrades} trades covered (${res.coverage.coveragePercent}%) · ${res.fetchedCount} fetched, ${res.vaultDaysUpdated} vault days compressed.`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to backfill OHLC candles.');
+    } finally {
+      setBackfillingOhlc(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -814,6 +866,55 @@ export function RuleSimulatorPage() {
               </Box>
             </Grid>
           </Grid>
+
+          {/* Shared OHLC Vault Coverage Health Strip */}
+          {ohlcCoverage && ohlcCoverage.totalTrades > 0 && (
+            <Box
+              sx={{
+                mt: 1.25,
+                pt: 1.25,
+                borderTop: '1px dashed',
+                borderColor: 'divider',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 1,
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                <Chip
+                  size="small"
+                  color={ohlcCoverage.coveragePercent >= 95 ? 'success' : ohlcCoverage.coveragePercent >= 70 ? 'warning' : 'error'}
+                  label={`OHLC Vault: ${ohlcCoverage.coveredCount}/${ohlcCoverage.totalTrades} Exact (${ohlcCoverage.coveragePercent}%)`}
+                  sx={{ fontWeight: 800, fontSize: '0.7rem' }}
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                  {ohlcCoverage.exact1mCount} × 1m
+                  {ohlcCoverage.exact5mCount > 0 ? ` · ${ohlcCoverage.exact5mCount} × 5m` : ''}
+                  {ohlcCoverage.vaultDaysCount > 0 ? ` · ${ohlcCoverage.vaultDaysCount} compressed vault day(s)` : ''}
+                  {ohlcCoverage.missingCount > 0 ? ` · ${ohlcCoverage.missingCount} trade(s) missing OHLC` : ' · 100% ready for instant replay'}
+                </Typography>
+              </Box>
+              {(ohlcCoverage.missingCount > 0 || ohlcCoverage.vaultDaysCount === 0) && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color={ohlcCoverage.missingCount > 0 ? 'warning' : 'secondary'}
+                  disabled={backfillingOhlc}
+                  startIcon={backfillingOhlc ? <CircularProgress size={13} color="inherit" /> : <CandlestickChartRounded sx={{ fontSize: 15 }} />}
+                  onClick={handleBackfillOhlc}
+                  sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.72rem', borderRadius: 1.5, py: 0.25 }}
+                >
+                  {backfillingOhlc
+                    ? 'Syncing OHLC Vault...'
+                    : ohlcCoverage.missingCount > 0
+                      ? `Backfill Missing OHLC (${Math.min(15, ohlcCoverage.missingCount)})`
+                      : 'Optimize Shared OHLC Vault'}
+                </Button>
+              )}
+            </Box>
+          )}
         </CardContent>
       </Card>
 

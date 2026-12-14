@@ -52,6 +52,7 @@ interface Props {
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
   onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
+  isScenarioShadowing?: (cand: IAutoExecutionOptimizerCandidate) => boolean;
   pinnedIds?: string[];
   onTogglePin?: (cand: IAutoExecutionOptimizerCandidate) => void;
   onOpenComparator?: () => void;
@@ -168,6 +169,7 @@ export function OptimizerResultsSection({
   onInspectScenario,
   onApplyScenario,
   onStartShadowTest,
+  isScenarioShadowing,
   pinnedIds = [],
   onTogglePin,
   onOpenComparator,
@@ -312,19 +314,32 @@ export function OptimizerResultsSection({
               >
                 Drill Down Proof
               </Button>
-              {onStartShadowTest && (
-                <Tooltip title="Forward-test this rule silently on your upcoming real trades for 7 days with zero broker orders." arrow>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="info"
-                    onClick={() => onStartShadowTest(primaryWinner)}
-                    sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+              {onStartShadowTest && (() => {
+                const activeShadow = Boolean(isScenarioShadowing?.(primaryWinner));
+                return (
+                  <Tooltip
+                    title={
+                      activeShadow
+                        ? 'This scenario is already running in Shadow-Test mode for this scope.'
+                        : 'Forward-test this rule silently on your upcoming real trades for 7 days with zero broker orders.'
+                    }
+                    arrow
                   >
-                    Shadow 7D
-                  </Button>
-                </Tooltip>
-              )}
+                    <span>
+                      <Button
+                        size="small"
+                        variant={activeShadow ? 'contained' : 'outlined'}
+                        color={activeShadow ? 'success' : 'info'}
+                        disabled={activeShadow}
+                        onClick={() => onStartShadowTest(primaryWinner)}
+                        sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+                      >
+                        {activeShadow ? 'Shadowing ✓' : 'Shadow 7D'}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                );
+              })()}
               <Button
                 size="small"
                 variant="contained"
@@ -1120,19 +1135,32 @@ export function OptimizerResultsSection({
                             </span>
                           </Tooltip>
                         )}
-                        {onStartShadowTest && (
-                          <Tooltip title="Start a 7-day forward Shadow-Test on upcoming live trades (zero broker orders)." arrow>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="info"
-                              onClick={() => onStartShadowTest(c)}
-                              sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.66rem', minWidth: 0, px: 0.75, py: 0.25 }}
+                        {onStartShadowTest && (() => {
+                          const activeShadow = Boolean(isScenarioShadowing?.(c));
+                          return (
+                            <Tooltip
+                              title={
+                                activeShadow
+                                  ? 'Already running in Shadow-Test mode for this scope.'
+                                  : 'Start a 7-day forward Shadow-Test on upcoming live trades (zero broker orders).'
+                              }
+                              arrow
                             >
-                              Shadow
-                            </Button>
-                          </Tooltip>
-                        )}
+                              <span>
+                                <Button
+                                  size="small"
+                                  variant={activeShadow ? 'contained' : 'outlined'}
+                                  color={activeShadow ? 'success' : 'info'}
+                                  disabled={activeShadow}
+                                  onClick={() => onStartShadowTest(c)}
+                                  sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.66rem', minWidth: 0, px: 0.75, py: 0.25 }}
+                                >
+                                  {activeShadow ? 'Shadowing ✓' : 'Shadow'}
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          );
+                        })()}
                         <Tooltip title="Open interactive Drill-Down modal with Equity Curve, Symbol/Direction/Day breakdown, exact parameters, and Trade-by-Trade math proof (keeps your scan intact)." arrow>
                           <Button
                             size="small"

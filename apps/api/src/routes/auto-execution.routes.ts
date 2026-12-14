@@ -535,9 +535,20 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
     });
 
     authed.post('/shadow-tests', async (req: any, reply) => {
-      const body = req.body || {};
-      const config = await AutoExecutionIntelligenceService.startShadowTest(req.user!.id, body);
-      return reply.send({ success: true, data: { config } });
+      try {
+        const body = req.body || {};
+        const config = await AutoExecutionIntelligenceService.startShadowTest(req.user!.id, body);
+        return reply.send({ success: true, data: { config } });
+      } catch (err: any) {
+        const code = err?.statusCode === 409 ? 409 : 400;
+        return reply.status(code).send({
+          success: false,
+          error: {
+            code: code === 409 ? 'DUPLICATE_SHADOW_TEST' : 'SHADOW_TEST_ERROR',
+            message: err?.message || 'Unable to start shadow-test.',
+          },
+        });
+      }
     });
 
     authed.delete('/shadow-tests/:id', async (req: any, reply) => {

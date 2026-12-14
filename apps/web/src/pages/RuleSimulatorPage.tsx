@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   Box,
@@ -522,7 +522,45 @@ export function RuleSimulatorPage() {
     void handleRunSimulation(rules);
   };
 
+  const { data: shadowTestsData } = useQuery({
+    queryKey: ['auto-exec-shadow-tests'],
+    queryFn: () => api.autoExecution.listShadowTests(),
+    staleTime: 30_000,
+  });
+
+  const isScenarioShadowing = useCallback(
+    (cand: IAutoExecutionOptimizerCandidate) => {
+      const scorecards = shadowTestsData?.scorecards || [];
+      const normAcc = accountId && accountId !== 'ALL' ? accountId : '';
+      const normSym = symbol && symbol !== 'ALL' ? symbol.trim().toUpperCase() : '';
+      const normDir = direction && direction !== 'ALL' ? direction : 'ALL';
+      const normSess = session && session !== 'ALL' ? session.trim().toUpperCase() : '';
+      const normName = String(cand.name || '').trim().toLowerCase();
+      const normSummary = String(cand.ruleSummary || '').trim().toLowerCase();
+
+      return scorecards.some((sc) => {
+        const cfg = sc.config;
+        if (cfg.status !== 'ACTIVE') return false;
+        const cAcc = cfg.accountId && cfg.accountId !== 'ALL' ? cfg.accountId : '';
+        const cSym = cfg.symbol && cfg.symbol !== 'ALL' ? cfg.symbol.trim().toUpperCase() : '';
+        const cDir = cfg.direction && cfg.direction !== 'ALL' ? cfg.direction : 'ALL';
+        const cSess = cfg.session && cfg.session !== 'ALL' ? cfg.session.trim().toUpperCase() : '';
+        if (cAcc !== normAcc || cSym !== normSym || cDir !== normDir || cSess !== normSess) {
+          return false;
+        }
+        const cName = String(cfg.name || '').trim().toLowerCase();
+        const cSummary = String(cfg.ruleSummary || '').trim().toLowerCase();
+        return cName === normName || (normSummary.length > 0 && cSummary === normSummary);
+      });
+    },
+    [shadowTestsData, accountId, symbol, direction, session]
+  );
+
   const handleStartShadowTest = async (cand: IAutoExecutionOptimizerCandidate) => {
+    if (isScenarioShadowing(cand)) {
+      toast.info(`"${cand.name}" is already running in Shadow-Test mode for this scope.`);
+      return;
+    }
     try {
       await api.autoExecution.startShadowTest({
         name: cand.name,
@@ -1068,6 +1106,7 @@ export function RuleSimulatorPage() {
           onInspectScenario={handleInspectOptimizedScenario}
           onApplyScenario={handleApplyOptimizedScenario}
           onStartShadowTest={handleStartShadowTest}
+          isScenarioShadowing={isScenarioShadowing}
           applyingName={applyingOptimizerName}
         />
       )}

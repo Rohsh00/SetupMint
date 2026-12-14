@@ -52,6 +52,7 @@ interface Props {
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
   onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
+  isScenarioShadowing?: (cand: IAutoExecutionOptimizerCandidate) => boolean;
   applyingName?: string | null;
 }
 
@@ -85,6 +86,7 @@ export function AutoOptimizerPanel({
   onInspectScenario,
   onApplyScenario,
   onStartShadowTest,
+  isScenarioShadowing,
   applyingName,
 }: Props) {
   const muiTheme = useMuiTheme();
@@ -397,6 +399,7 @@ export function AutoOptimizerPanel({
             onInspectScenario={onInspectScenario}
             onApplyScenario={onApplyScenario}
             onStartShadowTest={onStartShadowTest}
+            isScenarioShadowing={isScenarioShadowing}
             pinnedIds={pinnedScenarios.map((p) => p.id)}
             onTogglePin={handleTogglePin}
             onOpenComparator={() => setComparatorOpen(true)}
@@ -444,6 +447,7 @@ export function AutoOptimizerPanel({
         onRemovePinned={(id) => setPinnedScenarios((prev) => prev.filter((p) => p.id !== id))}
         onApplyLive={(rules, name) => onApplyScenario(rules, name)}
         onStartShadowTest={onStartShadowTest}
+        isScenarioShadowing={isScenarioShadowing}
         applyingName={applyingName}
       />
     </Box>

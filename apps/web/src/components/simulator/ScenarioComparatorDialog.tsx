@@ -57,6 +57,7 @@ interface Props {
   onRemovePinned: (id: string) => void;
   onApplyLive: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
+  isScenarioShadowing?: (cand: IAutoExecutionOptimizerCandidate) => boolean;
   applyingName?: string | null;
 }
 
@@ -90,6 +91,7 @@ export function ScenarioComparatorDialog({
   onRemovePinned,
   onApplyLive,
   onStartShadowTest,
+  isScenarioShadowing,
   applyingName,
 }: Props) {
   const muiTheme = useMuiTheme();
@@ -341,20 +343,33 @@ export function ScenarioComparatorDialog({
                         </TableCell>
                         <TableCell align="right">
                           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
-                            {onStartShadowTest && (
-                              <Tooltip title="Run a zero-risk 7-day forward Shadow-Test on your real upcoming trades before arming live." arrow>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  color="info"
-                                  startIcon={<VisibilityRounded sx={{ fontSize: 14 }} />}
-                                  onClick={() => onStartShadowTest(cand)}
-                                  sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.68rem', py: 0.25 }}
+                            {onStartShadowTest && (() => {
+                              const activeShadow = Boolean(isScenarioShadowing?.(cand));
+                              return (
+                                <Tooltip
+                                  title={
+                                    activeShadow
+                                      ? 'Already running in Shadow-Test mode for this scope.'
+                                      : 'Run a zero-risk 7-day forward Shadow-Test on your real upcoming trades before arming live.'
+                                  }
+                                  arrow
                                 >
-                                  Shadow 7D
-                                </Button>
-                              </Tooltip>
-                            )}
+                                  <span>
+                                    <Button
+                                      size="small"
+                                      variant={activeShadow ? 'contained' : 'outlined'}
+                                      color={activeShadow ? 'success' : 'info'}
+                                      disabled={activeShadow}
+                                      startIcon={<VisibilityRounded sx={{ fontSize: 14 }} />}
+                                      onClick={() => onStartShadowTest(cand)}
+                                      sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.68rem', py: 0.25 }}
+                                    >
+                                      {activeShadow ? 'Shadowing ✓' : 'Shadow 7D'}
+                                    </Button>
+                                  </span>
+                                </Tooltip>
+                              );
+                            })()}
                             <Button
                               size="small"
                               variant="contained"

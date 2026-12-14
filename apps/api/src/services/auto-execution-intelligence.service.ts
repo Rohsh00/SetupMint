@@ -115,6 +115,39 @@ export class AutoExecutionIntelligenceService {
       ? (user!.liveWatcherSettings as any).shadowTests
       : [];
 
+    const normAccountId = payload.accountId && payload.accountId !== 'ALL' ? String(payload.accountId) : '';
+    const normSymbol = payload.symbol && payload.symbol !== 'ALL' ? String(payload.symbol).trim().toUpperCase() : '';
+    const normDirection = payload.direction && payload.direction !== 'ALL' ? payload.direction : 'ALL';
+    const normSession = payload.session && payload.session !== 'ALL' ? String(payload.session).trim().toUpperCase() : '';
+    const normName = String(payload.name || 'Shadow Rule').trim().toLowerCase();
+    const normSummary = String(payload.ruleSummary || '').trim().toLowerCase();
+
+    const duplicate = existing.find((x) => {
+      if (x.status !== 'ACTIVE') return false;
+      const xAcc = x.accountId && x.accountId !== 'ALL' ? String(x.accountId) : '';
+      const xSym = x.symbol && x.symbol !== 'ALL' ? String(x.symbol).trim().toUpperCase() : '';
+      const xDir = x.direction && x.direction !== 'ALL' ? x.direction : 'ALL';
+      const xSess = x.session && x.session !== 'ALL' ? String(x.session).trim().toUpperCase() : '';
+      const sameScope = xAcc === normAccountId && xSym === normSymbol && xDir === normDirection && xSess === normSession;
+      if (!sameScope) return false;
+      const xName = String(x.name || '').trim().toLowerCase();
+      const xSummary = String(x.ruleSummary || '').trim().toLowerCase();
+      return xName === normName || (normSummary.length > 0 && xSummary === normSummary);
+    });
+
+    if (duplicate) {
+      const scopeParts = [
+        normSymbol || 'All Symbols',
+        normDirection !== 'ALL' ? normDirection : null,
+        normSession || null,
+      ].filter(Boolean);
+      const err: any = new Error(
+        `Shadow-Test for "${duplicate.name}" (${scopeParts.join(' · ')}) is already running.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
     const now = new Date();
     const durationDays = Math.min(30, Math.max(3, Number(payload.durationDays ?? 7)));
     const expires = new Date(now.getTime() + durationDays * 86400_000);
@@ -123,11 +156,11 @@ export class AutoExecutionIntelligenceService {
       id: `sh_${crypto.randomBytes(6).toString('hex')}`,
       name: String(payload.name || 'Shadow Rule').slice(0, 120),
       ruleSummary: String(payload.ruleSummary || '').slice(0, 240),
-      accountId: payload.accountId && payload.accountId !== 'ALL' ? payload.accountId : undefined,
+      accountId: normAccountId || undefined,
       accountName: payload.accountName,
-      symbol: payload.symbol && payload.symbol !== 'ALL' ? payload.symbol.toUpperCase() : undefined,
-      direction: payload.direction && payload.direction !== 'ALL' ? payload.direction : 'ALL',
-      session: payload.session && payload.session !== 'ALL' ? payload.session : undefined,
+      symbol: normSymbol || undefined,
+      direction: normDirection,
+      session: normSession || undefined,
       rules: payload.rules,
       durationDays,
       startedAt: now.toISOString(),

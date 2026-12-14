@@ -1913,6 +1913,39 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(params),
       }),
+    listShadowTests: () =>
+      request<{ scorecards: import('@tradevault/shared').IShadowTestScorecard[] }>(
+        '/auto-execution/shadow-tests'
+      ),
+    startShadowTest: (payload: {
+      name: string;
+      ruleSummary: string;
+      rules: import('@tradevault/shared').IAutoExecutionSimulationInput;
+      accountId?: string;
+      accountName?: string;
+      symbol?: string;
+      direction?: 'ALL' | 'LONG' | 'SHORT';
+      session?: string;
+      durationDays?: number;
+    }) =>
+      request<{ config: import('@tradevault/shared').IShadowTestConfig }>(
+        '/auto-execution/shadow-tests',
+        { method: 'POST', body: JSON.stringify(payload) }
+      ),
+    deleteShadowTest: (id: string) =>
+      request<{ deleted: boolean }>(`/auto-execution/shadow-tests/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+    promoteShadowTest: (id: string) =>
+      request<{ message: string }>(`/auto-execution/shadow-tests/${encodeURIComponent(id)}/promote`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    checkEdgeDecay: (payload: { lookbackDays?: number; sendTelegram?: boolean } = {}) =>
+      request<import('@tradevault/shared').IEdgeDecayReport>('/auto-execution/edge-decay/check', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
     simulate: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
       request<import('@tradevault/shared').IAutoExecutionSimulationResult>(
         '/auto-execution/simulate',

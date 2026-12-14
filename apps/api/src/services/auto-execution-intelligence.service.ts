@@ -1,0 +1,488 @@
+import crypto from 'crypto';
+import type {
+  IAutoExecutionSimulationInput,
+  IEdgeDecayCheckItem,
+  IEdgeDecayReport,
+  IShadowTestConfig,
+  IShadowTestScorecard,
+} from '@tradevault/shared';
+import { DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
+import { TradingAccount, User } from '../db/models/index.js';
+import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
+
+function liveProfileToSimRules(p: any): IAutoExecutionSimulationInput {
+  const s = { ...DEFAULT_LIVE_WATCHER_SETTINGS, ...(p || {}) };
+  const t1Ratio = Number(s.t1ExitRatio ?? 0.5);
+  const isSingleTarget = t1Ratio >= 0.99;
+  const isPureRunner = t1Ratio <= 0.001 && s.isFreeRunner !== false;
+  const hasFinalTarget = isSingleTarget || s.isFreeRunner === false;
+
+  return {
+    autoBreakevenEnabled: Boolean(s.autoBreakevenEnabled),
+    autoBreakevenTriggerR: Number(s.autoBreakevenTriggerR ?? 1.0),
+    beCushionTicks: Number(s.beCushionTicks ?? 2),
+    t1MultipleR: isSingleTarget ? 1.0 : Number(s.t1MultipleR ?? 1.0),
+    t1ExitRatio: isSingleTarget || isPureRunner ? 0 : t1Ratio,
+    t1MoveSlToBe: s.t1TrailingAction !== 'NONE',
+    t2Enabled: isSingleTarget || isPureRunner ? false : Boolean(s.t2Enabled),
+    t2MultipleR: Number(s.t2MultipleR ?? 2.0),
+    t2ExitRatio: isSingleTarget || isPureRunner ? 0 : Number(s.t2ExitRatio ?? 0.25),
+    finalTargetEnabled: hasFinalTarget,
+    finalTargetR: isSingleTarget ? Number(s.t1MultipleR ?? s.t3MultipleR ?? 3.0) : Number(s.t3MultipleR ?? 5.0),
+    dynamicTrailingEnabled: Boolean(s.dynamicTrailingEnabled),
+    dynamicTriggerR: Number(s.dynamicTriggerR ?? 1.5),
+    dynamicTrailType: s.dynamicTrailType === 'HIGH_WATER_POINTS' ? 'HIGH_WATER_POINTS' : 'STEP_R',
+    dynamicStepR: Number(s.dynamicStepR ?? 0.5),
+    dynamicTrailPoints: Number(s.dynamicTrailPoints ?? 15),
+    givebackAutoExitEnabled: Boolean(s.givebackAutoExitEnabled),
+    givebackMinPeakR: Number(s.givebackMinPeakR ?? 1.5),
+    givebackMaxPercent: Number(s.givebackMaxPercent ?? 35),
+    stagnationAutoExitEnabled: Boolean(s.stagnationAutoExitEnabled),
+    stagnationMinutes: Number(s.stagnationMinutes ?? 45),
+    stagnationMaxMoveR: Number(s.stagnationMaxMoveR ?? 0.3),
+    slippageRPerFill: 0.02,
+  };
+}
+
+function summarizeProfileShort(p: any): string {
+  const parts: string[] = [];
+  if (p?.autoBreakevenEnabled) parts.push(`BE @ ${p.autoBreakevenTriggerR ?? 1}R`);
+  const t1r = Number(p?.t1ExitRatio ?? 0);
+  if (t1r >= 0.99) parts.push(`Fixed 1:${p.t1MultipleR ?? 3}`);
+  else if (t1r > 0) parts.push(`T1 ${Math.round(t1r * 100)}% @ ${p.t1MultipleR ?? 1}R`);
+  if (p?.t2Enabled && Number(p?.t2ExitRatio ?? 0) > 0) parts.push(`T2 ${Math.round(Number(p.t2ExitRatio) * 100)}% @ ${p.t2MultipleR ?? 2}R`);
+  if (p?.isFreeRunner === false && t1r < 0.99) parts.push(`Final 1:${p.t3MultipleR ?? 3.5}`);
+  if (p?.dynamicTrailingEnabled) parts.push(`Trail ${p.dynamicStepR ?? 0.5}R @ ${p.dynamicTriggerR ?? 1.5}R`);
+  if (p?.givebackAutoExitEnabled) parts.push(`GB ${p.givebackMaxPercent ?? 35}%`);
+  return parts.length ? parts.join(' · ') : 'Manual / Base Rules';
+}
+
+function simRulesToLiveFields(rules: IAutoExecutionSimulationInput, scenarioName: string) {
+  const hasFinalTarget = Boolean(rules.finalTargetEnabled && (rules.finalTargetR ?? 0) > 0);
+  const rawT1Ratio = Number(rules.t1ExitRatio ?? 0);
+  const isFullFixedTarget = hasFinalTarget && rawT1Ratio <= 0.001;
+  const isPureRunner = !hasFinalTarget && rawT1Ratio <= 0.001;
+  const t2On = !isFullFixedTarget && !isPureRunner && Boolean(rules.t2Enabled) && Number(rules.t2ExitRatio ?? 0) > 0;
+
+  return {
+    autoBreakevenEnabled: Boolean(rules.autoBreakevenEnabled),
+    autoBreakevenTriggerR: Number(rules.autoBreakevenTriggerR ?? 1.0),
+    beCushionTicks: Number(rules.beCushionTicks ?? 2),
+    t1MultipleR: isFullFixedTarget ? Number(rules.finalTargetR) : Number(rules.t1MultipleR ?? 1.0),
+    t1ExitRatio: isFullFixedTarget ? 1.0 : isPureRunner ? 0 : rawT1Ratio,
+    t1TrailingAction: rules.t1MoveSlToBe ? 'TRUE_BE_WITH_FEES' : 'NONE',
+    t2Enabled: t2On,
+    t2MultipleR: Number(rules.t2MultipleR ?? 2.0),
+    t2ExitRatio: t2On ? Number(rules.t2ExitRatio ?? 0.25) : 0,
+    isFreeRunner: !hasFinalTarget,
+    t3MultipleR: hasFinalTarget ? Number(rules.finalTargetR) : 3.5,
+    dynamicTrailingEnabled: Boolean(rules.dynamicTrailingEnabled),
+    dynamicTriggerR: Number(rules.dynamicTriggerR ?? 1.5),
+    dynamicTrailType: rules.dynamicTrailType === 'HIGH_WATER_POINTS' ? 'HIGH_WATER_POINTS' : 'STEP_R',
+    dynamicStepR: Number(rules.dynamicStepR ?? 0.5),
+    dynamicTrailPoints: Number(rules.dynamicTrailPoints ?? 15),
+    givebackAutoExitEnabled: Boolean(rules.givebackAutoExitEnabled),
+    givebackMinPeakR: Number(rules.givebackMinPeakR ?? 1.5),
+    givebackMaxPercent: Number(rules.givebackMaxPercent ?? 35),
+    stagnationAutoExitEnabled: Boolean(rules.stagnationAutoExitEnabled),
+    stagnationMinutes: Number(rules.stagnationMinutes ?? 45),
+    stagnationMaxMoveR: Number(rules.stagnationMaxMoveR ?? 0.3),
+    appliedScenarioName: scenarioName,
+    appliedAt: new Date().toISOString(),
+  };
+}
+
+export class AutoExecutionIntelligenceService {
+  /**
+   * Starts a zero-risk Live Shadow-Test Forward Experiment (default 7 days).
+   */
+  static async startShadowTest(
+    userId: string,
+    payload: {
+      name: string;
+      ruleSummary: string;
+      rules: IAutoExecutionSimulationInput;
+      accountId?: string;
+      accountName?: string;
+      symbol?: string;
+      direction?: 'ALL' | 'LONG' | 'SHORT';
+      session?: string;
+      durationDays?: number;
+    }
+  ): Promise<IShadowTestConfig> {
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const existing: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+
+    const now = new Date();
+    const durationDays = Math.min(30, Math.max(3, Number(payload.durationDays ?? 7)));
+    const expires = new Date(now.getTime() + durationDays * 86400_000);
+
+    const cfg: IShadowTestConfig = {
+      id: `sh_${crypto.randomBytes(6).toString('hex')}`,
+      name: String(payload.name || 'Shadow Rule').slice(0, 120),
+      ruleSummary: String(payload.ruleSummary || '').slice(0, 240),
+      accountId: payload.accountId && payload.accountId !== 'ALL' ? payload.accountId : undefined,
+      accountName: payload.accountName,
+      symbol: payload.symbol && payload.symbol !== 'ALL' ? payload.symbol.toUpperCase() : undefined,
+      direction: payload.direction && payload.direction !== 'ALL' ? payload.direction : 'ALL',
+      session: payload.session && payload.session !== 'ALL' ? payload.session : undefined,
+      rules: payload.rules,
+      durationDays,
+      startedAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+      status: 'ACTIVE',
+    };
+
+    // Keep up to 6 most recent shadow tests
+    const next = [cfg, ...existing.filter((x) => x.status === 'ACTIVE')].slice(0, 6);
+    await User.findByIdAndUpdate(userId, {
+      $set: { 'liveWatcherSettings.shadowTests': next },
+    });
+
+    return cfg;
+  }
+
+  /**
+   * Evaluates live forward Shadow P&L vs Manual P&L for every active Shadow-Test.
+   */
+  static async listShadowTestScorecards(userId: string): Promise<IShadowTestScorecard[]> {
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+
+    const active = tests.filter((t) => t.status === 'ACTIVE');
+    const scorecards: IShadowTestScorecard[] = [];
+    const nowMs = Date.now();
+
+    for (const cfg of active) {
+      const startMs = Date.parse(cfg.startedAt);
+      const daysElapsed = Math.max(0, Math.floor((nowMs - startMs) / 86400_000));
+      const daysRemaining = Math.max(0, cfg.durationDays - daysElapsed);
+      const progressPercent = Math.min(100, Math.round(((nowMs - startMs) / (cfg.durationDays * 86400_000)) * 100));
+      const startDateYmd = cfg.startedAt.slice(0, 10);
+
+      const sim = await AutoExecutionAuditService.simulateForUser(userId, {
+        ...cfg.rules,
+        accountId: cfg.accountId,
+        symbol: cfg.symbol,
+        direction: cfg.direction,
+        session: cfg.session,
+        startDate: startDateYmd,
+      });
+
+      const isSingle = sim.byCurrency.length === 1;
+      const beatingManual = isSingle ? sim.byCurrency[0].deltaPnL > 0.01 : sim.deltaR > 0.01;
+      const readyToPromote = sim.tradesEvaluated >= 3 && beatingManual;
+
+      let verdict = 'Tracking new live trades — check back after 3+ trades close.';
+      if (sim.tradesEvaluated > 0) {
+        if (readyToPromote) {
+          verdict = `Forward-Verified! Beating your manual exits across ${sim.tradesEvaluated} live trade(s) — ready to promote.`;
+        } else if (beatingManual) {
+          verdict = `Early positive edge on ${sim.tradesEvaluated} trade(s) — collect ${Math.max(1, 3 - sim.tradesEvaluated)} more trade(s) to confirm.`;
+        } else {
+          verdict = `Lagging manual exits on ${sim.tradesEvaluated} forward trade(s) — keep watching or stop.`;
+        }
+      }
+
+      scorecards.push({
+        config: cfg,
+        daysElapsed,
+        daysRemaining,
+        progressPercent,
+        tradesEvaluated: sim.tradesEvaluated,
+        candleReplayedCount: sim.candleReplayedCount,
+        actualTotalR: sim.actualTotalR,
+        shadowTotalR: sim.simulatedTotalR,
+        deltaR: sim.deltaR,
+        actualWinRate: sim.actualWinRate,
+        shadowWinRate: sim.simulatedWinRate,
+        byCurrency: sim.byCurrency,
+        beatingManual,
+        readyToPromote,
+        verdict,
+      });
+    }
+
+    return scorecards;
+  }
+
+  static async deleteShadowTest(userId: string, id: string): Promise<void> {
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+    const next = tests.filter((t) => t.id !== id);
+    await User.findByIdAndUpdate(userId, {
+      $set: { 'liveWatcherSettings.shadowTests': next },
+    });
+  }
+
+  /**
+   * Promotes a Shadow-Test directly to Live Auto-Execution (Symbol -> Account -> Global).
+   */
+  static async promoteShadowTestToLive(userId: string, id: string): Promise<{ message: string }> {
+    const user = await User.findById(userId).select('liveWatcherSettings').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+    const target = tests.find((t) => t.id === id);
+    if (!target) {
+      throw new Error('Shadow-Test not found.');
+    }
+
+    const mapped = simRulesToLiveFields(target.rules, `${target.name} (Shadow Verified)`);
+
+    if (target.symbol) {
+      const symKey = AutoExecutionAuditService.normalizeSymbolKey(target.symbol);
+      if (target.accountId) {
+        const acc = await TradingAccount.findOne({ _id: target.accountId, userId }).lean();
+        if (acc) {
+          const existingProfs = { ...(acc.autoExecutionProfile?.symbolProfiles || {}) };
+          existingProfs[symKey] = {
+            symbol: symKey,
+            enabled: true,
+            defaultAutoExecute: acc.autoExecutionProfile?.defaultAutoExecute ?? true,
+            ...(mapped as any),
+          };
+          await TradingAccount.findOneAndUpdate(
+            { _id: target.accountId, userId },
+            { $set: { 'autoExecutionProfile.symbolProfiles': existingProfs } }
+          );
+        }
+      } else {
+        const existingProfs = { ...((user?.liveWatcherSettings as any)?.symbolProfiles || {}) };
+        existingProfs[symKey] = {
+          symbol: symKey,
+          enabled: true,
+          defaultAutoExecute: user?.liveWatcherSettings?.defaultAutoExecute ?? true,
+          ...mapped,
+        };
+        await User.findByIdAndUpdate(userId, {
+          $set: { 'liveWatcherSettings.symbolProfiles': existingProfs },
+        });
+      }
+    } else if (target.accountId) {
+      const acc = await TradingAccount.findOne({ _id: target.accountId, userId }).lean();
+      await TradingAccount.findOneAndUpdate(
+        { _id: target.accountId, userId },
+        {
+          $set: {
+            autoExecutionProfile: {
+              ...(acc?.autoExecutionProfile || {}),
+              enabled: true,
+              ...mapped,
+            },
+          },
+        }
+      );
+    } else {
+      const update: Record<string, any> = {};
+      for (const [k, v] of Object.entries(mapped)) {
+        update[`liveWatcherSettings.${k}`] = v;
+      }
+      await User.findByIdAndUpdate(userId, { $set: update });
+    }
+
+    // Remove promoted test from active shadow list
+    const remaining = tests.filter((t) => t.id !== id);
+    await User.findByIdAndUpdate(userId, {
+      $set: { 'liveWatcherSettings.shadowTests': remaining },
+    });
+
+    return {
+      message: `Promoted "${target.name}" to Live Auto-Execution (${target.symbol ? `${target.symbol}` : target.accountName || 'Global'})!`,
+    };
+  }
+
+  /**
+   * Edge-Decay Monitor: checks every armed Global, Account, and Symbol-Wise rule over the last 30 days
+   * and optionally sends a crisp Telegram alert if any armed rule is COOLING.
+   */
+  static async runEdgeDecayCheck(
+    userId: string,
+    opts: { lookbackDays?: number; sendTelegram?: boolean } = {}
+  ): Promise<IEdgeDecayReport> {
+    const lookbackDays = Math.min(90, Math.max(14, Number(opts.lookbackDays ?? 30)));
+    const startDate = new Date(Date.now() - lookbackDays * 86400_000).toISOString().slice(0, 10);
+
+    const [user, accounts] = await Promise.all([
+      User.findById(userId).select('name liveWatcherSettings').lean(),
+      TradingAccount.find({ userId }).select('name baseCurrency autoExecutionProfile').lean(),
+    ]);
+
+    const targets: Array<{
+      scopeType: 'GLOBAL' | 'ACCOUNT' | 'SYMBOL';
+      scopeLabel: string;
+      accountId?: string;
+      symbol?: string;
+      profile: any;
+    }> = [];
+
+    const globalSettings = user?.liveWatcherSettings;
+    if (globalSettings) {
+      targets.push({
+        scopeType: 'GLOBAL',
+        scopeLabel: 'Global Default',
+        profile: globalSettings,
+      });
+      const globalSyms = (globalSettings as any).symbolProfiles || {};
+      for (const [sym, prof] of Object.entries<any>(globalSyms)) {
+        if (prof?.enabled) {
+          targets.push({
+            scopeType: 'SYMBOL',
+            scopeLabel: `${sym} (Global)`,
+            symbol: sym,
+            profile: prof,
+          });
+        }
+      }
+    }
+
+    for (const acc of accounts as any[]) {
+      const accProf = acc.autoExecutionProfile;
+      if (accProf?.enabled) {
+        targets.push({
+          scopeType: 'ACCOUNT',
+          scopeLabel: `${acc.name} (${acc.baseCurrency})`,
+          accountId: acc._id.toString(),
+          profile: accProf,
+        });
+      }
+      const accSyms = accProf?.symbolProfiles || {};
+      for (const [sym, prof] of Object.entries<any>(accSyms)) {
+        if (prof?.enabled) {
+          targets.push({
+            scopeType: 'SYMBOL',
+            scopeLabel: `${sym} on ${acc.name}`,
+            accountId: acc._id.toString(),
+            symbol: sym,
+            profile: prof,
+          });
+        }
+      }
+    }
+
+    const items: IEdgeDecayCheckItem[] = [];
+
+    for (const t of targets.slice(0, 10)) {
+      const rules = liveProfileToSimRules(t.profile);
+      const sim = await AutoExecutionAuditService.simulateForUser(userId, {
+        ...rules,
+        accountId: t.accountId,
+        symbol: t.symbol,
+        startDate,
+      });
+
+      const pt = sim.periodTelemetry;
+      const w14 = pt?.recentWindows.find((w) => w.windowKey === '14D');
+      const freshness = pt?.freshness || 'LOW_SAMPLE';
+      const isCooling = freshness === 'COOLING' || (sim.tradesEvaluated >= 5 && sim.deltaR < -0.5);
+
+      let suggestedReplacementName: string | undefined;
+      let suggestedReplacementSummary: string | undefined;
+      let suggestedReplacementDeltaR: number | undefined;
+
+      if (isCooling && sim.tradesEvaluated >= 5) {
+        const opt = await AutoExecutionAuditService.optimizeForUser(userId, {
+          accountId: t.accountId,
+          symbol: t.symbol,
+          startDate,
+          objective: 'RECENT_CONSISTENT',
+          includeHighRrScenarios: false,
+        });
+        const top = opt.topScenarios[0];
+        if (top && top.beatsActual) {
+          suggestedReplacementName = top.name;
+          suggestedReplacementSummary = top.ruleSummary;
+          suggestedReplacementDeltaR = top.deltaR;
+        }
+      }
+
+      items.push({
+        scopeType: t.scopeType,
+        scopeLabel: t.scopeLabel,
+        accountId: t.accountId,
+        symbol: t.symbol,
+        armedScenarioName: t.profile.appliedScenarioName || 'Custom Live Rules',
+        armedRuleSummary: summarizeProfileShort(t.profile),
+        tradesEvaluated: sim.tradesEvaluated,
+        freshness,
+        freshnessLabel: pt?.freshnessLabel || 'Low Sample',
+        freshnessReason: pt?.freshnessReason || 'Not enough recent trades.',
+        recent14dDeltaR: w14?.deltaR ?? sim.deltaR,
+        overallDeltaR: sim.deltaR,
+        byCurrency: sim.byCurrency,
+        isCooling,
+        suggestedReplacementName,
+        suggestedReplacementSummary,
+        suggestedReplacementDeltaR,
+      });
+    }
+
+    const coolingItems = items.filter((i) => i.isCooling);
+    let telegramSent = false;
+
+    if (
+      opts.sendTelegram &&
+      globalSettings?.telegramBotToken &&
+      globalSettings?.telegramChatId
+    ) {
+      const lines: string[] = [
+        `📡 <b>SetupMint Edge-Decay Health Report (${lookbackDays}D)</b>`,
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+      ];
+      if (coolingItems.length === 0) {
+        lines.push(`✅ <b>All armed auto-execution rules are healthy!</b>`);
+        for (const it of items.slice(0, 5)) {
+          lines.push(`• <b>${it.scopeLabel}</b>: ${it.freshnessLabel} (${it.overallDeltaR >= 0 ? '+' : ''}${it.overallDeltaR}R across ${it.tradesEvaluated}t)`);
+        }
+      } else {
+        lines.push(`⚠️ <b>${coolingItems.length} Armed Rule(s) Cooling Recently:</b>`);
+        for (const it of coolingItems) {
+          lines.push(
+            `\n🔻 <b>${it.scopeLabel}</b> — <i>${it.armedScenarioName}</i>\n` +
+              `   14D Delta: <b>${it.recent14dDeltaR >= 0 ? '+' : ''}${it.recent14dDeltaR}R</b> · ${it.freshnessReason}` +
+              (it.suggestedReplacementName
+                ? `\n   💡 Better Now: <b>${it.suggestedReplacementName}</b> (+${it.suggestedReplacementDeltaR}R)`
+                : '')
+          );
+        }
+      }
+
+      try {
+        const resp = await fetch(
+          `https://api.telegram.org/bot${globalSettings.telegramBotToken}/sendMessage`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: globalSettings.telegramChatId,
+              text: lines.join('\n'),
+              parse_mode: 'HTML',
+            }),
+          }
+        );
+        if (resp.ok) {
+          telegramSent = true;
+          await User.findByIdAndUpdate(userId, {
+            $set: { 'liveWatcherSettings.lastEdgeDecayAlertAt': new Date().toISOString() },
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return {
+      checkedAt: new Date().toISOString(),
+      lookbackDays,
+      items,
+      coolingCount: coolingItems.length,
+      telegramSent,
+    };
+  }
+}

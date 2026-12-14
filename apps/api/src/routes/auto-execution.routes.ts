@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { Trade, TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from '../services/auto-execution-audit.service.js';
+import { AutoExecutionIntelligenceService } from '../services/auto-execution-intelligence.service.js';
 import { OhlcVaultService } from '../services/market-data/ohlc-vault.service.js';
 import { MarketDataService } from '../services/market-data/market-data.service.js';
 import { AutoExecutionAiAdvisorService } from '../services/auto-execution-ai-advisor.service.js';
@@ -525,6 +526,48 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
           coverage: after,
         },
       });
+    });
+
+    // Live Shadow-Test Forward Mode CRUD + Promote to Live
+    authed.get('/shadow-tests', async (req: any, reply) => {
+      const scorecards = await AutoExecutionIntelligenceService.listShadowTestScorecards(req.user!.id);
+      return reply.send({ success: true, data: { scorecards } });
+    });
+
+    authed.post('/shadow-tests', async (req: any, reply) => {
+      const body = req.body || {};
+      const config = await AutoExecutionIntelligenceService.startShadowTest(req.user!.id, body);
+      return reply.send({ success: true, data: { config } });
+    });
+
+    authed.delete('/shadow-tests/:id', async (req: any, reply) => {
+      await AutoExecutionIntelligenceService.deleteShadowTest(req.user!.id, String(req.params.id));
+      return reply.send({ success: true, data: { deleted: true } });
+    });
+
+    authed.post('/shadow-tests/:id/promote', async (req: any, reply) => {
+      try {
+        const res = await AutoExecutionIntelligenceService.promoteShadowTestToLive(
+          req.user!.id,
+          String(req.params.id)
+        );
+        return reply.send({ success: true, data: res });
+      } catch (err: any) {
+        return reply.status(400).send({
+          success: false,
+          error: { code: 'PROMOTE_ERROR', message: err?.message || 'Unable to promote shadow test.' },
+        });
+      }
+    });
+
+    // Automatic Edge-Decay Check + Optional Telegram Alert
+    authed.post('/edge-decay/check', async (req: any, reply) => {
+      const body = req.body || {};
+      const report = await AutoExecutionIntelligenceService.runEdgeDecayCheck(req.user!.id, {
+        lookbackDays: body.lookbackDays,
+        sendTelegram: Boolean(body.sendTelegram),
+      });
+      return reply.send({ success: true, data: report });
     });
 
     // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades (immediate)

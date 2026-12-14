@@ -35,17 +35,23 @@ import { toast } from '../../context/ToastContext.js';
 import { OptimizerResultsSection } from './OptimizerResultsSection.js';
 import { OptimizerAiAdvisorCard } from './OptimizerAiAdvisorCard.js';
 import { ScenarioDrilldownDialog } from './ScenarioDrilldownDialog.js';
+import { ScenarioComparatorDialog } from './ScenarioComparatorDialog.js';
 
 interface Props {
   accountId: string;
   symbol: string;
+  direction?: 'ALL' | 'LONG' | 'SHORT';
+  session?: string;
   startDate: string;
   endDate: string;
   slippageR: number;
   onlyCandles: boolean;
   onSelectSymbolFilter?: (symbol: string) => void;
+  onSelectDirectionFilter?: (direction: 'ALL' | 'LONG' | 'SHORT') => void;
+  onSelectSessionFilter?: (session: string) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
+  onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
   applyingName?: string | null;
 }
 
@@ -67,13 +73,18 @@ const OPT_STAGES = [
 export function AutoOptimizerPanel({
   accountId,
   symbol,
+  direction = 'ALL',
+  session = 'ALL',
   startDate,
   endDate,
   slippageR,
   onlyCandles,
   onSelectSymbolFilter,
+  onSelectDirectionFilter,
+  onSelectSessionFilter,
   onInspectScenario,
   onApplyScenario,
+  onStartShadowTest,
   applyingName,
 }: Props) {
   const muiTheme = useMuiTheme();
@@ -92,7 +103,19 @@ export function AutoOptimizerPanel({
     candidate: IAutoExecutionOptimizerCandidate | null;
     rules: IAutoExecutionSimulationInput | null;
   }>({ open: false, name: '', candidate: null, rules: null });
+  const [pinnedScenarios, setPinnedScenarios] = useState<IAutoExecutionOptimizerCandidate[]>([]);
+  const [comparatorOpen, setComparatorOpen] = useState(false);
   const pollRef = useRef<number | null>(null);
+
+  const handleTogglePin = (cand: IAutoExecutionOptimizerCandidate) => {
+    setPinnedScenarios((prev) => {
+      if (prev.some((p) => p.id === cand.id)) {
+        return prev.filter((p) => p.id !== cand.id);
+      }
+      if (prev.length >= 3) return prev;
+      return [...prev, cand];
+    });
+  };
 
   useEffect(() => {
     return () => {
@@ -122,6 +145,8 @@ export function AutoOptimizerPanel({
       const started = await api.autoExecution.startOptimization({
         accountId: accountId !== 'ALL' ? accountId : undefined,
         symbol: symbol && symbol !== 'ALL' ? symbol : undefined,
+        direction: direction && direction !== 'ALL' ? direction : undefined,
+        session: session && session !== 'ALL' ? session : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
         objective,
@@ -367,8 +392,14 @@ export function AutoOptimizerPanel({
               })
             }
             onSelectSymbolFilter={onSelectSymbolFilter}
+            onSelectDirectionFilter={onSelectDirectionFilter}
+            onSelectSessionFilter={onSelectSessionFilter}
             onInspectScenario={onInspectScenario}
             onApplyScenario={onApplyScenario}
+            onStartShadowTest={onStartShadowTest}
+            pinnedIds={pinnedScenarios.map((p) => p.id)}
+            onTogglePin={handleTogglePin}
+            onOpenComparator={() => setComparatorOpen(true)}
             applyingName={applyingName}
           />
         </>
@@ -391,10 +422,28 @@ export function AutoOptimizerPanel({
         rules={drilldownState.rules}
         accountId={accountId}
         symbol={drilldownState.symbolOverride || symbol}
+        direction={direction}
+        session={session}
         startDate={startDate}
         endDate={endDate}
         onOpenInBuilder={onInspectScenario}
         onApplyLive={(rules, name) => onApplyScenario(rules, name, drilldownState.symbolOverride)}
+        applyingName={applyingName}
+      />
+
+      <ScenarioComparatorDialog
+        open={comparatorOpen}
+        onClose={() => setComparatorOpen(false)}
+        pinnedScenarios={pinnedScenarios}
+        accountId={accountId}
+        symbol={symbol}
+        direction={direction}
+        session={session}
+        startDate={startDate}
+        endDate={endDate}
+        onRemovePinned={(id) => setPinnedScenarios((prev) => prev.filter((p) => p.id !== id))}
+        onApplyLive={(rules, name) => onApplyScenario(rules, name)}
+        onStartShadowTest={onStartShadowTest}
         applyingName={applyingName}
       />
     </Box>

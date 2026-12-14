@@ -1,0 +1,462 @@
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Grid,
+  IconButton,
+  LinearProgress,
+  Tooltip,
+  Typography,
+  alpha,
+  useTheme as useMuiTheme,
+} from '@mui/material';
+import VisibilityRounded from '@mui/icons-material/VisibilityRounded';
+import RocketLaunchRounded from '@mui/icons-material/RocketLaunchRounded';
+import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
+import NotificationsActiveRounded from '@mui/icons-material/NotificationsActiveRounded';
+import HealthAndSafetyRounded from '@mui/icons-material/HealthAndSafetyRounded';
+import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import type {
+  IAutoExecutionSimulationCurrencyBreakdown,
+  IEdgeDecayReport,
+  IShadowTestScorecard,
+} from '@tradevault/shared';
+import { api } from '../../lib/api.js';
+import { toast } from '../../context/ToastContext.js';
+import { FreshnessChip } from './PeriodRegimePanel.js';
+
+interface Props {
+  onPromoted?: () => void;
+}
+
+function fmtR(val: number): string {
+  return `${val >= 0 ? '+' : ''}${val.toFixed(2)}R`;
+}
+
+function fmtMoneyByCurrency(
+  rows: IAutoExecutionSimulationCurrencyBreakdown[]
+): { shadow: string; actual: string; delta: string } {
+  if (!rows || rows.length === 0) return { shadow: '—', actual: '—', delta: '—' };
+  const fmt = (val: number, cur: string) => {
+    const sym = cur === 'INR' ? '₹' : cur === 'USD' ? '$' : `${cur} `;
+    return `${val >= 0 ? '+' : '-'}${sym}${Math.abs(val).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+  };
+  return {
+    shadow: rows.map((r) => fmt(r.simulatedNetPnL, r.currency)).join(' · '),
+    actual: rows.map((r) => fmt(r.actualNetPnL, r.currency)).join(' · '),
+    delta: rows.map((r) => fmt(r.deltaPnL, r.currency)).join(' · '),
+  };
+}
+
+export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
+  const muiTheme = useMuiTheme();
+  const isDark = muiTheme.palette.mode === 'dark';
+  const queryClient = useQueryClient();
+
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [checkingDecay, setCheckingDecay] = useState(false);
+  const [decayReport, setDecayReport] = useState<IEdgeDecayReport | null>(null);
+
+  const {
+    data: shadowData,
+    isLoading: loadingShadows,
+    refetch: refetchShadows,
+  } = useQuery({
+    queryKey: ['auto-exec-shadow-tests'],
+    queryFn: () => api.autoExecution.listShadowTests(),
+    staleTime: 30_000,
+  });
+
+  const scorecards: IShadowTestScorecard[] = shadowData?.scorecards || [];
+
+  const handlePromote = async (sc: IShadowTestScorecard) => {
+    setPromotingId(sc.config.id);
+    try {
+      const res = await api.autoExecution.promoteShadowTest(sc.config.id);
+      toast.success(res.message || `Promoted "${sc.config.name}" to Live Auto-Execution!`);
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+      onPromoted?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to promote shadow-test to live.');
+    } finally {
+      setPromotingId(null);
+    }
+  };
+
+  const handleDelete = async (id: string, name: string) => {
+    setDeletingId(id);
+    try {
+      await api.autoExecution.deleteShadowTest(id);
+      toast.info(`Removed shadow-test "${name}".`);
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to delete shadow-test.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleCheckEdgeDecay = async (sendTelegram: boolean) => {
+    setCheckingDecay(true);
+    try {
+      const report = await api.autoExecution.checkEdgeDecay({
+        lookbackDays: 30,
+        sendTelegram,
+      });
+      setDecayReport(report);
+      if (report.coolingCount > 0) {
+        toast.warning(
+          `Edge-Decay Alert: ${report.coolingCount} armed rule(s) are cooling recently.${report.telegramSent ? ' Telegram alert sent!' : ''}`
+        );
+      } else if (report.items.length === 0) {
+        toast.info('No armed Global, Account, or Symbol Auto-Execution rules found to check.');
+      } else {
+        toast.success(`All ${report.items.length} armed rule(s) are healthy — zero edge decay detected.`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Edge-decay check failed.');
+    } finally {
+      setCheckingDecay(false);
+    }
+  };
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+      {/* Live Shadow-Test Forward Scorecards */}
+      <Card
+        variant="outlined"
+        sx={{
+          borderRadius: 2.5,
+          borderColor: alpha('#06b6d4', 0.45),
+          bgcolor: alpha('#06b6d4', isDark ? 0.05 : 0.02),
+        }}
+      >
+        <CardContent sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <VisibilityRounded sx={{ color: 'info.main', fontSize: 22 }} />
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                  Live Shadow-Test Forward Mode (Zero-Risk Proof)
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Silently replays your real live trades from the moment you start a 7-day shadow test — without touching broker orders — so you prove the edge forward before promoting to live.
+                </Typography>
+              </Box>
+            </Box>
+            <Button
+              size="small"
+              variant="outlined"
+              color="info"
+              startIcon={<RefreshRounded />}
+              onClick={() => void refetchShadows()}
+              sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+            >
+              Refresh Scorecards
+            </Button>
+          </Box>
+
+          {loadingShadows ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 2 }}>
+              <CircularProgress size={18} />
+              <Typography variant="caption" color="text.secondary">
+                Evaluating live forward shadow-tests against closed trades &amp; OHLC candles...
+              </Typography>
+            </Box>
+          ) : scorecards.length === 0 ? (
+            <Alert severity="info" sx={{ borderRadius: 2 }}>
+              No active Shadow-Tests yet. Run an <strong>Auto-Edge Scan</strong> and click <strong>Shadow 7D</strong> on any winning scenario to forward-test it silently on your upcoming real trades!
+            </Alert>
+          ) : (
+            <Grid container spacing={1.5}>
+              {scorecards.map((sc) => {
+                const money = fmtMoneyByCurrency(sc.byCurrency);
+                const progressPct = Math.min(100, sc.progressPercent);
+                const beating = sc.beatingManual;
+                return (
+                  <Grid key={sc.config.id} size={{ xs: 12, md: 6 }}>
+                    <Card
+                      variant="outlined"
+                      sx={{
+                        borderRadius: 2,
+                        borderColor:
+                          sc.tradesEvaluated === 0
+                            ? 'divider'
+                            : beating
+                              ? 'success.main'
+                              : 'warning.main',
+                        height: '100%',
+                      }}
+                    >
+                      <CardContent sx={{ p: 1.75, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
+                          <Box>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexWrap: 'wrap' }}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                                {sc.config.name}
+                              </Typography>
+                              <Chip
+                                size="small"
+                                color={sc.config.status === 'ACTIVE' ? 'info' : sc.config.status === 'PROMOTED' ? 'success' : 'default'}
+                                label={sc.config.status}
+                                sx={{ height: 19, fontSize: '0.62rem', fontWeight: 900 }}
+                              />
+                              {sc.config.symbol && (
+                                <Chip size="small" variant="outlined" color="info" label={sc.config.symbol} sx={{ height: 19, fontSize: '0.62rem', fontWeight: 800 }} />
+                              )}
+                              {sc.config.direction && sc.config.direction !== 'ALL' && (
+                                <Chip size="small" variant="outlined" label={sc.config.direction} sx={{ height: 19, fontSize: '0.62rem', fontWeight: 800 }} />
+                              )}
+                            </Box>
+                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                              {sc.config.ruleSummary}
+                            </Typography>
+                          </Box>
+                          <Tooltip title="Remove Shadow-Test">
+                            <IconButton
+                              size="small"
+                              disabled={deletingId === sc.config.id}
+                              onClick={() => handleDelete(sc.config.id, sc.config.name)}
+                            >
+                              <DeleteOutlineRounded fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </Box>
+
+                        {/* Duration Progress */}
+                        <Box>
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.35 }}>
+                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                              Day {sc.daysElapsed} / {sc.config.durationDays} ({sc.daysRemaining}d left)
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                              {sc.tradesEvaluated} live trade(s) tracked
+                            </Typography>
+                          </Box>
+                          <LinearProgress
+                            variant="determinate"
+                            value={progressPct}
+                            color={beating ? 'success' : 'info'}
+                            sx={{ height: 6, borderRadius: 3 }}
+                          />
+                        </Box>
+
+                        {/* Shadow vs Manual Scorecard */}
+                        <Grid container spacing={1}>
+                          <Grid size={{ xs: 4 }}>
+                            <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha('#10b981', isDark ? 0.08 : 0.05) }}>
+                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
+                                SHADOW P&amp;L
+                              </Typography>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace', color: sc.shadowTotalR >= 0 ? 'success.main' : 'error.main' }}>
+                                {fmtR(sc.shadowTotalR)}
+                              </Typography>
+                              <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
+                                {money.shadow}
+                              </Typography>
+                            </Box>
+                          </Grid>
+                          <Grid size={{ xs: 4 }}>
+                            <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha('#64748b', isDark ? 0.12 : 0.06) }}>
+                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
+                                YOUR MANUAL
+                              </Typography>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace' }}>
+                                {fmtR(sc.actualTotalR)}
+                              </Typography>
+                              <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
+                                {money.actual}
+                              </Typography>
+                            </Box>
+                          </Grid>
+                          <Grid size={{ xs: 4 }}>
+                            <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha(beating ? '#10b981' : '#f59e0b', isDark ? 0.1 : 0.06) }}>
+                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
+                                FORWARD DELTA
+                              </Typography>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace', color: beating ? 'success.main' : 'warning.main' }}>
+                                {fmtR(sc.deltaR)}
+                              </Typography>
+                              <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
+                                {money.delta}
+                              </Typography>
+                            </Box>
+                          </Grid>
+                        </Grid>
+
+                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                          {sc.verdict}
+                        </Typography>
+
+                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 'auto', pt: 0.5 }}>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="success"
+                            disabled={promotingId === sc.config.id || sc.config.status === 'PROMOTED'}
+                            startIcon={<RocketLaunchRounded sx={{ fontSize: 15 }} />}
+                            onClick={() => handlePromote(sc)}
+                            sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2 }}
+                          >
+                            {promotingId === sc.config.id
+                              ? 'Promoting...'
+                              : sc.config.status === 'PROMOTED'
+                                ? 'Already Live ✓'
+                                : 'Promote to Live'}
+                          </Button>
+                        </Box>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                );
+              })}
+            </Grid>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Automatic Edge-Decay Health Monitor & Telegram Alerting */}
+      <Card
+        variant="outlined"
+        sx={{
+          borderRadius: 2.5,
+          borderColor: alpha('#f59e0b', 0.45),
+          bgcolor: alpha('#f59e0b', isDark ? 0.05 : 0.02),
+        }}
+      >
+        <CardContent sx={{ p: 2.25, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.25 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <HealthAndSafetyRounded sx={{ color: 'warning.main', fontSize: 22 }} />
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
+                  Automatic Edge-Decay Monitor &amp; Telegram Alerts
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Audits every armed Global, Account, and Symbol-Wise Auto-Execution rule over the last 30 days. If any rule cools off, alerts you on Telegram with the #1 fresh replacement rule.
+                </Typography>
+              </Box>
+            </Box>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                variant="outlined"
+                color="warning"
+                disabled={checkingDecay}
+                onClick={() => handleCheckEdgeDecay(false)}
+                sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+              >
+                {checkingDecay ? 'Auditing...' : 'Audit Armed Rules'}
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                color="warning"
+                disabled={checkingDecay}
+                startIcon={checkingDecay ? <CircularProgress size={14} color="inherit" /> : <NotificationsActiveRounded />}
+                onClick={() => handleCheckEdgeDecay(true)}
+                sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2 }}
+              >
+                Audit &amp; Alert Telegram
+              </Button>
+            </Box>
+          </Box>
+
+          {decayReport && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              <Alert
+                severity={decayReport.coolingCount > 0 ? 'warning' : 'success'}
+                sx={{ borderRadius: 2 }}
+              >
+                Checked <strong>{decayReport.items.length}</strong> armed rule(s) ·{' '}
+                <strong>{decayReport.coolingCount}</strong> cooling ·{' '}
+                {decayReport.telegramSent ? 'Telegram alert delivered ✓' : 'No Telegram alert needed'}
+              </Alert>
+
+              {decayReport.items.length > 0 && (
+                <Grid container spacing={1.25}>
+                  {decayReport.items.map((item, idx) => (
+                    <Grid key={`${item.scopeType}-${item.symbol || item.accountId || idx}`} size={{ xs: 12, md: 6 }}>
+                      <Box
+                        sx={{
+                          p: 1.5,
+                          borderRadius: 2,
+                          border: '1px solid',
+                          borderColor: item.isCooling ? 'warning.main' : 'success.main',
+                          bgcolor: 'background.paper',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 0.6,
+                        }}
+                      >
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5, flexWrap: 'wrap' }}>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                            <Chip size="small" label={item.scopeType} color="primary" sx={{ height: 19, fontSize: '0.62rem', fontWeight: 900 }} />
+                            <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                              {item.scopeLabel}
+                            </Typography>
+                          </Box>
+                          <FreshnessChip
+                            freshness={item.freshness}
+                            label={item.freshnessLabel}
+                            reason={item.freshnessReason}
+                          />
+                        </Box>
+                        <Typography variant="caption" color="text.secondary">
+                          Armed: <strong>{item.armedScenarioName}</strong> · {item.tradesEvaluated} trades (30D) · Recent 14D Delta:{' '}
+                          <strong style={{ color: item.recent14dDeltaR >= 0 ? '#10b981' : '#ef4444' }}>
+                            {fmtR(item.recent14dDeltaR)}
+                          </strong>
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                          {item.freshnessReason}
+                        </Typography>
+
+                        {item.suggestedReplacementName && (
+                          <Box
+                            sx={{
+                              mt: 0.5,
+                              p: 1,
+                              borderRadius: 1.5,
+                              bgcolor: alpha('#10b981', isDark ? 0.1 : 0.06),
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 1,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <Box>
+                              <Typography variant="caption" sx={{ fontWeight: 900, color: 'success.main', display: 'block' }}>
+                                Fresh Replacement: {item.suggestedReplacementName}
+                                {typeof item.suggestedReplacementDeltaR === 'number'
+                                  ? ` (${fmtR(item.suggestedReplacementDeltaR)} vs actual)`
+                                  : ''}
+                              </Typography>
+                              {item.suggestedReplacementSummary && (
+                                <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
+                                  {item.suggestedReplacementSummary}
+                                </Typography>
+                              )}
+                            </Box>
+                          </Box>
+                        )}
+                      </Box>
+                    </Grid>
+                  ))}
+                </Grid>
+              )}
+            </Box>
+          )}
+        </CardContent>
+      </Card>
+    </Box>
+  );
+}

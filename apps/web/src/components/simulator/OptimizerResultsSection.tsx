@@ -30,6 +30,10 @@ import AutoGraphRounded from '@mui/icons-material/AutoGraphRounded';
 import InfoOutlined from '@mui/icons-material/InfoOutlined';
 import VisibilityRounded from '@mui/icons-material/VisibilityRounded';
 import CheckCircleRounded from '@mui/icons-material/CheckCircleRounded';
+import CompareArrowsRounded from '@mui/icons-material/CompareArrowsRounded';
+import PushPinRounded from '@mui/icons-material/PushPinRounded';
+import SwapVertRounded from '@mui/icons-material/SwapVertRounded';
+import ScheduleRounded from '@mui/icons-material/ScheduleRounded';
 import type {
   ConsistencyBadge,
   IAutoExecutionOptimizerCandidate,
@@ -43,8 +47,14 @@ interface Props {
   result: IAutoExecutionOptimizerResult;
   onDrillDownScenario: (cand: IAutoExecutionOptimizerCandidate, symbolOverride?: string) => void;
   onSelectSymbolFilter?: (symbol: string) => void;
+  onSelectDirectionFilter?: (direction: 'ALL' | 'LONG' | 'SHORT') => void;
+  onSelectSessionFilter?: (session: string) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
+  onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
+  pinnedIds?: string[];
+  onTogglePin?: (cand: IAutoExecutionOptimizerCandidate) => void;
+  onOpenComparator?: () => void;
   applyingName?: string | null;
 }
 
@@ -153,8 +163,14 @@ export function OptimizerResultsSection({
   result,
   onDrillDownScenario,
   onSelectSymbolFilter,
+  onSelectDirectionFilter,
+  onSelectSessionFilter,
   onInspectScenario,
   onApplyScenario,
+  onStartShadowTest,
+  pinnedIds = [],
+  onTogglePin,
+  onOpenComparator,
   applyingName,
 }: Props) {
   const muiTheme = useMuiTheme();
@@ -285,7 +301,7 @@ export function OptimizerResultsSection({
                 <strong>Repeatability:</strong> {primaryWinner.consistency?.bootstrapBeatActualPercent ?? 0}%
               </Typography>
             </Box>
-            <Box sx={{ display: 'flex', gap: 1 }}>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
               <Button
                 size="small"
                 variant="outlined"
@@ -296,6 +312,19 @@ export function OptimizerResultsSection({
               >
                 Drill Down Proof
               </Button>
+              {onStartShadowTest && (
+                <Tooltip title="Forward-test this rule silently on your upcoming real trades for 7 days with zero broker orders." arrow>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="info"
+                    onClick={() => onStartShadowTest(primaryWinner)}
+                    sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+                  >
+                    Shadow 7D
+                  </Button>
+                </Tooltip>
+              )}
               <Button
                 size="small"
                 variant="contained"
@@ -584,6 +613,188 @@ export function OptimizerResultsSection({
       {/* Cross-Scenario Best Scenario By Period (Month / Week / Day Regime Map) */}
       <BestByPeriodCard bestByPeriod={result.bestByPeriod} overallBestName={primaryWinner.name} />
 
+      {/* Best Scenario By Direction (LONG vs SHORT) & By Session */}
+      {((result.byDirectionBest && result.byDirectionBest.length > 0) ||
+        (result.bySessionBest && result.bySessionBest.length > 0)) && (
+        <Grid container spacing={1.5}>
+          {result.byDirectionBest && result.byDirectionBest.length > 0 && (
+            <Grid size={{ xs: 12, lg: 5 }}>
+              <Card variant="outlined" sx={{ borderRadius: 2.5, height: '100%', borderColor: alpha('#3b82f6', 0.4) }}>
+                <CardContent sx={{ p: 2 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1.25 }}>
+                    <SwapVertRounded sx={{ color: 'primary.main', fontSize: 20 }} />
+                    <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                      Best Scenario By Direction (LONG vs SHORT)
+                    </Typography>
+                    <Hint tip="Markets trend differently on LONGs vs SHORTs. See which rule maximizes profit on your LONG trades separately from your SHORT trades." />
+                  </Box>
+                  <Grid container spacing={1.25}>
+                    {result.byDirectionBest.map((row) => (
+                      <Grid key={row.direction} size={{ xs: 12, sm: 6 }}>
+                        <Box
+                          sx={{
+                            p: 1.35,
+                            borderRadius: 2,
+                            border: '1px solid',
+                            borderColor: row.direction === 'LONG' ? alpha('#10b981', 0.45) : alpha('#ef4444', 0.45),
+                            bgcolor: alpha(row.direction === 'LONG' ? '#10b981' : '#ef4444', isDark ? 0.06 : 0.03),
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 0.5,
+                            height: '100%',
+                          }}
+                        >
+                          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <Chip
+                              size="small"
+                              label={row.direction}
+                              color={row.direction === 'LONG' ? 'success' : 'error'}
+                              sx={{ height: 20, fontWeight: 900, fontSize: '0.68rem' }}
+                            />
+                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                              {row.tradesCount} trades
+                            </Typography>
+                          </Box>
+                          <Typography variant="caption" sx={{ fontWeight: 900, lineHeight: 1.25 }}>
+                            {row.bestScenario.name}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
+                            {row.bestScenario.ruleSummary}
+                          </Typography>
+                          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, mt: 0.25 }}>
+                            <Typography
+                              variant="subtitle2"
+                              sx={{
+                                fontWeight: 900,
+                                fontFamily: 'monospace',
+                                color: row.bestScenario.simulatedTotalR >= 0 ? 'success.main' : 'error.main',
+                              }}
+                            >
+                              {fmtR(row.bestScenario.simulatedTotalR)}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', fontSize: '0.68rem' }}>
+                              (Δ {fmtR(row.bestScenario.deltaR)} vs actual)
+                            </Typography>
+                          </Box>
+                          <Box sx={{ display: 'flex', gap: 0.5, mt: 'auto', pt: 0.5 }}>
+                            {onSelectDirectionFilter && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="primary"
+                                onClick={() => onSelectDirectionFilter(row.direction)}
+                                sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.66rem', py: 0.2 }}
+                              >
+                                Focus {row.direction}
+                              </Button>
+                            )}
+                            <Button
+                              size="small"
+                              variant="text"
+                              color="secondary"
+                              onClick={() => onDrillDownScenario(row.bestScenario)}
+                              sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.66rem', py: 0.2 }}
+                            >
+                              Proof →
+                            </Button>
+                          </Box>
+                        </Box>
+                      </Grid>
+                    ))}
+                  </Grid>
+                </CardContent>
+              </Card>
+            </Grid>
+          )}
+
+          {result.bySessionBest && result.bySessionBest.length > 0 && (
+            <Grid size={{ xs: 12, lg: result.byDirectionBest?.length ? 7 : 12 }}>
+              <Card variant="outlined" sx={{ borderRadius: 2.5, height: '100%', borderColor: alpha('#f59e0b', 0.4) }}>
+                <CardContent sx={{ p: 2 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1.25 }}>
+                    <ScheduleRounded sx={{ color: 'warning.main', fontSize: 20 }} />
+                    <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                      Best Scenario By Trading Session ({result.bySessionBest.length} Sessions)
+                    </Typography>
+                    <Hint tip="Volatility and follow-through differ sharply across Asia, London, New York, NSE Regular, and MCX Evening sessions. See the top consistent rule for each session." />
+                  </Box>
+                  <Grid container spacing={1.25}>
+                    {result.bySessionBest.map((row) => (
+                      <Grid key={row.session} size={{ xs: 12, sm: 6, md: 4 }}>
+                        <Box
+                          sx={{
+                            p: 1.25,
+                            borderRadius: 2,
+                            border: '1px solid',
+                            borderColor: row.bestScenario.deltaR > 0 ? alpha('#10b981', 0.45) : 'divider',
+                            bgcolor: 'background.default',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 0.45,
+                            height: '100%',
+                          }}
+                        >
+                          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                            <Chip
+                              size="small"
+                              label={row.sessionLabel}
+                              color="warning"
+                              variant="outlined"
+                              sx={{ height: 20, fontWeight: 900, fontSize: '0.64rem' }}
+                            />
+                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontSize: '0.66rem' }}>
+                              {row.tradesCount}t
+                            </Typography>
+                          </Box>
+                          <Typography variant="caption" sx={{ fontWeight: 900, lineHeight: 1.25 }}>
+                            {row.bestScenario.name}
+                          </Typography>
+                          <Typography
+                            variant="subtitle2"
+                            sx={{
+                              fontWeight: 900,
+                              fontFamily: 'monospace',
+                              color: row.bestScenario.simulatedTotalR >= 0 ? 'success.main' : 'error.main',
+                            }}
+                          >
+                            {fmtR(row.bestScenario.simulatedTotalR)}{' '}
+                            <Typography component="span" variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', fontSize: '0.66rem' }}>
+                              (Δ {fmtR(row.bestScenario.deltaR)})
+                            </Typography>
+                          </Typography>
+                          <Box sx={{ display: 'flex', gap: 0.5, mt: 'auto', pt: 0.25 }}>
+                            {onSelectSessionFilter && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="warning"
+                                onClick={() => onSelectSessionFilter(row.session)}
+                                sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.64rem', py: 0.15, px: 0.75 }}
+                              >
+                                Focus
+                              </Button>
+                            )}
+                            <Button
+                              size="small"
+                              variant="text"
+                              color="secondary"
+                              onClick={() => onDrillDownScenario(row.bestScenario)}
+                              sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.64rem', py: 0.15, px: 0.5 }}
+                            >
+                              Proof →
+                            </Button>
+                          </Box>
+                        </Box>
+                      </Grid>
+                    ))}
+                  </Grid>
+                </CardContent>
+              </Card>
+            </Grid>
+          )}
+        </Grid>
+      )}
+
       {/* Complete RR Tier Profit Matrix (1:1 through 1:5, 1:7, 1:10) */}
       {result.rrTierMatrix.length > 0 && (
         <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
@@ -762,11 +973,24 @@ export function OptimizerResultsSection({
       <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
         <CardContent sx={{ p: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.25, mb: 1.5 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
                 Complete Auto-Scan Leaderboard ({filteredScenarios.length} of {result.totalScenariosTested} Scenarios)
               </Typography>
-              <Hint tip="Every tested configuration ranked by your chosen optimization objective. Filter by category, RR multiple (1:5, 1:10, etc.), profitable-only, or walk-forward Robust Edge." />
+              <Hint tip="Every tested configuration ranked by your chosen optimization objective. Pin up to 3 scenarios to overlay their Equity Curves side-by-side." />
+              {onOpenComparator && (
+                <Button
+                  size="small"
+                  variant={pinnedIds.length > 0 ? 'contained' : 'outlined'}
+                  color="secondary"
+                  disabled={pinnedIds.length === 0}
+                  startIcon={<CompareArrowsRounded sx={{ fontSize: 15 }} />}
+                  onClick={onOpenComparator}
+                  sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2, ml: 0.5 }}
+                >
+                  Compare Pinned ({pinnedIds.length}/3)
+                </Button>
+              )}
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
               <FormControl size="small" sx={{ minWidth: 165 }}>
@@ -870,6 +1094,45 @@ export function OptimizerResultsSection({
                     </TableCell>
                     <TableCell align="right">
                       <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
+                        {onTogglePin && (
+                          <Tooltip
+                            title={
+                              pinnedIds.includes(c.id)
+                                ? 'Unpin from Side-by-Side Comparator'
+                                : pinnedIds.length >= 3
+                                  ? 'Max 3 scenarios pinned — unpin one first'
+                                  : 'Pin to Side-by-Side Equity Curve Comparator (up to 3)'
+                            }
+                            arrow
+                          >
+                            <span>
+                              <Button
+                                size="small"
+                                variant={pinnedIds.includes(c.id) ? 'contained' : 'outlined'}
+                                color="info"
+                                disabled={!pinnedIds.includes(c.id) && pinnedIds.length >= 3}
+                                onClick={() => onTogglePin(c)}
+                                sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.66rem', minWidth: 0, px: 0.75, py: 0.25 }}
+                              >
+                                <PushPinRounded sx={{ fontSize: 13, mr: 0.25 }} />
+                                {pinnedIds.includes(c.id) ? 'Pinned' : 'Pin'}
+                              </Button>
+                            </span>
+                          </Tooltip>
+                        )}
+                        {onStartShadowTest && (
+                          <Tooltip title="Start a 7-day forward Shadow-Test on upcoming live trades (zero broker orders)." arrow>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="info"
+                              onClick={() => onStartShadowTest(c)}
+                              sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.66rem', minWidth: 0, px: 0.75, py: 0.25 }}
+                            >
+                              Shadow
+                            </Button>
+                          </Tooltip>
+                        )}
                         <Tooltip title="Open interactive Drill-Down modal with Equity Curve, Symbol/Direction/Day breakdown, exact parameters, and Trade-by-Trade math proof (keeps your scan intact)." arrow>
                           <Button
                             size="small"

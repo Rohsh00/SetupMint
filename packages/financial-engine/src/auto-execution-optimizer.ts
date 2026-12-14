@@ -1,6 +1,7 @@
 import type {
   IAutoExecutionCategoryBest,
   IAutoExecutionConsistencyMetrics,
+  IAutoExecutionDirectionBest,
   IAutoExecutionDrilldownBucket,
   IAutoExecutionOptimizerCandidate,
   IAutoExecutionOptimizerInput,
@@ -8,6 +9,7 @@ import type {
   IAutoExecutionPeriodBestRow,
   IAutoExecutionPeriodTelemetry,
   IAutoExecutionRrTierSummary,
+  IAutoExecutionSessionBest,
   IAutoExecutionSimulationInput,
   IAutoExecutionSymbolBest,
   OptimizationObjective,
@@ -15,6 +17,8 @@ import type {
   WalkForwardRobustness,
 } from '@tradevault/shared';
 import {
+  classifyTradingSession,
+  SESSION_DISPLAY_LABELS,
   simulateAutoExecutionRules,
   type SimulationHistoricalTrade,
 } from './auto-execution-engine.js';
@@ -1095,6 +1099,80 @@ function computePerSymbolBestMatrix(
   return results;
 }
 
+function computeDirectionAndSessionBest(
+  chronologicalTrades: SimulationHistoricalTrade[],
+  catalog: OptimizerScenarioDefinition[],
+  objective: OptimizationObjective
+): {
+  byDirectionBest: IAutoExecutionDirectionBest[];
+  bySessionBest: IAutoExecutionSessionBest[];
+} {
+  // Use a focused fast subset of top diverse scenarios (capped at 45) for quick sub-slice discovery
+  const subsetCatalog = catalog.length <= 50 ? catalog : catalog.filter((_, idx) => idx === 0 || idx % 4 === 0);
+
+  const evalSubset = (sliceTrades: SimulationHistoricalTrade[]) => {
+    const avgRisk = computeAverageRiskUnitMoney(sliceTrades);
+    const cands: IAutoExecutionOptimizerCandidate[] = [];
+    for (const scn of subsetCatalog) {
+      const res = evaluateSingleScenario(scn, sliceTrades, [], [], false, objective, avgRisk);
+      cands.push(res.candidate);
+    }
+    const base = cands.find((c) => c.category === 'BASELINE') || cands[0];
+    const nonBase = cands.filter((c) => c.category !== 'BASELINE');
+    const isSingle = base.byCurrency.length === 1;
+    const primaryCurrency = isSingle ? base.byCurrency[0].currency : undefined;
+    const best =
+      [...nonBase].sort((a, b) => {
+        const sA = computeCandidateScores(a, objective, avgRisk).objectiveScore;
+        const sB = computeCandidateScores(b, objective, avgRisk).objectiveScore;
+        return sB - sA;
+      })[0] || base;
+    return { base, best, isSingle, primaryCurrency };
+  };
+
+  const byDirectionBest: IAutoExecutionDirectionBest[] = [];
+  for (const dir of ['LONG', 'SHORT'] as const) {
+    const dirTrades = chronologicalTrades.filter((t) => (t.direction || 'LONG') === dir);
+    if (dirTrades.length < 2) continue;
+    const { base, best, isSingle, primaryCurrency } = evalSubset(dirTrades);
+    byDirectionBest.push({
+      direction: dir,
+      tradesCount: dirTrades.length,
+      isSingleCurrency: isSingle,
+      primaryCurrency,
+      actualTotalR: base.actualTotalR,
+      actualPrimaryPnL: base.actualPrimaryPnL,
+      bestScenario: best,
+    });
+  }
+
+  const sessBuckets = new Map<string, SimulationHistoricalTrade[]>();
+  for (const t of chronologicalTrades) {
+    const sess = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
+    const arr = sessBuckets.get(sess) || [];
+    arr.push(t);
+    sessBuckets.set(sess, arr);
+  }
+
+  const bySessionBest: IAutoExecutionSessionBest[] = [];
+  for (const [session, list] of Array.from(sessBuckets.entries()).sort((a, b) => b[1].length - a[1].length)) {
+    if (list.length < 2) continue;
+    const { base, best, isSingle, primaryCurrency } = evalSubset(list);
+    bySessionBest.push({
+      session,
+      sessionLabel: SESSION_DISPLAY_LABELS[session] || session,
+      tradesCount: list.length,
+      isSingleCurrency: isSingle,
+      primaryCurrency,
+      actualTotalR: base.actualTotalR,
+      actualPrimaryPnL: base.actualPrimaryPnL,
+      bestScenario: best,
+    });
+  }
+
+  return { byDirectionBest, bySessionBest };
+}
+
 interface ScenarioPeriodBuckets {
   candidate: IAutoExecutionOptimizerCandidate;
   byDate: IAutoExecutionDrilldownBucket[];
@@ -1201,6 +1279,8 @@ function finalizeOptimizerResult(
     allowPostExitCandles: boolean;
     avgRiskUnitMoney?: number;
     bySymbolBest?: IAutoExecutionSymbolBest[];
+    byDirectionBest?: IAutoExecutionDirectionBest[];
+    bySessionBest?: IAutoExecutionSessionBest[];
     periodEntries?: ScenarioPeriodBuckets[];
   }
 ): IAutoExecutionOptimizerResult {
@@ -1393,6 +1473,8 @@ function finalizeOptimizerResult(
     categoryBest,
     rrTierMatrix,
     bySymbolBest: finalBySymbolBest,
+    byDirectionBest: meta.byDirectionBest,
+    bySessionBest: meta.bySessionBest,
     bestByPeriod: meta.periodEntries
       ? computeBestByPeriodMatrix(
           meta.periodEntries,
@@ -1433,9 +1515,20 @@ export function optimizeAutoExecutionRules(
     input.symbol && input.symbol.trim().toUpperCase() !== 'ALL'
       ? input.symbol.trim().toUpperCase()
       : undefined;
-  const scopedTrades = symbolFilter
-    ? trades.filter((t) => (t.symbol || '').trim().toUpperCase() === symbolFilter)
-    : trades;
+  const dirFilter = input.direction && input.direction !== 'ALL' ? input.direction : undefined;
+  const sessFilter =
+    input.session && input.session.trim().toUpperCase() !== 'ALL'
+      ? input.session.trim().toUpperCase()
+      : undefined;
+  const scopedTrades = trades.filter((t) => {
+    if (symbolFilter && (t.symbol || '').trim().toUpperCase() !== symbolFilter) return false;
+    if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
+    if (sessFilter) {
+      const s = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
+      if (s !== sessFilter) return false;
+    }
+    return true;
+  });
   const chronologicalTrades = [...scopedTrades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
   );
@@ -1516,6 +1609,11 @@ export function optimizeAutoExecutionRules(
       : undefined;
   const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
 
+  const { byDirectionBest, bySessionBest } =
+    chronologicalTrades.length >= 4
+      ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective)
+      : { byDirectionBest: [], bySessionBest: [] };
+
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
     symbolFilter: resolvedSymFilter,
@@ -1528,6 +1626,8 @@ export function optimizeAutoExecutionRules(
     allowPostExitCandles,
     avgRiskUnitMoney,
     bySymbolBest,
+    byDirectionBest,
+    bySessionBest,
     periodEntries,
   });
 }
@@ -1547,9 +1647,20 @@ export async function optimizeAutoExecutionRulesAsync(
     input.symbol && input.symbol.trim().toUpperCase() !== 'ALL'
       ? input.symbol.trim().toUpperCase()
       : undefined;
-  const scopedTrades = symbolFilter
-    ? trades.filter((t) => (t.symbol || '').trim().toUpperCase() === symbolFilter)
-    : trades;
+  const dirFilter = input.direction && input.direction !== 'ALL' ? input.direction : undefined;
+  const sessFilter =
+    input.session && input.session.trim().toUpperCase() !== 'ALL'
+      ? input.session.trim().toUpperCase()
+      : undefined;
+  const scopedTrades = trades.filter((t) => {
+    if (symbolFilter && (t.symbol || '').trim().toUpperCase() !== symbolFilter) return false;
+    if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
+    if (sessFilter) {
+      const s = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
+      if (s !== sessFilter) return false;
+    }
+    return true;
+  });
   const chronologicalTrades = [...scopedTrades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
   );
@@ -1634,6 +1745,11 @@ export async function optimizeAutoExecutionRulesAsync(
       : undefined;
   const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
 
+  const { byDirectionBest, bySessionBest } =
+    chronologicalTrades.length >= 4
+      ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective)
+      : { byDirectionBest: [], bySessionBest: [] };
+
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
     symbolFilter: resolvedSymFilter,
@@ -1646,6 +1762,8 @@ export async function optimizeAutoExecutionRulesAsync(
     allowPostExitCandles,
     avgRiskUnitMoney,
     bySymbolBest,
+    byDirectionBest,
+    bySessionBest,
     periodEntries,
   });
 }

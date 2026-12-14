@@ -2972,6 +2972,9 @@ export interface ILiveWatcherSettings {
   appliedScenarioName?: string;
   appliedAt?: string;
   symbolProfiles?: Record<string, ISymbolAutoExecutionProfile>;
+  shadowTests?: IShadowTestConfig[];
+  edgeDecayAlertsEnabled?: boolean;
+  lastEdgeDecayAlertAt?: string;
   dynamicTrailingEnabled: boolean;
   dynamicTriggerR: number; // e.g. 1.5
   dynamicTrailType: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
@@ -3440,9 +3443,94 @@ export interface IPendingExecutionApproval {
   createdAt: string;
 }
 
+export interface IShadowTestConfig {
+  id: string;
+  name: string;
+  ruleSummary: string;
+  accountId?: string;
+  accountName?: string;
+  symbol?: string;
+  direction?: 'ALL' | 'LONG' | 'SHORT';
+  session?: string;
+  rules: IAutoExecutionSimulationInput;
+  durationDays: number; // e.g. 7 or 14
+  startedAt: string; // ISO date
+  expiresAt: string; // ISO date
+  status: 'ACTIVE' | 'PROMOTED' | 'STOPPED';
+}
+
+export interface IShadowTestScorecard {
+  config: IShadowTestConfig;
+  daysElapsed: number;
+  daysRemaining: number;
+  progressPercent: number;
+  tradesEvaluated: number;
+  candleReplayedCount: number;
+  actualTotalR: number;
+  shadowTotalR: number;
+  deltaR: number;
+  actualWinRate: number;
+  shadowWinRate: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  beatingManual: boolean;
+  readyToPromote: boolean;
+  verdict: string;
+}
+
+export interface IEdgeDecayCheckItem {
+  scopeType: 'GLOBAL' | 'ACCOUNT' | 'SYMBOL';
+  scopeLabel: string;
+  accountId?: string;
+  symbol?: string;
+  armedScenarioName: string;
+  armedRuleSummary: string;
+  tradesEvaluated: number;
+  freshness: EdgeFreshnessBadge;
+  freshnessLabel: string;
+  freshnessReason: string;
+  recent14dDeltaR: number;
+  overallDeltaR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  isCooling: boolean;
+  suggestedReplacementName?: string;
+  suggestedReplacementSummary?: string;
+  suggestedReplacementDeltaR?: number;
+}
+
+export interface IEdgeDecayReport {
+  checkedAt: string;
+  lookbackDays: number;
+  items: IEdgeDecayCheckItem[];
+  coolingCount: number;
+  telegramSent: boolean;
+}
+
+export interface IAutoExecutionDirectionBest {
+  direction: 'LONG' | 'SHORT';
+  tradesCount: number;
+  isSingleCurrency: boolean;
+  primaryCurrency?: string;
+  actualTotalR: number;
+  actualPrimaryPnL?: number;
+  bestScenario: IAutoExecutionOptimizerCandidate;
+}
+
+export interface IAutoExecutionSessionBest {
+  session: string;
+  sessionLabel: string;
+  tradesCount: number;
+  isSingleCurrency: boolean;
+  primaryCurrency?: string;
+  actualTotalR: number;
+  actualPrimaryPnL?: number;
+  bestScenario: IAutoExecutionOptimizerCandidate;
+}
+
 export interface IAutoExecutionSimulationInput {
   accountId?: string;
   symbol?: string;
+  direction?: 'ALL' | 'LONG' | 'SHORT';
+  session?: string;
   startDate?: string;
   endDate?: string;
   autoBreakevenEnabled?: boolean;
@@ -3713,6 +3801,8 @@ export type WalkForwardRobustness = 'ROBUST_EDGE' | 'MODERATE' | 'OVERFIT_RISK' 
 export interface IAutoExecutionOptimizerInput {
   accountId?: string;
   symbol?: string;
+  direction?: 'ALL' | 'LONG' | 'SHORT';
+  session?: string;
   startDate?: string;
   endDate?: string;
   objective?: OptimizationObjective;
@@ -3824,6 +3914,8 @@ export interface IAutoExecutionOptimizerResult {
   categoryBest: IAutoExecutionCategoryBest[];
   rrTierMatrix: IAutoExecutionRrTierSummary[];
   bySymbolBest: IAutoExecutionSymbolBest[];
+  byDirectionBest?: IAutoExecutionDirectionBest[];
+  bySessionBest?: IAutoExecutionSessionBest[];
   bestByPeriod?: {
     byMonth: IAutoExecutionPeriodBestRow[];
     byWeek: IAutoExecutionPeriodBestRow[];

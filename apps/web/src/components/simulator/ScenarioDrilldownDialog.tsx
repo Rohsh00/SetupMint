@@ -34,6 +34,8 @@ interface Props {
   rules: IAutoExecutionSimulationInput | null;
   accountId: string;
   symbol?: string;
+  direction?: 'ALL' | 'LONG' | 'SHORT';
+  session?: string;
   startDate: string;
   endDate: string;
   onOpenInBuilder: (rules: IAutoExecutionSimulationInput, name: string) => void;
@@ -49,6 +51,8 @@ export function ScenarioDrilldownDialog({
   rules,
   accountId,
   symbol,
+  direction,
+  session,
   startDate,
   endDate,
   onOpenInBuilder,
@@ -71,6 +75,8 @@ export function ScenarioDrilldownDialog({
         ...rules,
         accountId: accountId !== 'ALL' ? accountId : undefined,
         symbol: symbol && symbol !== 'ALL' ? symbol : undefined,
+        direction: direction && direction !== 'ALL' ? direction : undefined,
+        session: session && session !== 'ALL' ? session : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
       })
@@ -87,7 +93,7 @@ export function ScenarioDrilldownDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, rules, accountId, symbol, startDate, endDate]);
+  }, [open, rules, accountId, symbol, direction, session, startDate, endDate]);
 
   const paramChips: Array<{ label: string; value: string }> = rules
     ? [

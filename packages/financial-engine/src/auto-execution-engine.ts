@@ -475,6 +475,7 @@ export interface SimulationHistoricalTrade {
   id: string;
   symbol: string;
   direction?: 'LONG' | 'SHORT';
+  session?: string;
   date: string;
   currency: string;
   netPnL: number;
@@ -491,6 +492,31 @@ export interface SimulationHistoricalTrade {
   candles?: SimulationCandle[];
   candleResolution?: string;
 }
+
+export function classifyTradingSession(entryTimeMs?: number, currency?: string): string {
+  if (!entryTimeMs || !Number.isFinite(entryTimeMs)) return 'OFF_HOURS';
+  const d = new Date(entryTimeMs);
+  const utcMins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if ((currency || '').toUpperCase() === 'INR') {
+    const istMins = (utcMins + 330) % 1440;
+    if (istMins >= 9 * 60 && istMins < 15 * 60 + 30) return 'NSE_REGULAR';
+    if (istMins >= 15 * 60 + 30 && istMins <= 23 * 60 + 55) return 'MCX_EVENING';
+    return 'OFF_HOURS';
+  }
+  if (utcMins >= 0 && utcMins < 7 * 60) return 'ASIA';
+  if (utcMins >= 7 * 60 && utcMins < 12 * 60 + 30) return 'LONDON';
+  if (utcMins >= 12 * 60 + 30 && utcMins < 20 * 60 + 30) return 'NEW_YORK';
+  return 'OFF_HOURS';
+}
+
+export const SESSION_DISPLAY_LABELS: Record<string, string> = {
+  NSE_REGULAR: 'NSE Regular (09:00–15:30 IST)',
+  MCX_EVENING: 'MCX Evening (15:30–23:55 IST)',
+  ASIA: 'Asia Session',
+  LONDON: 'London Session',
+  NEW_YORK: 'New York Session',
+  OFF_HOURS: 'Off-Hours / Late',
+};
 
 function normalizeCandleMs(t: number): number {
   return t < 1e11 ? t * 1000 : t;
@@ -1288,14 +1314,28 @@ export function simulateAutoExecutionRules(
   const onlyCandleReplayed = Boolean(rules.onlyCandleReplayed);
   const allowPostExitCandles = Boolean(rules.allowPostExitCandles);
 
-  // Optional symbol filter + chronological ascending sort so cumulative equity curves & drawdowns are exact
+  // Optional symbol / direction / session filters + chronological ascending sort
   const symFilter =
     rules.symbol && rules.symbol.trim().toUpperCase() !== 'ALL'
       ? rules.symbol.trim().toUpperCase()
       : null;
-  const scopedTrades = symFilter
-    ? trades.filter((t) => (t.symbol || '').trim().toUpperCase() === symFilter)
-    : trades;
+  const dirFilter =
+    rules.direction && rules.direction !== 'ALL'
+      ? rules.direction
+      : null;
+  const sessFilter =
+    rules.session && rules.session.trim().toUpperCase() !== 'ALL'
+      ? rules.session.trim().toUpperCase()
+      : null;
+  const scopedTrades = trades.filter((t) => {
+    if (symFilter && (t.symbol || '').trim().toUpperCase() !== symFilter) return false;
+    if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
+    if (sessFilter) {
+      const trSess = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
+      if (trSess !== sessFilter) return false;
+    }
+    return true;
+  });
   const chronologicalTrades = [...scopedTrades].sort((a, b) => {
     const ta = a.entryTimeMs ?? Date.parse(a.date || '1970-01-01');
     const tb = b.entryTimeMs ?? Date.parse(b.date || '1970-01-01');

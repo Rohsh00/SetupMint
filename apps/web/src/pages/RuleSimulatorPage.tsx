@@ -33,9 +33,11 @@ import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import TuneRounded from '@mui/icons-material/TuneRounded';
 import BoltRounded from '@mui/icons-material/BoltRounded';
 import SettingsRounded from '@mui/icons-material/SettingsRounded';
+import VisibilityRounded from '@mui/icons-material/VisibilityRounded';
 import {
   DEFAULT_LIVE_WATCHER_SETTINGS,
   type IAccountAutoExecutionProfile,
+  type IAutoExecutionOptimizerCandidate,
   type IAutoExecutionSimulationInput,
   type IAutoExecutionSimulationJobStatus,
   type IAutoExecutionSimulationResult,
@@ -47,6 +49,7 @@ import { useDateRange } from '../context/DateRangeContext.js';
 import { toast } from '../context/ToastContext.js';
 import { SimulatorResultsView } from '../components/simulator/SimulatorResultsView.js';
 import { AutoOptimizerPanel } from '../components/simulator/AutoOptimizerPanel.js';
+import { ShadowTestAndDecayPanel } from '../components/simulator/ShadowTestAndDecayPanel.js';
 import {
   mapLiveProfileToSimRules,
   mapSimRulesToLivePayload,
@@ -78,6 +81,8 @@ export function RuleSimulatorPage() {
 
   const [accountId, setAccountId] = useState<string>(selectedAccountId || 'ALL');
   const [symbol, setSymbol] = useState<string>('ALL');
+  const [direction, setDirection] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
+  const [session, setSession] = useState<string>('ALL');
   const [availableSymbols, setAvailableSymbols] = useState<Array<{ symbol: string; count: number; currencies: string[] }>>([]);
   const [ohlcCoverage, setOhlcCoverage] = useState<{
     totalTrades: number;
@@ -119,7 +124,7 @@ export function RuleSimulatorPage() {
   const [slippageR, setSlippageR] = useState(0.02);
   const [onlyCandles, setOnlyCandles] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM'>('OPTIMIZER');
+  const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM' | 'SHADOW_DECAY'>('OPTIMIZER');
   const [applyingOptimizerName, setApplyingOptimizerName] = useState<string | null>(null);
   const [accountOverride, setAccountOverride] = useState<IAccountAutoExecutionProfile | null>(null);
   const [symbolProfiles, setSymbolProfiles] = useState<Record<string, any>>({});
@@ -334,12 +339,16 @@ export function RuleSimulatorPage() {
           ...overrideRules,
           accountId: accountId !== 'ALL' ? accountId : undefined,
           symbol: symbol !== 'ALL' ? symbol : undefined,
+          direction: direction !== 'ALL' ? direction : undefined,
+          session: session !== 'ALL' ? session : undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
         }
       : {
           accountId: accountId !== 'ALL' ? accountId : undefined,
           symbol: symbol !== 'ALL' ? symbol : undefined,
+          direction: direction !== 'ALL' ? direction : undefined,
+          session: session !== 'ALL' ? session : undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           autoBreakevenEnabled: autoBe,
@@ -511,6 +520,27 @@ export function RuleSimulatorPage() {
     setActiveTab('CUSTOM');
     toast.info(`Loaded "${name}" — running full equity curve & trade math proof...`);
     void handleRunSimulation(rules);
+  };
+
+  const handleStartShadowTest = async (cand: IAutoExecutionOptimizerCandidate) => {
+    try {
+      await api.autoExecution.startShadowTest({
+        name: cand.name,
+        ruleSummary: cand.ruleSummary,
+        accountId: accountId !== 'ALL' ? accountId : undefined,
+        symbol: symbol !== 'ALL' ? symbol : undefined,
+        direction: direction !== 'ALL' ? direction : undefined,
+        session: session !== 'ALL' ? session : undefined,
+        durationDays: 7,
+        rules: cand.rules,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+      toast.success(
+        `Started 7-Day Live Shadow-Test for "${cand.name}"! Track forward P&L vs. Manual in the Shadow-Tests & Edge Decay tab.`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to start shadow-test.');
+    }
   };
 
   const handleApplyOptimizedScenario = async (
@@ -806,6 +836,13 @@ export function RuleSimulatorPage() {
               label="Custom Rule Simulator & Math Proof"
               sx={{ textTransform: 'none', fontWeight: 800, minHeight: 44 }}
             />
+            <Tab
+              value="SHADOW_DECAY"
+              icon={<VisibilityRounded sx={{ fontSize: 18 }} />}
+              iconPosition="start"
+              label="Shadow-Tests & Edge Decay"
+              sx={{ textTransform: 'none', fontWeight: 800, minHeight: 44 }}
+            />
           </Tabs>
           <Tooltip title="Scope controls (Account, Dates, Slippage, Exact Candles) apply to BOTH the Auto-Edge Scanner and the Custom Rule Simulator." arrow>
             <Chip size="small" variant="outlined" label="Shared Scope & Realism Controls Below" sx={{ fontWeight: 700, fontSize: '0.68rem' }} />
@@ -892,33 +929,67 @@ export function RuleSimulatorPage() {
             </Grid>
           </Grid>
 
-          {/* 1-Click Quick Timeframe Presets */}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexWrap: 'wrap', mt: 1 }}>
-            <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', mr: 0.25 }}>
-              Quick Period:
-            </Typography>
-            {(
-              [
-                { key: '7D', label: 'Last 7D' },
-                { key: 'THIS_WEEK', label: 'This Week' },
-                { key: '14D', label: 'Last 14D' },
-                { key: '30D', label: 'Last 30D' },
-                { key: 'THIS_MONTH', label: 'This Month' },
-                { key: '90D', label: 'Last 90D' },
-                { key: 'ALL', label: 'All Time' },
-              ] as const
-            ).map((p) => (
-              <Chip
-                key={p.key}
-                size="small"
-                clickable
-                variant={p.key === 'ALL' && !startDate && !endDate ? 'filled' : 'outlined'}
-                color={p.key === 'ALL' && !startDate && !endDate ? 'secondary' : 'default'}
-                label={p.label}
-                onClick={() => applyDatePreset(p.key)}
-                sx={{ height: 22, fontSize: '0.68rem', fontWeight: 800 }}
-              />
-            ))}
+          {/* 1-Click Quick Timeframe Presets + Direction & Session Filters */}
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexWrap: 'wrap' }}>
+              <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', mr: 0.25 }}>
+                Quick Period:
+              </Typography>
+              {(
+                [
+                  { key: '7D', label: 'Last 7D' },
+                  { key: 'THIS_WEEK', label: 'This Week' },
+                  { key: '14D', label: 'Last 14D' },
+                  { key: '30D', label: 'Last 30D' },
+                  { key: 'THIS_MONTH', label: 'This Month' },
+                  { key: '90D', label: 'Last 90D' },
+                  { key: 'ALL', label: 'All Time' },
+                ] as const
+              ).map((p) => (
+                <Chip
+                  key={p.key}
+                  size="small"
+                  clickable
+                  variant={p.key === 'ALL' && !startDate && !endDate ? 'filled' : 'outlined'}
+                  color={p.key === 'ALL' && !startDate && !endDate ? 'secondary' : 'default'}
+                  label={p.label}
+                  onClick={() => applyDatePreset(p.key)}
+                  sx={{ height: 22, fontSize: '0.68rem', fontWeight: 800 }}
+                />
+              ))}
+            </Box>
+
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <FormControl size="small" sx={{ minWidth: 118 }}>
+                <InputLabel>Direction</InputLabel>
+                <Select
+                  label="Direction"
+                  value={direction}
+                  onChange={(e) => setDirection(e.target.value as 'ALL' | 'LONG' | 'SHORT')}
+                  sx={{ fontSize: '0.78rem' }}
+                >
+                  <MenuItem value="ALL">All Directions</MenuItem>
+                  <MenuItem value="LONG">LONG Only</MenuItem>
+                  <MenuItem value="SHORT">SHORT Only</MenuItem>
+                </Select>
+              </FormControl>
+              <FormControl size="small" sx={{ minWidth: 155 }}>
+                <InputLabel>Session</InputLabel>
+                <Select
+                  label="Session"
+                  value={session}
+                  onChange={(e) => setSession(e.target.value)}
+                  sx={{ fontSize: '0.78rem' }}
+                >
+                  <MenuItem value="ALL">All Sessions</MenuItem>
+                  <MenuItem value="NSE_REGULAR">NSE / MCX Day</MenuItem>
+                  <MenuItem value="MCX_EVENING">MCX Evening</MenuItem>
+                  <MenuItem value="ASIA">Asia Session</MenuItem>
+                  <MenuItem value="LONDON">London Session</MenuItem>
+                  <MenuItem value="NEW_YORK">New York Session</MenuItem>
+                </Select>
+              </FormControl>
+            </Box>
           </Box>
 
           {/* Shared OHLC Vault Coverage Health Strip */}
@@ -976,6 +1047,8 @@ export function RuleSimulatorPage() {
         <AutoOptimizerPanel
           accountId={accountId}
           symbol={symbol}
+          direction={direction}
+          session={session}
           startDate={startDate}
           endDate={endDate}
           slippageR={slippageR}
@@ -984,9 +1057,27 @@ export function RuleSimulatorPage() {
             setSymbol(sym);
             toast.info(`Filtered Rule Simulator scope to ${sym} — click Run Auto-Edge Scan to deep-scan ${sym} only!`);
           }}
+          onSelectDirectionFilter={(dir) => {
+            setDirection(dir);
+            toast.info(`Filtered Rule Simulator scope to ${dir} trades — click Run Auto-Edge Scan to deep-scan ${dir} only!`);
+          }}
+          onSelectSessionFilter={(sess) => {
+            setSession(sess);
+            toast.info(`Filtered Rule Simulator scope to ${sess} session — click Run Auto-Edge Scan!`);
+          }}
           onInspectScenario={handleInspectOptimizedScenario}
           onApplyScenario={handleApplyOptimizedScenario}
+          onStartShadowTest={handleStartShadowTest}
           applyingName={applyingOptimizerName}
+        />
+      )}
+
+      {activeTab === 'SHADOW_DECAY' && (
+        <ShadowTestAndDecayPanel
+          onPromoted={() => {
+            void fetchAccountLiveProfile(accountId);
+            void refreshUser();
+          }}
         />
       )}
 

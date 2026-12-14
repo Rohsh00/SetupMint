@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -8,6 +8,7 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  Collapse,
   Grid,
   IconButton,
   LinearProgress,
@@ -22,6 +23,10 @@ import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
 import NotificationsActiveRounded from '@mui/icons-material/NotificationsActiveRounded';
 import HealthAndSafetyRounded from '@mui/icons-material/HealthAndSafetyRounded';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
+import ExpandLessRounded from '@mui/icons-material/ExpandLessRounded';
+import EmojiEventsRounded from '@mui/icons-material/EmojiEventsRounded';
+import CandlestickChartRounded from '@mui/icons-material/CandlestickChartRounded';
 import type {
   IAutoExecutionSimulationCurrencyBreakdown,
   IEdgeDecayReport,
@@ -63,6 +68,7 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [checkingDecay, setCheckingDecay] = useState(false);
   const [decayReport, setDecayReport] = useState<IEdgeDecayReport | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const {
     data: shadowData,
@@ -75,6 +81,42 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
   });
 
   const scorecards: IShadowTestScorecard[] = shadowData?.scorecards || [];
+
+  const groupedByInstrument = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; isGlobal: boolean; items: IShadowTestScorecard[] }>();
+    for (const sc of scorecards) {
+      const sym = sc.config.symbol && sc.config.symbol !== 'ALL' ? sc.config.symbol.toUpperCase() : '';
+      const key = sym || '__ALL_SYMBOLS__';
+      const existing = map.get(key);
+      if (existing) {
+        existing.items.push(sc);
+      } else {
+        map.set(key, {
+          key,
+          label: sym || 'All Symbols (Portfolio Scope)',
+          isGlobal: !sym,
+          items: [sc],
+        });
+      }
+    }
+    return Array.from(map.values())
+      .map((g) => ({
+        ...g,
+        items: [...g.items].sort((a, b) => {
+          if (b.deltaR !== a.deltaR) return b.deltaR - a.deltaR;
+          return b.shadowTotalR - a.shadowTotalR;
+        }),
+      }))
+      .sort((a, b) => {
+        if (a.isGlobal !== b.isGlobal) return a.isGlobal ? 1 : -1;
+        if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+        return a.label.localeCompare(b.label);
+      });
+  }, [scorecards]);
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const handlePromote = async (sc: IShadowTestScorecard) => {
     setPromotingId(sc.config.id);
@@ -175,149 +217,231 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
               No active Shadow-Tests yet. Run an <strong>Auto-Edge Scan</strong> and click <strong>Shadow 7D</strong> on any winning scenario to forward-test it silently on your upcoming real trades!
             </Alert>
           ) : (
-            <Grid container spacing={1.5}>
-              {scorecards.map((sc) => {
-                const money = fmtMoneyByCurrency(sc.byCurrency);
-                const progressPct = Math.min(100, sc.progressPercent);
-                const beating = sc.beatingManual;
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+              {groupedByInstrument.map((group) => {
+                const isCollapsed = Boolean(collapsedGroups[group.key]);
+                const hasMultiple = group.items.length > 1;
+                const leader = group.items[0];
                 return (
-                  <Grid key={sc.config.id} size={{ xs: 12, md: 6 }}>
-                    <Card
-                      variant="outlined"
+                  <Box
+                    key={group.key}
+                    sx={{
+                      borderRadius: 2.25,
+                      border: '1px solid',
+                      borderColor: hasMultiple ? alpha('#06b6d4', 0.45) : 'divider',
+                      bgcolor: isDark ? alpha('#0f172a', 0.35) : alpha('#ffffff', 0.7),
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {/* Instrument Group Header */}
+                    <Box
+                      onClick={() => toggleGroup(group.key)}
                       sx={{
-                        borderRadius: 2,
-                        borderColor:
-                          sc.tradesEvaluated === 0
-                            ? 'divider'
-                            : beating
-                              ? 'success.main'
-                              : 'warning.main',
-                        height: '100%',
+                        px: 1.75,
+                        py: 1.1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 1,
+                        cursor: 'pointer',
+                        bgcolor: hasMultiple
+                          ? alpha('#06b6d4', isDark ? 0.1 : 0.06)
+                          : alpha('#64748b', isDark ? 0.08 : 0.04),
+                        borderBottom: isCollapsed ? 'none' : '1px solid',
+                        borderColor: 'divider',
                       }}
                     >
-                      <CardContent sx={{ p: 1.75, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
-                          <Box>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexWrap: 'wrap' }}>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
-                                {sc.config.name}
-                              </Typography>
-                              <Chip
-                                size="small"
-                                color={sc.config.status === 'ACTIVE' ? 'info' : sc.config.status === 'PROMOTED' ? 'success' : 'default'}
-                                label={sc.config.status}
-                                sx={{ height: 19, fontSize: '0.62rem', fontWeight: 900 }}
-                              />
-                              {sc.config.symbol && (
-                                <Chip size="small" variant="outlined" color="info" label={sc.config.symbol} sx={{ height: 19, fontSize: '0.62rem', fontWeight: 800 }} />
-                              )}
-                              {sc.config.direction && sc.config.direction !== 'ALL' && (
-                                <Chip size="small" variant="outlined" label={sc.config.direction} sx={{ height: 19, fontSize: '0.62rem', fontWeight: 800 }} />
-                              )}
-                            </Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
-                              {sc.config.ruleSummary}
-                            </Typography>
-                          </Box>
-                          <Tooltip title="Remove Shadow-Test">
-                            <IconButton
-                              size="small"
-                              disabled={deletingId === sc.config.id}
-                              onClick={() => handleDelete(sc.config.id, sc.config.name)}
-                            >
-                              <DeleteOutlineRounded fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        </Box>
-
-                        {/* Duration Progress */}
-                        <Box>
-                          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.35 }}>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                              Day {sc.daysElapsed} / {sc.config.durationDays} ({sc.daysRemaining}d left)
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                              {sc.tradesEvaluated} live trade(s) tracked
-                            </Typography>
-                          </Box>
-                          <LinearProgress
-                            variant="determinate"
-                            value={progressPct}
-                            color={beating ? 'success' : 'info'}
-                            sx={{ height: 6, borderRadius: 3 }}
-                          />
-                        </Box>
-
-                        {/* Shadow vs Manual Scorecard */}
-                        <Grid container spacing={1}>
-                          <Grid size={{ xs: 4 }}>
-                            <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha('#10b981', isDark ? 0.08 : 0.05) }}>
-                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
-                                SHADOW P&amp;L
-                              </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace', color: sc.shadowTotalR >= 0 ? 'success.main' : 'error.main' }}>
-                                {fmtR(sc.shadowTotalR)}
-                              </Typography>
-                              <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
-                                {money.shadow}
-                              </Typography>
-                            </Box>
-                          </Grid>
-                          <Grid size={{ xs: 4 }}>
-                            <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha('#64748b', isDark ? 0.12 : 0.06) }}>
-                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
-                                YOUR MANUAL
-                              </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace' }}>
-                                {fmtR(sc.actualTotalR)}
-                              </Typography>
-                              <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
-                                {money.actual}
-                              </Typography>
-                            </Box>
-                          </Grid>
-                          <Grid size={{ xs: 4 }}>
-                            <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha(beating ? '#10b981' : '#f59e0b', isDark ? 0.1 : 0.06) }}>
-                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
-                                FORWARD DELTA
-                              </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace', color: beating ? 'success.main' : 'warning.main' }}>
-                                {fmtR(sc.deltaR)}
-                              </Typography>
-                              <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
-                                {money.delta}
-                              </Typography>
-                            </Box>
-                          </Grid>
-                        </Grid>
-
-                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
-                          {sc.verdict}
-                        </Typography>
-
-                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 'auto', pt: 0.5 }}>
-                          <Button
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.85, flexWrap: 'wrap' }}>
+                        <CandlestickChartRounded sx={{ fontSize: 18, color: 'info.main' }} />
+                        <Chip
+                          size="small"
+                          color={group.isGlobal ? 'default' : 'info'}
+                          label={group.label}
+                          sx={{ fontWeight: 900, height: 22 }}
+                        />
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={`${group.items.length} Shadow Rule${group.items.length > 1 ? 's' : ''}`}
+                          sx={{ height: 21, fontSize: '0.67rem', fontWeight: 800 }}
+                        />
+                        {hasMultiple && leader && (
+                          <Chip
                             size="small"
-                            variant="contained"
-                            color="success"
-                            disabled={promotingId === sc.config.id || sc.config.status === 'PROMOTED'}
-                            startIcon={<RocketLaunchRounded sx={{ fontSize: 15 }} />}
-                            onClick={() => handlePromote(sc)}
-                            sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2 }}
-                          >
-                            {promotingId === sc.config.id
-                              ? 'Promoting...'
-                              : sc.config.status === 'PROMOTED'
-                                ? 'Already Live ✓'
-                                : 'Promote to Live'}
-                          </Button>
-                        </Box>
-                      </CardContent>
-                    </Card>
-                  </Grid>
+                            color={leader.beatingManual ? 'success' : 'default'}
+                            icon={<EmojiEventsRounded sx={{ fontSize: 13 }} />}
+                            label={`Leading: ${leader.config.name} (${fmtR(leader.deltaR)} vs manual)`}
+                            sx={{ height: 22, fontSize: '0.67rem', fontWeight: 800 }}
+                          />
+                        )}
+                      </Box>
+                      <IconButton size="small" aria-label="Toggle instrument shadow group">
+                        {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
+                      </IconButton>
+                    </Box>
+
+                    <Collapse in={!isCollapsed}>
+                      <Box sx={{ p: 1.5 }}>
+                        <Grid container spacing={1.5}>
+                          {group.items.map((sc, idx) => {
+                            const money = fmtMoneyByCurrency(sc.byCurrency);
+                            const progressPct = Math.min(100, sc.progressPercent);
+                            const beating = sc.beatingManual;
+                            const isLeader = hasMultiple && idx === 0 && sc.tradesEvaluated > 0;
+                            return (
+                              <Grid key={sc.config.id} size={{ xs: 12, md: group.items.length === 1 ? 12 : 6 }}>
+                                <Card
+                                  variant="outlined"
+                                  sx={{
+                                    borderRadius: 2,
+                                    borderColor: isLeader
+                                      ? 'success.main'
+                                      : sc.tradesEvaluated === 0
+                                        ? 'divider'
+                                        : beating
+                                          ? alpha('#10b981', 0.65)
+                                          : 'warning.main',
+                                    height: '100%',
+                                  }}
+                                >
+                                  <CardContent sx={{ p: 1.75, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                    <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
+                                      <Box>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexWrap: 'wrap' }}>
+                                          {hasMultiple && (
+                                            <Chip
+                                              size="small"
+                                              color={idx === 0 ? 'success' : 'default'}
+                                              label={idx === 0 ? '#1 Leading' : `#${idx + 1}`}
+                                              sx={{ height: 19, fontSize: '0.62rem', fontWeight: 900 }}
+                                            />
+                                          )}
+                                          <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                                            {sc.config.name}
+                                          </Typography>
+                                          <Chip
+                                            size="small"
+                                            color={sc.config.status === 'ACTIVE' ? 'info' : sc.config.status === 'PROMOTED' ? 'success' : 'default'}
+                                            label={sc.config.status}
+                                            sx={{ height: 19, fontSize: '0.62rem', fontWeight: 900 }}
+                                          />
+                                          {sc.config.direction && sc.config.direction !== 'ALL' && (
+                                            <Chip size="small" variant="outlined" label={sc.config.direction} sx={{ height: 19, fontSize: '0.62rem', fontWeight: 800 }} />
+                                          )}
+                                          {sc.config.session && sc.config.session !== 'ALL' && (
+                                            <Chip size="small" variant="outlined" color="warning" label={sc.config.session} sx={{ height: 19, fontSize: '0.62rem', fontWeight: 800 }} />
+                                          )}
+                                        </Box>
+                                        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                                          {sc.config.ruleSummary}
+                                        </Typography>
+                                      </Box>
+                                      <Tooltip title="Remove Shadow-Test">
+                                        <IconButton
+                                          size="small"
+                                          disabled={deletingId === sc.config.id}
+                                          onClick={() => handleDelete(sc.config.id, sc.config.name)}
+                                        >
+                                          <DeleteOutlineRounded fontSize="small" />
+                                        </IconButton>
+                                      </Tooltip>
+                                    </Box>
+
+                                    {/* Duration Progress */}
+                                    <Box>
+                                      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.35 }}>
+                                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                                          Day {sc.daysElapsed} / {sc.config.durationDays} ({sc.daysRemaining}d left)
+                                        </Typography>
+                                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                                          {sc.tradesEvaluated} live trade(s) tracked
+                                        </Typography>
+                                      </Box>
+                                      <LinearProgress
+                                        variant="determinate"
+                                        value={progressPct}
+                                        color={beating ? 'success' : 'info'}
+                                        sx={{ height: 6, borderRadius: 3 }}
+                                      />
+                                    </Box>
+
+                                    {/* Shadow vs Manual Scorecard */}
+                                    <Grid container spacing={1}>
+                                      <Grid size={{ xs: 4 }}>
+                                        <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha('#10b981', isDark ? 0.08 : 0.05) }}>
+                                          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
+                                            SHADOW P&amp;L
+                                          </Typography>
+                                          <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace', color: sc.shadowTotalR >= 0 ? 'success.main' : 'error.main' }}>
+                                            {fmtR(sc.shadowTotalR)}
+                                          </Typography>
+                                          <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
+                                            {money.shadow}
+                                          </Typography>
+                                        </Box>
+                                      </Grid>
+                                      <Grid size={{ xs: 4 }}>
+                                        <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha('#64748b', isDark ? 0.12 : 0.06) }}>
+                                          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
+                                            YOUR MANUAL
+                                          </Typography>
+                                          <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace' }}>
+                                            {fmtR(sc.actualTotalR)}
+                                          </Typography>
+                                          <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
+                                            {money.actual}
+                                          </Typography>
+                                        </Box>
+                                      </Grid>
+                                      <Grid size={{ xs: 4 }}>
+                                        <Box sx={{ p: 1, borderRadius: 1.5, bgcolor: alpha(beating ? '#10b981' : '#f59e0b', isDark ? 0.1 : 0.06) }}>
+                                          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.64rem', fontWeight: 800 }}>
+                                            FORWARD DELTA
+                                          </Typography>
+                                          <Typography variant="subtitle2" sx={{ fontWeight: 900, fontFamily: 'monospace', color: beating ? 'success.main' : 'warning.main' }}>
+                                            {fmtR(sc.deltaR)}
+                                          </Typography>
+                                          <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: '0.67rem' }}>
+                                            {money.delta}
+                                          </Typography>
+                                        </Box>
+                                      </Grid>
+                                    </Grid>
+
+                                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                                      {sc.verdict}
+                                    </Typography>
+
+                                    <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 'auto', pt: 0.5 }}>
+                                      <Button
+                                        size="small"
+                                        variant="contained"
+                                        color="success"
+                                        disabled={promotingId === sc.config.id || sc.config.status === 'PROMOTED'}
+                                        startIcon={<RocketLaunchRounded sx={{ fontSize: 15 }} />}
+                                        onClick={() => handlePromote(sc)}
+                                        sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2 }}
+                                      >
+                                        {promotingId === sc.config.id
+                                          ? 'Promoting...'
+                                          : sc.config.status === 'PROMOTED'
+                                            ? 'Already Live ✓'
+                                            : 'Promote to Live'}
+                                      </Button>
+                                    </Box>
+                                  </CardContent>
+                                </Card>
+                              </Grid>
+                            );
+                          })}
+                        </Grid>
+                      </Box>
+                    </Collapse>
+                  </Box>
                 );
               })}
-            </Grid>
+            </Box>
           )}
         </CardContent>
       </Card>

@@ -123,11 +123,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addToast = useCallback((type: ToastType, message: string, options?: ToastOptions): string => {
-    // Duplicate suppression: suppress identical toast within 1.5s
+    // Duplicate suppression: suppress identical toast within 5s
     const dedupeKey = `${type}:${message}`;
     const now = Date.now();
     const lastSeen = recentToastsRef.current.get(dedupeKey);
-    if (lastSeen && now - lastSeen < 1500 && type !== 'loading') {
+    if (lastSeen && now - lastSeen < 5000 && type !== 'loading') {
       return '';
     }
     recentToastsRef.current.set(dedupeKey, now);
@@ -135,14 +135,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     // Clean up cache periodically
     if (recentToastsRef.current.size > 50) {
       recentToastsRef.current.forEach((time, key) => {
-        if (now - time > 5000) {
+        if (now - time > 10000) {
           recentToastsRef.current.delete(key);
         }
       });
     }
 
     const id = options?.id || `toast-${now}-${++toastIdCounter}`;
-    const defaultDuration = type === 'loading' ? 0 : type === 'error' ? 5000 : 4000;
+    const defaultDuration = type === 'loading' ? 0 : type === 'error' ? 4500 : 3200;
     const duration = options?.duration !== undefined ? options.duration : defaultDuration;
 
     const newToast: ToastItem = {
@@ -156,15 +156,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     };
 
     setToasts((prev) => {
-      // If a toast with this id already exists (e.g. updating a loading toast), replace it
-      const existingIdx = prev.findIndex((t) => t.id === id);
+      // If a toast with this id or identical type+message is already visible, replace it instead of stacking
+      const existingIdx = prev.findIndex(
+        (t) => t.id === id || (type !== 'loading' && t.type === type && t.message === message)
+      );
       if (existingIdx !== -1) {
         const next = [...prev];
         next[existingIdx] = newToast;
         return next;
       }
-      // Maximum 5 visible toasts at any time
-      return [...prev.slice(-4), newToast];
+      // Maximum 2 visible toasts at any time to keep the UI clean
+      return [...prev.slice(-1), newToast];
     });
 
     return id;

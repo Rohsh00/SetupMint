@@ -296,33 +296,45 @@ export function RuleSimulatorPage() {
       const started = await api.autoExecution.startSimulation(payload);
       setJob(started);
 
+      let inFlight = false;
+      let settled = false;
       pollRef.current = window.setInterval(async () => {
+        if (inFlight || settled) return;
+        inFlight = true;
         try {
           const status = await api.autoExecution.getSimulationJob(started.jobId);
+          if (settled) return;
           setJob(status);
           if (status.status === 'COMPLETED') {
+            settled = true;
             if (pollRef.current) window.clearInterval(pollRef.current);
             pollRef.current = null;
             setIsRunning(false);
             if (status.result) {
               setResult(status.result);
               toast.success(
-                `Analysis complete (${status.result.tradesEvaluated} trades · ${status.result.totalCandlesScanned.toLocaleString()} OHLC bars replayed)!`
+                `Analysis complete (${status.result.tradesEvaluated} trades · ${status.result.totalCandlesScanned.toLocaleString()} OHLC bars replayed)!`,
+                { id: `sim-done-${started.jobId}` }
               );
             }
           } else if (status.status === 'FAILED') {
+            settled = true;
             if (pollRef.current) window.clearInterval(pollRef.current);
             pollRef.current = null;
             setIsRunning(false);
-            toast.error(status.error || 'Simulation failed.');
+            toast.error(status.error || 'Simulation failed.', { id: `sim-err-${started.jobId}` });
           }
         } catch (pollErr: any) {
+          if (settled) return;
+          settled = true;
           if (pollRef.current) window.clearInterval(pollRef.current);
           pollRef.current = null;
           setIsRunning(false);
-          toast.error(pollErr?.message || 'Lost connection to simulation job.');
+          toast.error(pollErr?.message || 'Lost connection to simulation job.', { id: `sim-err-${started.jobId}` });
+        } finally {
+          inFlight = false;
         }
-      }, 220);
+      }, 450);
     } catch (err: any) {
       setIsRunning(false);
       setJob(null);

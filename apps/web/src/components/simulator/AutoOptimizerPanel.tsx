@@ -132,33 +132,45 @@ export function AutoOptimizerPanel({
       });
       setJob(started);
 
+      let inFlight = false;
+      let settled = false;
       pollRef.current = window.setInterval(async () => {
+        if (inFlight || settled) return;
+        inFlight = true;
         try {
           const status = await api.autoExecution.getOptimizationJob(started.jobId);
+          if (settled) return;
           setJob(status);
           if (status.status === 'COMPLETED') {
+            settled = true;
             if (pollRef.current) window.clearInterval(pollRef.current);
             pollRef.current = null;
             setIsScanning(false);
             if (status.result) {
               setResult(status.result);
               toast.success(
-                `Auto-Scan complete! Best Max Profit: ${status.result.maxProfitScenario.name} (${status.result.maxProfitScenario.simulatedTotalR >= 0 ? '+' : ''}${status.result.maxProfitScenario.simulatedTotalR.toFixed(2)}R).`
+                `Auto-Scan complete! Best: ${status.result.maxProfitScenario.name} (${status.result.maxProfitScenario.simulatedTotalR >= 0 ? '+' : ''}${status.result.maxProfitScenario.simulatedTotalR.toFixed(2)}R).`,
+                { id: `opt-done-${started.jobId}` }
               );
             }
           } else if (status.status === 'FAILED') {
+            settled = true;
             if (pollRef.current) window.clearInterval(pollRef.current);
             pollRef.current = null;
             setIsScanning(false);
-            toast.error(status.error || 'Auto-optimization failed.');
+            toast.error(status.error || 'Auto-optimization failed.', { id: `opt-err-${started.jobId}` });
           }
         } catch (err: any) {
+          if (settled) return;
+          settled = true;
           if (pollRef.current) window.clearInterval(pollRef.current);
           pollRef.current = null;
           setIsScanning(false);
-          toast.error(err?.message || 'Lost connection to Auto-Optimizer job.');
+          toast.error(err?.message || 'Lost connection to Auto-Optimizer job.', { id: `opt-err-${started.jobId}` });
+        } finally {
+          inFlight = false;
         }
-      }, 220);
+      }, 450);
     } catch (err: any) {
       setIsScanning(false);
       setJob(null);

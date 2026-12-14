@@ -471,7 +471,7 @@ export class LiveExecutionWorker {
         const accId = trade.accountId?.toString();
         if (accId && flattenedAccountIds.has(accId)) continue;
         const account = accId ? accountMap.get(accId) : undefined;
-        const effSettings = AutoExecutionAuditService.resolveEffectiveSettings(user, account);
+        const effSettings = AutoExecutionAuditService.resolveEffectiveSettings(user, account, trade.symbol);
         const effArmed = Boolean(effSettings.defaultAutoExecute) && isServerWorkerEnabled;
         try {
           await this.evaluateTrade(user, trade, effArmed, account, effSettings);
@@ -645,7 +645,8 @@ export class LiveExecutionWorker {
     // Safety Guard: Under no circumstances should simulated demo ticks trigger broker exits, broker SL updates, or Telegram risk alerts!
     if (metric.provider === 'SIMULATED' && !isMt5) return;
 
-    const watcherSettings = effectiveSettingsArg || AutoExecutionAuditService.resolveEffectiveSettings(user, account);
+    const watcherSettings =
+      effectiveSettingsArg || AutoExecutionAuditService.resolveEffectiveSettings(user, account, trade.symbol);
     const rules = (trade.customLadderRules as any) || createLadderRulesFromSettings(watcherSettings, tradeId, metric.lotSize);
     const effectiveAutoExecute = autoExecuteArmed || Boolean(rules.autoExecuteEnabled);
     const confirmMode = watcherSettings.executionConfirmationMode || 'FULL_AUTO';

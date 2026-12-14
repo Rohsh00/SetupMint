@@ -221,27 +221,96 @@ export class AutoExecutionAuditService {
   }
 
   /**
-   * Resolves effective auto-execution settings for a given (user, account) pair
-   * by merging global defaults -> user.liveWatcherSettings -> account.autoExecutionProfile (if enabled).
+   * Normalizes a broker/exchange symbol into a clean uppercase key for matching
+   * (e.g. "MCX:CRUDEOILMINI" -> "CRUDEOILMINI", "XAUUSD.raw" -> "XAUUSD").
    */
-  static resolveEffectiveSettings(user: any, account?: any): ILiveWatcherSettings {
-    const base: ILiveWatcherSettings = {
+  static normalizeSymbolKey(raw?: string | null): string {
+    if (!raw) return '';
+    let s = String(raw).trim().toUpperCase();
+    // Strip exchange prefix like "NSE:" or "MCX:"
+    if (s.includes(':')) {
+      s = s.split(':').pop() || s;
+    }
+    // Strip broker suffix like ".RAW", ".PRO", ".I", "-EQ"
+    s = s.replace(/\.[A-Z0-9]+$/i, '').replace(/-(EQ|FUT|OPT)$/i, '');
+    return s.trim();
+  }
+
+  /**
+   * Finds a matching enabled symbol override from a symbolProfiles map.
+   * Checks exact normalized match first, then root prefix match for contract symbols
+   * (e.g., "CRUDEOILMINI26DECFUT" matches saved key "CRUDEOILMINI").
+   */
+  private static findMatchingSymbolProfile(
+    profiles: Record<string, any> | undefined | null,
+    symbol?: string | null
+  ): Record<string, any> | null {
+    if (!profiles || typeof profiles !== 'object' || !symbol) return null;
+    const norm = this.normalizeSymbolKey(symbol);
+    if (!norm) return null;
+
+    // 1. Exact key match (raw or normalized)
+    const direct = profiles[norm] || profiles[symbol.trim().toUpperCase()];
+    if (direct && direct.enabled === true) return direct;
+
+    // 2. Prefix / root match (longest matching key wins, e.g., CRUDEOILMINI before CRUDEOIL)
+    let bestMatch: Record<string, any> | null = null;
+    let bestLen = 0;
+    for (const [rawKey, prof] of Object.entries(profiles)) {
+      if (!prof || prof.enabled !== true) continue;
+      const key = this.normalizeSymbolKey(rawKey);
+      if (key.length < 3) continue;
+      if (norm === key || norm.startsWith(key)) {
+        if (key.length > bestLen) {
+          bestLen = key.length;
+          bestMatch = prof;
+        }
+      }
+    }
+    return bestMatch;
+  }
+
+  /**
+   * Resolves effective auto-execution settings for a given (user, account, symbol) tuple
+   * using 3-tier inheritance:
+   *   1. Global Default (user.liveWatcherSettings)
+   *   2. Per-Account Override (account.autoExecutionProfile, if enabled)
+   *   3. Per-Symbol Override (Global symbolProfiles[SYM], then Account symbolProfiles[SYM] — highest priority)
+   */
+  static resolveEffectiveSettings(user: any, account?: any, symbol?: string): ILiveWatcherSettings {
+    const merged: any = {
       ...DEFAULT_LIVE_WATCHER_SETTINGS,
       ...(user?.liveWatcherSettings || {}),
     };
 
-    const profile = account?.autoExecutionProfile;
-    if (!profile || profile.enabled !== true) {
-      return base;
+    const mergeNonEmpty = (src: Record<string, any> | null | undefined) => {
+      if (!src) return;
+      for (const [k, v] of Object.entries(src)) {
+        if (k === 'enabled' || k === 'symbol' || k === 'symbolProfiles') continue;
+        if (v !== undefined && v !== null) {
+          merged[k] = v;
+        }
+      }
+    };
+
+    // Tier 2: Per-Account Override
+    const accProfile = account?.autoExecutionProfile;
+    if (accProfile && accProfile.enabled === true) {
+      mergeNonEmpty(accProfile);
     }
 
-    const merged: any = { ...base };
-    for (const [k, v] of Object.entries(profile)) {
-      if (k === 'enabled') continue;
-      if (v !== undefined && v !== null) {
-        merged[k] = v;
-      }
+    // Tier 3a: Global Symbol Override
+    const globalSymProf = this.findMatchingSymbolProfile(user?.liveWatcherSettings?.symbolProfiles, symbol);
+    if (globalSymProf) {
+      mergeNonEmpty(globalSymProf);
     }
+
+    // Tier 3b: Account-Specific Symbol Override (highest priority)
+    const accSymProf = this.findMatchingSymbolProfile(accProfile?.symbolProfiles, symbol);
+    if (accSymProf) {
+      mergeNonEmpty(accSymProf);
+    }
+
     return merged as ILiveWatcherSettings;
   }
 

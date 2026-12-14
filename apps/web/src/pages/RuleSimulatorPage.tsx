@@ -112,6 +112,7 @@ export function RuleSimulatorPage() {
   const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM'>('OPTIMIZER');
   const [applyingOptimizerName, setApplyingOptimizerName] = useState<string | null>(null);
   const [accountOverride, setAccountOverride] = useState<IAccountAutoExecutionProfile | null>(null);
+  const [symbolProfiles, setSymbolProfiles] = useState<Record<string, any>>({});
   const [loadingLiveProfile, setLoadingLiveProfile] = useState(false);
   const [togglingArm, setTogglingArm] = useState(false);
 
@@ -119,20 +120,18 @@ export function RuleSimulatorPage() {
   const [job, setJob] = useState<IAutoExecutionSimulationJobStatus | null>(null);
   const [result, setResult] = useState<IAutoExecutionSimulationResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
-  const [applyingTarget, setApplyingTarget] = useState<'GLOBAL' | 'ACCOUNT' | null>(null);
+  const [applyingTarget, setApplyingTarget] = useState<'GLOBAL' | 'ACCOUNT' | 'SYMBOL' | null>(null);
   const pollRef = useRef<number | null>(null);
 
   const fetchAccountLiveProfile = useCallback(async (accId: string) => {
-    if (!accId || accId === 'ALL') {
-      setAccountOverride(null);
-      return;
-    }
     setLoadingLiveProfile(true);
     try {
-      const res = await api.autoExecution.getAccountProfile(accId);
-      setAccountOverride(res.profile || null);
-    } catch {
-      setAccountOverride(null);
+      const [accRes, symRes] = await Promise.all([
+        accId && accId !== 'ALL' ? api.autoExecution.getAccountProfile(accId).catch(() => null) : Promise.resolve(null),
+        api.autoExecution.listSymbolProfiles(accId !== 'ALL' ? accId : undefined).catch(() => null),
+      ]);
+      setAccountOverride(accRes?.profile || null);
+      setSymbolProfiles(symRes?.profiles || {});
     } finally {
       setLoadingLiveProfile(false);
     }
@@ -331,7 +330,7 @@ export function RuleSimulatorPage() {
     }
   };
 
-  const handleApplyRules = async (target: 'GLOBAL' | 'ACCOUNT') => {
+  const handleApplyRules = async (target: 'GLOBAL' | 'ACCOUNT' | 'SYMBOL') => {
     setApplyingTarget(target);
     const customRules: IAutoExecutionSimulationInput = {
       autoBreakevenEnabled: autoBe,
@@ -359,7 +358,20 @@ export function RuleSimulatorPage() {
     };
     const label = finalTargetEnabled && t1Ratio <= 0 ? `Custom Fixed 1:${finalTargetR} Target` : 'Custom Simulator Rules';
     try {
-      if (target === 'ACCOUNT' && accountId !== 'ALL') {
+      if (target === 'SYMBOL' && symbol !== 'ALL') {
+        const mapped = mapSimRulesToLivePayload(customRules, label, effectiveLiveRules.defaultAutoExecute);
+        await api.autoExecution.saveSymbolProfile(
+          symbol,
+          { symbol, enabled: true, ...mapped },
+          accountId !== 'ALL' ? accountId : undefined
+        );
+        await fetchAccountLiveProfile(accountId);
+        await queryClient.invalidateQueries({ queryKey: ['auto-exec-symbol-profiles'] });
+        if (accountId === 'ALL') await refreshUser();
+        toast.success(
+          `Applied custom rules specifically to ${symbol} (${accountId !== 'ALL' ? selectedAccObj?.name || 'selected account' : 'Global'})!`
+        );
+      } else if (target === 'ACCOUNT' && accountId !== 'ALL') {
         const mapped = mapSimRulesToLivePayload(customRules, label, accountOverride?.defaultAutoExecute);
         await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...mapped });
         await fetchAccountLiveProfile(accountId);
@@ -412,10 +424,29 @@ export function RuleSimulatorPage() {
     void handleRunSimulation(rules);
   };
 
-  const handleApplyOptimizedScenario = async (rules: IAutoExecutionSimulationInput, name: string) => {
-    setApplyingOptimizerName(name);
+  const handleApplyOptimizedScenario = async (
+    rules: IAutoExecutionSimulationInput,
+    name: string,
+    symbolOverride?: string
+  ) => {
+    const targetSym = symbolOverride || (symbol !== 'ALL' ? symbol : undefined);
+    const applyKey = symbolOverride ? `${symbolOverride}:${name}` : name;
+    setApplyingOptimizerName(applyKey);
     try {
-      if (accountId !== 'ALL') {
+      if (targetSym) {
+        const mapped = mapSimRulesToLivePayload(rules, name, effectiveLiveRules.defaultAutoExecute);
+        await api.autoExecution.saveSymbolProfile(
+          targetSym,
+          { symbol: targetSym, enabled: true, ...mapped },
+          accountId !== 'ALL' ? accountId : undefined
+        );
+        await fetchAccountLiveProfile(accountId);
+        await queryClient.invalidateQueries({ queryKey: ['auto-exec-symbol-profiles'] });
+        if (accountId === 'ALL') await refreshUser();
+        toast.success(
+          `Applied "${name}" directly to ${targetSym} (${accountId !== 'ALL' ? selectedAccObj?.name || 'selected account' : 'Global'})!`
+        );
+      } else if (accountId !== 'ALL') {
         const mapped = mapSimRulesToLivePayload(rules, name, accountOverride?.defaultAutoExecute);
         await api.autoExecution.saveAccountProfile(accountId, { enabled: true, ...mapped });
         await fetchAccountLiveProfile(accountId);
@@ -442,9 +473,14 @@ export function RuleSimulatorPage() {
   const globalLiveSettings = { ...DEFAULT_LIVE_WATCHER_SETTINGS, ...(user?.liveWatcherSettings || {}) };
   const selectedAccObj = accounts.find((a: any) => a.id === accountId);
   const usingAccountOverride = Boolean(accountId !== 'ALL' && accountOverride?.enabled);
-  const effectiveLiveRules: any = usingAccountOverride
+  const activeSymbolProfile = symbol !== 'ALL' ? symbolProfiles[symbol.toUpperCase()] : null;
+  const usingSymbolOverride = Boolean(activeSymbolProfile?.enabled);
+  const baseAccountOrGlobal: any = usingAccountOverride
     ? { ...globalLiveSettings, ...accountOverride }
     : globalLiveSettings;
+  const effectiveLiveRules: any = usingSymbolOverride
+    ? { ...baseAccountOrGlobal, ...activeSymbolProfile }
+    : baseAccountOrGlobal;
   const isLiveArmed = Boolean(effectiveLiveRules.defaultAutoExecute);
 
   const handleToggleArmLive = async () => {
@@ -516,6 +552,19 @@ export function RuleSimulatorPage() {
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           {result && (
             <>
+              {symbol !== 'ALL' && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="success"
+                  disabled={Boolean(applyingTarget)}
+                  startIcon={<CheckCircleRounded />}
+                  onClick={() => handleApplyRules('SYMBOL')}
+                  sx={{ textTransform: 'none', fontWeight: 900, borderRadius: 2 }}
+                >
+                  {applyingTarget === 'SYMBOL' ? 'Saving...' : `Apply to ${symbol} Live`}
+                </Button>
+              )}
               {accountId !== 'ALL' && (
                 <Button
                   size="small"
@@ -573,9 +622,13 @@ export function RuleSimulatorPage() {
                 <BoltRounded sx={{ fontSize: 19, color: isLiveArmed ? 'success.main' : 'warning.main' }} />
                 <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
                   Currently Applied Live Rules:{' '}
-                  {accountId !== 'ALL'
-                    ? `${selectedAccObj?.name || 'Selected Account'} ${usingAccountOverride ? '(Account Override ✓)' : '(Inheriting Global Rules)'}`
-                    : 'Global Live Settings'}
+                  {symbol !== 'ALL'
+                    ? `${symbol} on ${accountId !== 'ALL' ? selectedAccObj?.name || 'Selected Account' : 'Global'} ${
+                        usingSymbolOverride ? '(Symbol Override ✓)' : '(Inheriting Base Rules)'
+                      }`
+                    : accountId !== 'ALL'
+                      ? `${selectedAccObj?.name || 'Selected Account'} ${usingAccountOverride ? '(Account Override ✓)' : '(Inheriting Global Rules)'}`
+                      : 'Global Live Settings'}
                 </Typography>
                 <Chip
                   size="small"
@@ -630,7 +683,7 @@ export function RuleSimulatorPage() {
                 variant="outlined"
                 color="inherit"
                 component={RouterLink}
-                to={accountId !== 'ALL' ? `/settings?tab=execution&account=${accountId}` : '/settings?tab=execution'}
+                to={`/settings?tab=execution${accountId !== 'ALL' ? `&account=${accountId}` : ''}${symbol !== 'ALL' ? `&symbol=${encodeURIComponent(symbol)}` : ''}`}
                 startIcon={<SettingsRounded />}
                 sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 2 }}
               >

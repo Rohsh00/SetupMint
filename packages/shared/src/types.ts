@@ -2971,6 +2971,7 @@ export interface ILiveWatcherSettings {
   t3MultipleR: number; // e.g. 3.0
   appliedScenarioName?: string;
   appliedAt?: string;
+  symbolProfiles?: Record<string, ISymbolAutoExecutionProfile>;
   dynamicTrailingEnabled: boolean;
   dynamicTriggerR: number; // e.g. 1.5
   dynamicTrailType: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
@@ -3281,9 +3282,45 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
 };
 
 // Feature #4: Per-Account Auto-Execution Profile Overrides
+export interface ISymbolAutoExecutionProfile {
+  symbol: string; // Normalized uppercase symbol, e.g. 'XAUUSD', 'CRUDEOILMINI', 'NIFTY'
+  enabled: boolean;
+  defaultAutoExecute?: boolean;
+  defaultTargetMode?: 'T1_ONLY' | 'T1_FREE_RUNNER' | 'TWO_TARGETS_RUNNER' | 'CLASSIC_THREE';
+  t1MultipleR?: number;
+  t1ExitRatio?: number;
+  t1TrailingAction?: 'TRUE_BE_WITH_FEES' | 'NOMINAL_BE' | 'CUSTOM_POINTS' | 'NONE';
+  t1TrailPoints?: number;
+  beCushionTicks?: number;
+  t2Enabled?: boolean;
+  t2MultipleR?: number;
+  t2ExitRatio?: number;
+  t2TrailingAction?: 'TRAIL_T1' | 'CUSTOM_POINTS' | 'NONE';
+  t2TrailPoints?: number;
+  isFreeRunner?: boolean;
+  t3MultipleR?: number;
+  autoBreakevenEnabled?: boolean;
+  autoBreakevenTriggerR?: number;
+  dynamicTrailingEnabled?: boolean;
+  dynamicTriggerR?: number;
+  dynamicTrailType?: 'STEP_R' | 'HIGH_WATER_POINTS' | 'SWING_CANDLE';
+  dynamicStepR?: number;
+  dynamicTrailPoints?: number;
+  givebackAutoExitEnabled?: boolean;
+  givebackMinPeakR?: number;
+  givebackMaxPercent?: number;
+  stagnationAutoExitEnabled?: boolean;
+  stagnationMinutes?: number;
+  stagnationMaxMoveR?: number;
+  appliedScenarioName?: string;
+  appliedAt?: string;
+}
+
 export interface IAccountAutoExecutionProfile {
   enabled: boolean; // When true, overrides user global liveWatcherSettings for this account
   defaultAutoExecute?: boolean;
+  defaultTargetMode?: 'T1_ONLY' | 'T1_FREE_RUNNER' | 'TWO_TARGETS_RUNNER' | 'CLASSIC_THREE';
+  symbolProfiles?: Record<string, ISymbolAutoExecutionProfile>;
   t1MultipleR?: number;
   t1ExitRatio?: number;
   t1TrailingAction?: 'TRUE_BE_WITH_FEES' | 'NOMINAL_BE' | 'CUSTOM_POINTS' | 'NONE';

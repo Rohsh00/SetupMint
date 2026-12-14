@@ -1,7 +1,7 @@
 import { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
-import { TradingAccount } from '../db/models/index.js';
+import { TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from '../services/auto-execution-audit.service.js';
 import { AutoExecutionAiAdvisorService } from '../services/auto-execution-ai-advisor.service.js';
 import { SemiAutoApprovalService } from '../services/semi-auto-approval.service.js';
@@ -138,6 +138,25 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
           }
         }
 
+        // Preserve any existing per-symbol overrides on this account
+        const existingAcc = await TradingAccount.findOne({
+          _id: req.params.accountId,
+          userId: req.user!.id,
+        })
+          .select('autoExecutionProfile.symbolProfiles')
+          .lean();
+
+        if (!existingAcc) {
+          return reply.status(404).send({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Account not found.' },
+          });
+        }
+
+        if (existingAcc.autoExecutionProfile?.symbolProfiles) {
+          sanitized.symbolProfiles = existingAcc.autoExecutionProfile.symbolProfiles;
+        }
+
         const updated = await TradingAccount.findOneAndUpdate(
           { _id: req.params.accountId, userId: req.user!.id },
           { $set: { autoExecutionProfile: sanitized } },
@@ -164,6 +183,200 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
         });
       }
     );
+
+    // Per-Symbol Auto-Execution Profiles (Global OR Account-Specific)
+    authed.get('/symbol-profiles', async (req: any, reply) => {
+      const accountId = req.query?.accountId ? String(req.query.accountId) : '';
+      if (accountId && accountId !== 'ALL' && accountId !== 'GLOBAL') {
+        const account = await TradingAccount.findOne({
+          _id: accountId,
+          userId: req.user!.id,
+        })
+          .select('name baseCurrency autoExecutionProfile')
+          .lean();
+        if (!account) {
+          return reply.status(404).send({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Account not found.' },
+          });
+        }
+        return reply.send({
+          success: true,
+          data: {
+            scope: accountId,
+            profiles: account.autoExecutionProfile?.symbolProfiles || {},
+          },
+        });
+      }
+
+      const user = await User.findById(req.user!.id)
+        .select('liveWatcherSettings.symbolProfiles')
+        .lean();
+      return reply.send({
+        success: true,
+        data: {
+          scope: 'GLOBAL',
+          profiles: user?.liveWatcherSettings?.symbolProfiles || {},
+        },
+      });
+    });
+
+    authed.put('/symbol-profiles/:symbol', async (req: any, reply) => {
+      const rawSym = String(req.params.symbol || '');
+      const symKey = AutoExecutionAuditService.normalizeSymbolKey(rawSym);
+      if (!symKey) {
+        return reply.status(400).send({
+          success: false,
+          error: { code: 'INVALID_SYMBOL', message: 'Valid symbol is required.' },
+        });
+      }
+
+      const body = req.body || {};
+      const accountId = body.accountId ? String(body.accountId) : '';
+      const src = body.profile || body;
+
+      const allowedSymbolKeys = [
+        'enabled',
+        'defaultAutoExecute',
+        'defaultTargetMode',
+        't1MultipleR',
+        't1ExitRatio',
+        't1TrailingAction',
+        't1TrailPoints',
+        'beCushionTicks',
+        't2Enabled',
+        't2MultipleR',
+        't2ExitRatio',
+        't2TrailingAction',
+        't2TrailPoints',
+        'isFreeRunner',
+        't3MultipleR',
+        'autoBreakevenEnabled',
+        'autoBreakevenTriggerR',
+        'dynamicTrailingEnabled',
+        'dynamicTriggerR',
+        'dynamicTrailType',
+        'dynamicStepR',
+        'dynamicTrailPoints',
+        'givebackAutoExitEnabled',
+        'givebackMinPeakR',
+        'givebackMaxPercent',
+        'stagnationAutoExitEnabled',
+        'stagnationMinutes',
+        'stagnationMaxMoveR',
+        'appliedScenarioName',
+        'appliedAt',
+      ];
+
+      const sanitized: Record<string, any> = {
+        symbol: symKey,
+        enabled: src.enabled !== undefined ? Boolean(src.enabled) : true,
+      };
+      for (const k of allowedSymbolKeys) {
+        if (k === 'enabled') continue;
+        if (src[k] !== undefined && src[k] !== null && src[k] !== '') {
+          sanitized[k] = src[k];
+        }
+      }
+
+      if (accountId && accountId !== 'ALL' && accountId !== 'GLOBAL') {
+        const account = await TradingAccount.findOne({
+          _id: accountId,
+          userId: req.user!.id,
+        }).lean();
+        if (!account) {
+          return reply.status(404).send({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Account not found.' },
+          });
+        }
+        const existingProfiles = { ...(account.autoExecutionProfile?.symbolProfiles || {}) };
+        existingProfiles[symKey] = sanitized as any;
+
+        const updated = await TradingAccount.findOneAndUpdate(
+          { _id: accountId, userId: req.user!.id },
+          {
+            $set: {
+              'autoExecutionProfile.symbolProfiles': existingProfiles,
+            },
+          },
+          { new: true }
+        )
+          .select('autoExecutionProfile')
+          .lean();
+
+        return reply.send({
+          success: true,
+          data: {
+            scope: accountId,
+            symbol: symKey,
+            profile: sanitized,
+            profiles: updated?.autoExecutionProfile?.symbolProfiles || existingProfiles,
+          },
+        });
+      }
+
+      const user = await User.findById(req.user!.id)
+        .select('liveWatcherSettings.symbolProfiles')
+        .lean();
+      const existingProfiles = { ...((user?.liveWatcherSettings?.symbolProfiles as any) || {}) };
+      existingProfiles[symKey] = sanitized;
+
+      await User.findByIdAndUpdate(req.user!.id, {
+        $set: { 'liveWatcherSettings.symbolProfiles': existingProfiles },
+      });
+
+      return reply.send({
+        success: true,
+        data: {
+          scope: 'GLOBAL',
+          symbol: symKey,
+          profile: sanitized,
+          profiles: existingProfiles,
+        },
+      });
+    });
+
+    authed.delete('/symbol-profiles/:symbol', async (req: any, reply) => {
+      const symKey = AutoExecutionAuditService.normalizeSymbolKey(String(req.params.symbol || ''));
+      const accountId = req.query?.accountId ? String(req.query.accountId) : '';
+      if (!symKey) {
+        return reply.status(400).send({
+          success: false,
+          error: { code: 'INVALID_SYMBOL', message: 'Valid symbol is required.' },
+        });
+      }
+
+      if (accountId && accountId !== 'ALL' && accountId !== 'GLOBAL') {
+        const account = await TradingAccount.findOne({
+          _id: accountId,
+          userId: req.user!.id,
+        }).lean();
+        if (!account) {
+          return reply.status(404).send({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Account not found.' },
+          });
+        }
+        const existingProfiles = { ...(account.autoExecutionProfile?.symbolProfiles || {}) };
+        delete existingProfiles[symKey];
+        await TradingAccount.findOneAndUpdate(
+          { _id: accountId, userId: req.user!.id },
+          { $set: { 'autoExecutionProfile.symbolProfiles': existingProfiles } }
+        );
+        return reply.send({ success: true, data: { scope: accountId, symbol: symKey, profiles: existingProfiles } });
+      }
+
+      const user = await User.findById(req.user!.id)
+        .select('liveWatcherSettings.symbolProfiles')
+        .lean();
+      const existingProfiles = { ...((user?.liveWatcherSettings?.symbolProfiles as any) || {}) };
+      delete existingProfiles[symKey];
+      await User.findByIdAndUpdate(req.user!.id, {
+        $set: { 'liveWatcherSettings.symbolProfiles': existingProfiles },
+      });
+      return reply.send({ success: true, data: { scope: 'GLOBAL', symbol: symKey, profiles: existingProfiles } });
+    });
 
     // Feature #8: Paginated Execution Audit Log
     authed.get('/audit-logs', async (req: any, reply) => {

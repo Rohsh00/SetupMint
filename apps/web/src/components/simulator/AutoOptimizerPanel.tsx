@@ -45,7 +45,7 @@ interface Props {
   onlyCandles: boolean;
   onSelectSymbolFilter?: (symbol: string) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
-  onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
+  onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
   applyingName?: string | null;
 }
 
@@ -381,7 +381,7 @@ export function AutoOptimizerPanel({
         startDate={startDate}
         endDate={endDate}
         onOpenInBuilder={onInspectScenario}
-        onApplyLive={onApplyScenario}
+        onApplyLive={(rules, name) => onApplyScenario(rules, name, drilldownState.symbolOverride)}
         applyingName={applyingName}
       />
     </Box>

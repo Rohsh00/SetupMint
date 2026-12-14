@@ -1805,6 +1805,40 @@ export const api = {
         method: 'PUT',
         body: JSON.stringify(profile),
       }),
+    listSymbolProfiles: (accountId?: string) => {
+      const qs = accountId && accountId !== 'ALL' && accountId !== 'GLOBAL' ? `?accountId=${encodeURIComponent(accountId)}` : '';
+      return request<{
+        scope: string;
+        profiles: Record<string, import('@tradevault/shared').ISymbolAutoExecutionProfile>;
+      }>(`/auto-execution/symbol-profiles${qs}`);
+    },
+    saveSymbolProfile: (
+      symbol: string,
+      profile: Partial<import('@tradevault/shared').ISymbolAutoExecutionProfile>,
+      accountId?: string
+    ) =>
+      request<{
+        scope: string;
+        symbol: string;
+        profile: import('@tradevault/shared').ISymbolAutoExecutionProfile;
+        profiles: Record<string, import('@tradevault/shared').ISymbolAutoExecutionProfile>;
+      }>(`/auto-execution/symbol-profiles/${encodeURIComponent(symbol)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          accountId: accountId && accountId !== 'ALL' && accountId !== 'GLOBAL' ? accountId : undefined,
+          profile,
+        }),
+      }),
+    deleteSymbolProfile: (symbol: string, accountId?: string) => {
+      const qs = accountId && accountId !== 'ALL' && accountId !== 'GLOBAL' ? `?accountId=${encodeURIComponent(accountId)}` : '';
+      return request<{
+        scope: string;
+        symbol: string;
+        profiles: Record<string, import('@tradevault/shared').ISymbolAutoExecutionProfile>;
+      }>(`/auto-execution/symbol-profiles/${encodeURIComponent(symbol)}${qs}`, {
+        method: 'DELETE',
+      });
+    },
     listAuditLogs: (params: Record<string, any> = {}) => {
       const q = new URLSearchParams();
       Object.entries(params).forEach(([k, v]) => {

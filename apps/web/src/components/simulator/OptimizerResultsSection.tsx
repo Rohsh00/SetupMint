@@ -43,7 +43,7 @@ interface Props {
   onDrillDownScenario: (cand: IAutoExecutionOptimizerCandidate, symbolOverride?: string) => void;
   onSelectSymbolFilter?: (symbol: string) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
-  onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
+  onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
   applyingName?: string | null;
 }
 
@@ -532,29 +532,44 @@ export function OptimizerResultsSection({
                         </Typography>
                       )}
 
-                      <Box sx={{ display: 'flex', gap: 0.75, mt: 'auto', pt: 0.75 }}>
+                      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6, mt: 'auto', pt: 0.75 }}>
                         <Button
                           size="small"
                           fullWidth
-                          variant="outlined"
-                          color="secondary"
-                          onClick={() => onDrillDownScenario(best, symRow.symbol)}
-                          sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.35 }}
+                          variant="contained"
+                          color="success"
+                          disabled={applyingName === `${symRow.symbol}:${best.name}`}
+                          onClick={() => onApplyScenario(best.rules, best.name, symRow.symbol)}
+                          sx={{ textTransform: 'none', fontWeight: 900, fontSize: '0.72rem', py: 0.4 }}
                         >
-                          Drill Down {symRow.symbol}
+                          {applyingName === `${symRow.symbol}:${best.name}`
+                            ? `Saving ${symRow.symbol}...`
+                            : `Apply Live for ${symRow.symbol}`}
                         </Button>
-                        {onSelectSymbolFilter && (
+                        <Box sx={{ display: 'flex', gap: 0.75 }}>
                           <Button
                             size="small"
                             fullWidth
-                            variant="contained"
-                            color="info"
-                            onClick={() => onSelectSymbolFilter(symRow.symbol)}
+                            variant="outlined"
+                            color="secondary"
+                            onClick={() => onDrillDownScenario(best, symRow.symbol)}
                             sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.35 }}
                           >
-                            Focus Symbol
+                            Drill Down
                           </Button>
-                        )}
+                          {onSelectSymbolFilter && (
+                            <Button
+                              size="small"
+                              fullWidth
+                              variant="outlined"
+                              color="info"
+                              onClick={() => onSelectSymbolFilter(symRow.symbol)}
+                              sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.35 }}
+                            >
+                              Focus Symbol
+                            </Button>
+                          )}
+                        </Box>
                       </Box>
                     </Box>
                   </Grid>

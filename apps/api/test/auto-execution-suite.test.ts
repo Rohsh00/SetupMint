@@ -369,4 +369,53 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     expect(body.orderId).toBe('TV_ORD_999');
     expect(body.guardChecks.every((g: any) => g.passed)).toBe(true);
   });
+
+  it('5. Saves, resolves (3-tier Global -> Account -> Symbol), and deletes Symbol-Wise Auto-Execution Profiles', async () => {
+    // Save symbol-specific override for XAUUSD on the test account
+    const putRes = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/auto-execution/symbol-profiles/XAUUSD',
+      headers: { Authorization: `Bearer ${token}` },
+      payload: {
+        accountId,
+        profile: {
+          enabled: true,
+          t1MultipleR: 5.0,
+          t1ExitRatio: 1.0,
+          t2Enabled: false,
+          isFreeRunner: false,
+          appliedScenarioName: 'Fixed 1:5 Target',
+        },
+      },
+    });
+    expect(putRes.statusCode).toBe(200);
+    expect(putRes.json().data.symbol).toBe('XAUUSD');
+
+    // Verify GET returns the saved symbol profile
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/auto-execution/symbol-profiles?accountId=${accountId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().data.profiles?.XAUUSD?.t1MultipleR).toBe(5.0);
+
+    // Verify 3-tier resolution picks XAUUSD override (even for broker suffix XAUUSD.raw) while EURUSD falls back
+    const userDoc = await User.findById(userId).lean();
+    const accDoc = await TradingAccount.findById(accountId).lean();
+    const xauEff = AutoExecutionAuditService.resolveEffectiveSettings(userDoc, accDoc, 'XAUUSD.raw');
+    const eurEff = AutoExecutionAuditService.resolveEffectiveSettings(userDoc, accDoc, 'EURUSD');
+    expect(xauEff.t1MultipleR).toBe(5.0);
+    expect(xauEff.t1ExitRatio).toBe(1.0);
+    expect(eurEff.t1MultipleR).not.toBe(5.0);
+
+    // Delete symbol override cleanly
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/auto-execution/symbol-profiles/XAUUSD?accountId=${accountId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.json().data.profiles?.XAUUSD).toBeUndefined();
+  });
 });

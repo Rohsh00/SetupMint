@@ -68,7 +68,7 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [checkingDecay, setCheckingDecay] = useState(false);
   const [decayReport, setDecayReport] = useState<IEdgeDecayReport | null>(null);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const {
     data: shadowData,
@@ -115,7 +115,7 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
   }, [scorecards]);
 
   const toggleGroup = (key: string) => {
-    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handlePromote = async (sc: IShadowTestScorecard) => {
@@ -219,7 +219,7 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
               {groupedByInstrument.map((group) => {
-                const isCollapsed = Boolean(collapsedGroups[group.key]);
+                const isCollapsed = !expandedGroups[group.key];
                 const hasMultiple = group.items.length > 1;
                 const leader = group.items[0];
                 return (

@@ -585,7 +585,7 @@ export class OhlcVaultService {
     }
 
     const meta = await TradeCandleSnapshot.find(query)
-      .sort({ fetchedAt: -1 })
+      .sort({ _id: -1 })
       .limit(maxSnapshots)
       .select('_id')
       .lean();

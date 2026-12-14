@@ -411,4 +411,66 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
     expect(niftyOnly.tradesEvaluated).toBe(2);
     expect(niftyOnly.symbolFilter).toBe('NIFTY');
   });
+
+  it('computes per-scenario periodTelemetry, freshness badges, bestByPeriod (month/week/day), and exact sum reconciliation', () => {
+    const dates = [
+      '2026-10-15',
+      '2026-10-22',
+      '2026-11-05',
+      '2026-11-18',
+      '2026-12-03',
+      '2026-12-09',
+      '2026-12-11',
+      '2026-12-13',
+    ];
+    const trades: SimulationHistoricalTrade[] = dates.map((d, idx) => {
+      const t0 = Date.parse(`${d}T10:00:00Z`);
+      return {
+        id: `mp_${idx}`,
+        symbol: 'XAUUSD',
+        direction: 'LONG',
+        date: d,
+        currency: 'USD',
+        netPnL: -50,
+        realizedR: -0.5,
+        initialRiskAmount: 100,
+        entryPrice: 2600,
+        exitPrice: 2595,
+        initialStopLoss: 2590, // 1R = 10
+        tickSize: 0.1,
+        entryTimeMs: t0,
+        exitTimeMs: t0 + 15 * 60_000,
+        candles: [
+          { t: t0 / 1000, o: 2600, h: 2622, l: 2599, c: 2620 }, // +2.2R peak
+          { t: (t0 + 5 * 60_000) / 1000, o: 2620, h: 2620, l: 2594, c: 2595 }, // reversed to -0.5R
+        ],
+        candleResolution: '5',
+      };
+    });
+
+    const opt = optimizeAutoExecutionRules(trades, {
+      objective: 'RECENT_CONSISTENT',
+      includeHighRrScenarios: false,
+    });
+
+    const winner = opt.topScenarios[0];
+    expect(winner.periodTelemetry).toBeDefined();
+    expect(winner.periodTelemetry!.freshness).toBe('HOT_NOW');
+    expect(winner.periodTelemetry!.monthsEvaluated).toBe(3); // Oct, Nov, Dec
+    expect(winner.periodTelemetry!.monthsImproved).toBe(3);
+    expect(winner.periodTelemetry!.redDaysTurnedGreen).toBeGreaterThanOrEqual(6);
+    expect(winner.periodTelemetry!.recentWindows.some((w) => w.windowKey === '7D' && w.beatsActual)).toBe(true);
+
+    // Cross-scenario Best-By-Period matrix
+    expect(opt.bestByPeriod?.byMonth.length).toBe(3);
+    expect(opt.bestByPeriod?.byWeek.length).toBeGreaterThanOrEqual(5);
+    expect(opt.bestByPeriod?.byDay.length).toBe(8);
+
+    // Zero-drift exact reconciliation: Sum(byMonth) === Overall Total
+    const sumMonthActual = opt.bestByPeriod!.byMonth.reduce(
+      (s, m) => s + (m.actualByCurrency[0]?.actualNetPnL ?? 0),
+      0
+    );
+    expect(sumMonthActual).toBeCloseTo(-400, 2);
+  });
 });

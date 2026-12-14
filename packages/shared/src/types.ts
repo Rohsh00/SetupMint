@@ -3574,6 +3574,67 @@ export interface IAutoExecutionConsistencyMetrics {
   summaryReason: string;
 }
 
+export type EdgeFreshnessBadge =
+  | 'HOT_NOW'
+  | 'STEADY'
+  | 'COOLING'
+  | 'RECENT_SURGE'
+  | 'LOW_SAMPLE';
+
+export interface IAutoExecutionPeriodWindow {
+  windowKey: '7D' | '14D' | '30D' | '90D' | 'ALL';
+  label: string;
+  tradesCount: number;
+  actualTotalR: number;
+  simulatedTotalR: number;
+  deltaR: number;
+  actualWinRate: number;
+  simulatedWinRate: number;
+  beatsActual: boolean;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+}
+
+export interface IAutoExecutionPeriodTelemetry {
+  freshness: EdgeFreshnessBadge;
+  freshnessLabel: string;
+  freshnessReason: string;
+  anchorDate?: string; // Latest trade date (YYYY-MM-DD) used for rolling windows
+  recentWindows: IAutoExecutionPeriodWindow[];
+  daysEvaluated: number;
+  daysImproved: number;
+  daysImprovedPercent: number;
+  weeksEvaluated: number;
+  weeksImproved: number;
+  weeksImprovedPercent: number;
+  monthsEvaluated: number;
+  monthsImproved: number;
+  monthsImprovedPercent: number;
+  redDaysTurnedGreen: number;
+  byWeek: IAutoExecutionDrilldownBucket[];
+  byMonth: IAutoExecutionDrilldownBucket[];
+}
+
+export interface IAutoExecutionPeriodBestRow {
+  periodKey: string; // '2026-12' | '2026-W50' | '2026-12-12'
+  periodLabel: string; // 'Dec 2026' | '2026-W50' | '12 Dec'
+  granularity: 'MONTH' | 'WEEK' | 'DAY';
+  tradesCount: number;
+  isSingleCurrency: boolean;
+  primaryCurrency?: string;
+  actualTotalR: number;
+  actualByCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  bestScenarioId: string;
+  bestScenarioName: string;
+  bestRuleSummary: string;
+  bestSimulatedR: number;
+  bestDeltaR: number;
+  bestByCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  overallBestSimulatedR: number;
+  overallBestDeltaR: number;
+  overallBestByCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  overallMatchesBest: boolean;
+}
+
 export interface IAutoExecutionSimulationResult {
   tradesEvaluated: number;
   candleReplayedCount: number;
@@ -3597,6 +3658,7 @@ export interface IAutoExecutionSimulationResult {
   simulatedMaxDrawdownR: number;
   totalFrictionR: number;
   consistency: IAutoExecutionConsistencyMetrics;
+  periodTelemetry?: IAutoExecutionPeriodTelemetry;
   byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
   bySymbol: IAutoExecutionDrilldownBucket[];
   byDirection: IAutoExecutionDrilldownBucket[];
@@ -3629,7 +3691,12 @@ export interface IAutoExecutionSimulationJobStatus {
   error?: string;
 }
 
-export type OptimizationObjective = 'CONSISTENT_PROFIT' | 'BEST_EDGE' | 'MAX_PROFIT' | 'PROP_SAFE';
+export type OptimizationObjective =
+  | 'CONSISTENT_PROFIT'
+  | 'RECENT_CONSISTENT'
+  | 'BEST_EDGE'
+  | 'MAX_PROFIT'
+  | 'PROP_SAFE';
 
 export type OptimizerScenarioCategory =
   | 'BASELINE'
@@ -3696,6 +3763,7 @@ export interface IAutoExecutionOptimizerCandidate {
   outOfSampleSimR?: number;
   beatsActual: boolean;
   consistency: IAutoExecutionConsistencyMetrics;
+  periodTelemetry?: IAutoExecutionPeriodTelemetry;
 }
 
 export interface IAutoExecutionRrTierSummary {
@@ -3756,6 +3824,11 @@ export interface IAutoExecutionOptimizerResult {
   categoryBest: IAutoExecutionCategoryBest[];
   rrTierMatrix: IAutoExecutionRrTierSummary[];
   bySymbolBest: IAutoExecutionSymbolBest[];
+  bestByPeriod?: {
+    byMonth: IAutoExecutionPeriodBestRow[];
+    byWeek: IAutoExecutionPeriodBestRow[];
+    byDay: IAutoExecutionPeriodBestRow[];
+  };
   topScenarios: IAutoExecutionOptimizerCandidate[];
   allScenarios: IAutoExecutionOptimizerCandidate[];
   warnings: string[];

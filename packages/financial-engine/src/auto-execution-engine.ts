@@ -1,9 +1,12 @@
 import Decimal from './decimal.js';
 import type {
   ConsistencyBadge,
+  EdgeFreshnessBadge,
   IAutoExecutionConsistencyMetrics,
   IAutoExecutionDrilldownBucket,
   IAutoExecutionEquityPoint,
+  IAutoExecutionPeriodTelemetry,
+  IAutoExecutionPeriodWindow,
   IAutoExecutionSimulationCurrencyBreakdown,
   IAutoExecutionSimulationInput,
   IAutoExecutionSimulationResult,
@@ -1758,9 +1761,213 @@ export function simulateAutoExecutionRules(
     return buckets;
   };
 
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMonthLabel(ym: string): string {
+  const m = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return ym;
+  const idx = Number(m[2]) - 1;
+  return `${MONTH_SHORT_NAMES[idx] || m[2]} ${m[1]}`;
+}
+
+function computePeriodTelemetry(params: {
+  rows: IAutoExecutionSimulationTradeRow[];
+  byDate: IAutoExecutionDrilldownBucket[];
+  byWeek: IAutoExecutionDrilldownBucket[];
+  byMonth: IAutoExecutionDrilldownBucket[];
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+}): IAutoExecutionPeriodTelemetry {
+  const { rows, byDate, byWeek, byMonth, byCurrency } = params;
+  const isSingle = byCurrency.length === 1;
+
+  let anchorDate: string | undefined;
+  let anchorMs = 0;
+  for (const r of rows) {
+    if (r.date && r.date.length >= 10) {
+      const ms = Date.parse(`${r.date.slice(0, 10)}T00:00:00Z`);
+      if (Number.isFinite(ms) && ms > anchorMs) {
+        anchorMs = ms;
+        anchorDate = r.date.slice(0, 10);
+      }
+    }
+  }
+
+  const buildWindow = (
+    windowKey: '7D' | '14D' | '30D' | '90D' | 'ALL',
+    label: string,
+    maxDays?: number
+  ): IAutoExecutionPeriodWindow => {
+    const cutoffMs = maxDays !== undefined && anchorMs > 0 ? anchorMs - (maxDays - 1) * 86400_000 : 0;
+    const subset =
+      maxDays === undefined || anchorMs === 0
+        ? rows
+        : rows.filter((r) => {
+            if (!r.date || r.date.length < 10) return false;
+            const ms = Date.parse(`${r.date.slice(0, 10)}T00:00:00Z`);
+            return Number.isFinite(ms) && ms >= cutoffMs;
+          });
+
+    let actR = new Decimal(0);
+    let simR = new Decimal(0);
+    let actW = 0;
+    let simW = 0;
+    const cMap = new Map<
+      string,
+      { count: number; cCount: number; actP: Decimal; simP: Decimal; actR: Decimal; simR: Decimal }
+    >();
+
+    for (const r of subset) {
+      actR = actR.plus(r.actualR);
+      simR = simR.plus(r.simulatedR);
+      if (r.actualR > 0) actW++;
+      if (r.simulatedR > 0) simW++;
+      const cur = r.currency || 'USD';
+      const b = cMap.get(cur) || {
+        count: 0,
+        cCount: 0,
+        actP: new Decimal(0),
+        simP: new Decimal(0),
+        actR: new Decimal(0),
+        simR: new Decimal(0),
+      };
+      b.count++;
+      if (r.replayMethod === 'CANDLE_REPLAY') b.cCount++;
+      b.actP = b.actP.plus(r.actualPnL);
+      b.simP = b.simP.plus(r.simulatedPnL);
+      b.actR = b.actR.plus(r.actualR);
+      b.simR = b.simR.plus(r.simulatedR);
+      cMap.set(cur, b);
+    }
+
+    const currList: IAutoExecutionSimulationCurrencyBreakdown[] = Array.from(cMap.entries()).map(
+      ([currency, b]) => ({
+        currency,
+        tradesCount: b.count,
+        candleReplayedCount: b.cCount,
+        actualNetPnL: Number(b.actP.toFixed(2)),
+        simulatedNetPnL: Number(b.simP.toFixed(2)),
+        deltaPnL: Number(b.simP.minus(b.actP).toFixed(2)),
+        actualTotalR: Number(b.actR.toFixed(2)),
+        simulatedTotalR: Number(b.simR.toFixed(2)),
+        deltaR: Number(b.simR.minus(b.actR).toFixed(2)),
+      })
+    );
+
+    const deltaR = Number(simR.minus(actR).toFixed(2));
+    const beatsActual = currList.length === 1 ? currList[0].deltaPnL > 0.01 : deltaR > 0.01;
+
+    return {
+      windowKey,
+      label,
+      tradesCount: subset.length,
+      actualTotalR: Number(actR.toFixed(2)),
+      simulatedTotalR: Number(simR.toFixed(2)),
+      deltaR,
+      actualWinRate: subset.length > 0 ? Number(((actW / subset.length) * 100).toFixed(1)) : 0,
+      simulatedWinRate: subset.length > 0 ? Number(((simW / subset.length) * 100).toFixed(1)) : 0,
+      beatsActual,
+      byCurrency: currList,
+    };
+  };
+
+  const recentWindows: IAutoExecutionPeriodWindow[] = [
+    buildWindow('7D', 'Last 7D', 7),
+    buildWindow('14D', 'Last 14D', 14),
+    buildWindow('30D', 'Last 30D', 30),
+    buildWindow('90D', 'Last 90D', 90),
+    buildWindow('ALL', 'All Time'),
+  ];
+
+  const bucketImproved = (b: IAutoExecutionDrilldownBucket): boolean =>
+    isSingle && b.byCurrency.length === 1 ? b.byCurrency[0].deltaPnL > 0.01 : b.deltaR > 0.01;
+
+  const daysEvaluated = byDate.length;
+  const daysImproved = byDate.filter(bucketImproved).length;
+  const daysImprovedPercent = daysEvaluated > 0 ? Number(((daysImproved / daysEvaluated) * 100).toFixed(1)) : 0;
+
+  const weeksEvaluated = byWeek.length;
+  const weeksImproved = byWeek.filter(bucketImproved).length;
+  const weeksImprovedPercent = weeksEvaluated > 0 ? Number(((weeksImproved / weeksEvaluated) * 100).toFixed(1)) : 0;
+
+  const monthsEvaluated = byMonth.length;
+  const monthsImproved = byMonth.filter(bucketImproved).length;
+  const monthsImprovedPercent = monthsEvaluated > 0 ? Number(((monthsImproved / monthsEvaluated) * 100).toFixed(1)) : 0;
+
+  const redDaysTurnedGreen = byDate.filter((d) => {
+    if (isSingle && d.byCurrency.length === 1) {
+      return d.byCurrency[0].actualNetPnL < -0.01 && d.byCurrency[0].simulatedNetPnL > 0.01;
+    }
+    return d.actualTotalR < -0.01 && d.simulatedTotalR > 0.01;
+  }).length;
+
+  const w7 = recentWindows[0];
+  const w14 = recentWindows[1];
+  const wAll = recentWindows[4];
+  const recentWin = w7.tradesCount >= 3 ? w7 : w14;
+  const recentDelta = isSingle && recentWin.byCurrency.length === 1 ? recentWin.byCurrency[0].deltaPnL : recentWin.deltaR;
+  const recentSim = isSingle && recentWin.byCurrency.length === 1 ? recentWin.byCurrency[0].simulatedNetPnL : recentWin.simulatedTotalR;
+  const allDelta = isSingle && wAll.byCurrency.length === 1 ? wAll.byCurrency[0].deltaPnL : wAll.deltaR;
+
+  let freshness: EdgeFreshnessBadge = 'STEADY';
+  let freshnessLabel = 'Steady Across Periods';
+  let freshnessReason = `Improved ${weeksImproved}/${weeksEvaluated} weeks & ${monthsImproved}/${monthsEvaluated} months.`;
+
+  if (rows.length < 5) {
+    freshness = 'LOW_SAMPLE';
+    freshnessLabel = 'Low Sample';
+    freshnessReason = `Only ${rows.length} trade(s) in scope — expand date range to confirm freshness.`;
+  } else if (recentDelta > 0.01 && recentSim > 0 && allDelta > 0.01 && weeksImprovedPercent >= 50) {
+    freshness = 'HOT_NOW';
+    freshnessLabel = 'Hot Right Now';
+    freshnessReason = `Active edge in ${recentWin.label} (${recentWin.tradesCount} trades) + won ${weeksImproved}/${weeksEvaluated} weeks.`;
+  } else if (allDelta > 0.01 && recentDelta < -0.01) {
+    freshness = 'COOLING';
+    freshnessLabel = 'Cooling Recently';
+    freshnessReason = `Strong overall, but lagged actual in ${recentWin.label} (${recentWin.tradesCount} trades) — verify current regime.`;
+  } else if (recentDelta > 0.01 && allDelta <= 0.01) {
+    freshness = 'RECENT_SURGE';
+    freshnessLabel = 'Recent Surge Only';
+    freshnessReason = `Beating actual in ${recentWin.label}, but lagged in earlier months.`;
+  } else if (weeksImprovedPercent >= 55 || monthsImprovedPercent >= 60) {
+    freshness = 'STEADY';
+    freshnessLabel = 'Steady Across Periods';
+    freshnessReason = `Consistent across ${weeksImproved}/${weeksEvaluated} weeks & ${monthsImproved}/${monthsEvaluated} months.`;
+  } else {
+    freshness = 'COOLING';
+    freshnessLabel = 'Mixed Across Periods';
+    freshnessReason = `Improved ${weeksImproved}/${weeksEvaluated} weeks (${weeksImprovedPercent}%).`;
+  }
+
+  return {
+    freshness,
+    freshnessLabel,
+    freshnessReason,
+    anchorDate,
+    recentWindows,
+    daysEvaluated,
+    daysImproved,
+    daysImprovedPercent,
+    weeksEvaluated,
+    weeksImproved,
+    weeksImprovedPercent,
+    monthsEvaluated,
+    monthsImproved,
+    monthsImprovedPercent,
+    redDaysTurnedGreen,
+    byWeek,
+    byMonth,
+  };
+}
+
   const bySymbol = buildDrilldown((r) => r.symbol || 'UNKNOWN', (k) => k, 'DELTA');
   const byDirection = buildDrilldown((r) => r.direction || 'LONG', (k) => k, 'DELTA');
   const byDate = buildDrilldown((r) => r.date || 'Unknown', (k) => k, 'DATE_DESC');
+  const byWeek = buildDrilldown((r) => getIsoWeekKey(r.date || ''), (k) => k, 'DATE_DESC');
+  const byMonth = buildDrilldown(
+    (r) => (r.date && r.date.length >= 7 ? r.date.slice(0, 7) : 'Unknown'),
+    (k) => formatMonthLabel(k),
+    'DATE_DESC'
+  );
 
   const consistency = computeConsistencyMetrics({
     rows,
@@ -1771,6 +1978,14 @@ export function simulateAutoExecutionRules(
     tradesHurt,
     totalActualR,
     totalSimR,
+  });
+
+  const periodTelemetry = computePeriodTelemetry({
+    rows,
+    byDate,
+    byWeek,
+    byMonth,
+    byCurrency,
   });
 
   rows.sort((a, b) => Math.abs(b.deltaR) - Math.abs(a.deltaR));
@@ -1802,6 +2017,7 @@ export function simulateAutoExecutionRules(
     simulatedMaxDrawdownR: Number(simMaxDdR.toFixed(2)),
     totalFrictionR: Number(totalFrictionR.toFixed(2)),
     consistency,
+    periodTelemetry,
     byCurrency,
     bySymbol,
     byDirection,

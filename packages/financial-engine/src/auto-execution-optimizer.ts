@@ -1,9 +1,12 @@
 import type {
   IAutoExecutionCategoryBest,
   IAutoExecutionConsistencyMetrics,
+  IAutoExecutionDrilldownBucket,
   IAutoExecutionOptimizerCandidate,
   IAutoExecutionOptimizerInput,
   IAutoExecutionOptimizerResult,
+  IAutoExecutionPeriodBestRow,
+  IAutoExecutionPeriodTelemetry,
   IAutoExecutionRrTierSummary,
   IAutoExecutionSimulationInput,
   IAutoExecutionSymbolBest,
@@ -704,6 +707,7 @@ function computeCandidateScores(
     actualPrimaryPnL?: number;
     deltaPrimaryPnL?: number;
     consistency?: IAutoExecutionConsistencyMetrics;
+    periodTelemetry?: IAutoExecutionPeriodTelemetry;
   },
   objective: OptimizationObjective,
   avgRiskUnitMoney?: number
@@ -759,11 +763,22 @@ function computeCandidateScores(
     objectiveScore = hasMoney
       ? c.simulatedPrimaryPnL! * 100 + c.deltaPrimaryPnL! * 25 + c.simulatedTotalR * 5 - c.simulatedMaxDrawdownR * 2
       : c.simulatedTotalR * 100 + c.deltaR * 20 - c.simulatedMaxDrawdownR * 2;
-  } else if (objective === 'CONSISTENT_PROFIT') {
+  } else if (objective === 'CONSISTENT_PROFIT' || objective === 'RECENT_CONSISTENT') {
     // Overall best real profit that works CONSISTENTLY across many trades, days, and weeks (heavily penalizes 1-trade spikes!)
     const breadth = (c.tradesImproved ?? 0) - (c.tradesHurt ?? 0);
     const spikePenalty = isSpike ? 600 : 0;
     const consBonus = cons?.badge === 'CONSISTENT_EDGE' ? 220 : 0;
+    let recencyBoost = 0;
+    if (objective === 'RECENT_CONSISTENT' && c.periodTelemetry) {
+      const pt = c.periodTelemetry;
+      const w14 = pt.recentWindows.find((w) => w.windowKey === '14D');
+      const w30 = pt.recentWindows.find((w) => w.windowKey === '30D');
+      const d14 = w14 ? (hasMoney && w14.byCurrency.length === 1 ? w14.byCurrency[0].deltaPnL / (avgRiskUnitMoney || 1) : w14.deltaR) : 0;
+      const d30 = w30 ? (hasMoney && w30.byCurrency.length === 1 ? w30.byCurrency[0].deltaPnL / (avgRiskUnitMoney || 1) : w30.deltaR) : 0;
+      const freshnessBonus =
+        pt.freshness === 'HOT_NOW' ? 320 : pt.freshness === 'STEADY' ? 140 : pt.freshness === 'COOLING' ? -180 : 0;
+      recencyBoost = d14 * 45 + d30 * 30 + pt.monthsImprovedPercent * 1.4 + freshnessBonus;
+    }
     objectiveScore =
       (normSimMoneyR * 35 +
         normDeltaMoneyR * 30 +
@@ -778,7 +793,8 @@ function computeCandidateScores(
         calmar * 15 -
         c.simulatedMaxDrawdownR * 8) *
         robustnessMult +
-      consBonus -
+      consBonus +
+      recencyBoost -
       spikePenalty -
       moneyLossPenalty;
   } else if (objective === 'PROP_SAFE') {
@@ -851,6 +867,9 @@ function evaluateSingleScenario(
   avgRiskUnitMoney?: number
 ): {
   candidate: IAutoExecutionOptimizerCandidate;
+  byDate: IAutoExecutionDrilldownBucket[];
+  byWeek: IAutoExecutionDrilldownBucket[];
+  byMonth: IAutoExecutionDrilldownBucket[];
   tradesEvaluated: number;
   skippedNoRiskCount: number;
   candleReplayedCount: number;
@@ -918,6 +937,7 @@ function evaluateSingleScenario(
       actualPrimaryPnL: singleCurr?.actualNetPnL,
       deltaPrimaryPnL: singleCurr?.deltaPnL,
       consistency: sim.consistency,
+      periodTelemetry: sim.periodTelemetry,
     },
     objective,
     avgRiskUnitMoney
@@ -964,10 +984,20 @@ function evaluateSingleScenario(
     outOfSampleSimR,
     beatsActual,
     consistency: sim.consistency,
+    periodTelemetry: sim.periodTelemetry
+      ? {
+          ...sim.periodTelemetry,
+          byWeek: [],
+          byMonth: [],
+        }
+      : undefined,
   };
 
   return {
     candidate,
+    byDate: sim.byDate,
+    byWeek: sim.periodTelemetry?.byWeek || [],
+    byMonth: sim.periodTelemetry?.byMonth || [],
     tradesEvaluated: sim.tradesEvaluated,
     skippedNoRiskCount: sim.skippedNoRiskCount,
     candleReplayedCount: sim.candleReplayedCount,
@@ -1065,6 +1095,97 @@ function computePerSymbolBestMatrix(
   return results;
 }
 
+interface ScenarioPeriodBuckets {
+  candidate: IAutoExecutionOptimizerCandidate;
+  byDate: IAutoExecutionDrilldownBucket[];
+  byWeek: IAutoExecutionDrilldownBucket[];
+  byMonth: IAutoExecutionDrilldownBucket[];
+}
+
+function computeBestByPeriodMatrix(
+  entries: ScenarioPeriodBuckets[],
+  overallWinner: IAutoExecutionOptimizerCandidate,
+  isSingleCurrency: boolean,
+  primaryCurrency?: string
+): {
+  byMonth: IAutoExecutionPeriodBestRow[];
+  byWeek: IAutoExecutionPeriodBestRow[];
+  byDay: IAutoExecutionPeriodBestRow[];
+} {
+  const nonBase = entries.filter((e) => e.candidate.category !== 'BASELINE');
+  const overallEntry = entries.find((e) => e.candidate.id === overallWinner.id) || nonBase[0] || entries[0];
+  if (!overallEntry || nonBase.length === 0) {
+    return { byMonth: [], byWeek: [], byDay: [] };
+  }
+
+  const buildForGranularity = (
+    granularity: 'MONTH' | 'WEEK' | 'DAY',
+    getter: (e: ScenarioPeriodBuckets) => IAutoExecutionDrilldownBucket[],
+    maxRows: number
+  ): IAutoExecutionPeriodBestRow[] => {
+    const baseBuckets = getter(overallEntry).slice(0, maxRows);
+    const overallMap = new Map(baseBuckets.map((b) => [b.key, b]));
+
+    const bucketMapsByCand = nonBase.map((e) => ({
+      candidate: e.candidate,
+      map: new Map(getter(e).map((b) => [b.key, b])),
+    }));
+
+    const rows: IAutoExecutionPeriodBestRow[] = [];
+    for (const ov of baseBuckets) {
+      let bestCand = overallEntry.candidate;
+      let bestBucket = ov;
+      let bestMetric =
+        isSingleCurrency && ov.byCurrency.length === 1
+          ? ov.byCurrency[0].simulatedNetPnL
+          : ov.simulatedTotalR;
+
+      for (const item of bucketMapsByCand) {
+        const b = item.map.get(ov.key);
+        if (!b) continue;
+        const m =
+          isSingleCurrency && b.byCurrency.length === 1
+            ? b.byCurrency[0].simulatedNetPnL
+            : b.simulatedTotalR;
+        if (m > bestMetric) {
+          bestMetric = m;
+          bestCand = item.candidate;
+          bestBucket = b;
+        }
+      }
+
+      const ovNow = overallMap.get(ov.key) || ov;
+      rows.push({
+        periodKey: ov.key,
+        periodLabel: ov.label,
+        granularity,
+        tradesCount: ov.tradesCount,
+        isSingleCurrency,
+        primaryCurrency,
+        actualTotalR: ov.actualTotalR,
+        actualByCurrency: ov.byCurrency,
+        bestScenarioId: bestCand.id,
+        bestScenarioName: bestCand.name,
+        bestRuleSummary: bestCand.ruleSummary,
+        bestSimulatedR: bestBucket.simulatedTotalR,
+        bestDeltaR: bestBucket.deltaR,
+        bestByCurrency: bestBucket.byCurrency,
+        overallBestSimulatedR: ovNow.simulatedTotalR,
+        overallBestDeltaR: ovNow.deltaR,
+        overallBestByCurrency: ovNow.byCurrency,
+        overallMatchesBest: bestCand.id === overallWinner.id,
+      });
+    }
+    return rows;
+  };
+
+  return {
+    byMonth: buildForGranularity('MONTH', (e) => e.byMonth, 12),
+    byWeek: buildForGranularity('WEEK', (e) => e.byWeek, 16),
+    byDay: buildForGranularity('DAY', (e) => e.byDate, 20),
+  };
+}
+
 function finalizeOptimizerResult(
   catalog: OptimizerScenarioDefinition[],
   candidates: IAutoExecutionOptimizerCandidate[],
@@ -1080,6 +1201,7 @@ function finalizeOptimizerResult(
     allowPostExitCandles: boolean;
     avgRiskUnitMoney?: number;
     bySymbolBest?: IAutoExecutionSymbolBest[];
+    periodEntries?: ScenarioPeriodBuckets[];
   }
 ): IAutoExecutionOptimizerResult {
   const actualBaseline = candidates.find((c) => c.category === 'BASELINE') || candidates[0];
@@ -1271,8 +1393,28 @@ function finalizeOptimizerResult(
     categoryBest,
     rrTierMatrix,
     bySymbolBest: finalBySymbolBest,
+    bestByPeriod: meta.periodEntries
+      ? computeBestByPeriodMatrix(
+          meta.periodEntries,
+          ranked[0] || bestConsistentScenario,
+          isSingleCurrency,
+          primaryCurrency
+        )
+      : undefined,
     topScenarios: ranked.slice(0, 30),
-    allScenarios: ranked,
+    allScenarios: ranked.map((c) =>
+      c.periodTelemetry
+        ? {
+            ...c,
+            periodTelemetry: {
+              ...c.periodTelemetry,
+              recentWindows: [],
+              byWeek: [],
+              byMonth: [],
+            },
+          }
+        : c
+    ),
     warnings,
   };
 }
@@ -1305,6 +1447,7 @@ export function optimizeAutoExecutionRules(
 
   const catalog = buildOptimizerScenarioCatalog(input);
   const candidates: IAutoExecutionOptimizerCandidate[] = [];
+  const periodEntries: ScenarioPeriodBuckets[] = [];
   let tradesEvaluated = 0;
   let skippedNoRiskCount = 0;
   let candleReplayedCount = 0;
@@ -1338,6 +1481,12 @@ export function optimizeAutoExecutionRules(
       totalCandlesScanned = evalRes.totalCandlesScanned;
     }
     candidates.push(evalRes.candidate);
+    periodEntries.push({
+      candidate: evalRes.candidate,
+      byDate: evalRes.byDate,
+      byWeek: evalRes.byWeek,
+      byMonth: evalRes.byMonth,
+    });
 
     const trackMetric =
       typeof evalRes.candidate.simulatedPrimaryPnL === 'number'
@@ -1379,6 +1528,7 @@ export function optimizeAutoExecutionRules(
     allowPostExitCandles,
     avgRiskUnitMoney,
     bySymbolBest,
+    periodEntries,
   });
 }
 
@@ -1411,6 +1561,7 @@ export async function optimizeAutoExecutionRulesAsync(
 
   const catalog = buildOptimizerScenarioCatalog(input);
   const candidates: IAutoExecutionOptimizerCandidate[] = [];
+  const periodEntries: ScenarioPeriodBuckets[] = [];
   let tradesEvaluated = 0;
   let skippedNoRiskCount = 0;
   let candleReplayedCount = 0;
@@ -1444,6 +1595,12 @@ export async function optimizeAutoExecutionRulesAsync(
       totalCandlesScanned = evalRes.totalCandlesScanned;
     }
     candidates.push(evalRes.candidate);
+    periodEntries.push({
+      candidate: evalRes.candidate,
+      byDate: evalRes.byDate,
+      byWeek: evalRes.byWeek,
+      byMonth: evalRes.byMonth,
+    });
 
     const trackMetric =
       typeof evalRes.candidate.simulatedPrimaryPnL === 'number'
@@ -1489,5 +1646,6 @@ export async function optimizeAutoExecutionRulesAsync(
     allowPostExitCandles,
     avgRiskUnitMoney,
     bySymbolBest,
+    periodEntries,
   });
 }

@@ -24,6 +24,7 @@ import type {
 } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
 import { SimulatorResultsView } from './SimulatorResultsView.js';
+import { ScenarioPeriodBreakdownView } from './PeriodRegimePanel.js';
 
 interface Props {
   open: boolean;
@@ -211,7 +212,12 @@ export function ScenarioDrilldownDialog({
 
         {error && <Alert severity="error">{error}</Alert>}
 
-        {simResult && <SimulatorResultsView result={simResult} />}
+        {simResult && (
+          <>
+            <ScenarioPeriodBreakdownView telemetry={simResult.periodTelemetry} byDate={simResult.byDate} />
+            <SimulatorResultsView result={simResult} />
+          </>
+        )}
       </DialogContent>
 
       <Divider />

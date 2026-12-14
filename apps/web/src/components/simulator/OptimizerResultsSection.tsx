@@ -37,6 +37,7 @@ import type {
   IAutoExecutionSimulationInput,
   WalkForwardRobustness,
 } from '@tradevault/shared';
+import { BestByPeriodCard, FreshnessChip } from './PeriodRegimePanel.js';
 
 interface Props {
   result: IAutoExecutionOptimizerResult;
@@ -580,6 +581,9 @@ export function OptimizerResultsSection({
         </Card>
       )}
 
+      {/* Cross-Scenario Best Scenario By Period (Month / Week / Day Regime Map) */}
+      <BestByPeriodCard bestByPeriod={result.bestByPeriod} overallBestName={primaryWinner.name} />
+
       {/* Complete RR Tier Profit Matrix (1:1 through 1:5, 1:7, 1:10) */}
       {result.rrTierMatrix.length > 0 && (
         <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
@@ -854,6 +858,13 @@ export function OptimizerResultsSection({
                     <TableCell align="center">
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, flexWrap: 'wrap' }}>
                         <ConsistencyChip cand={c} />
+                        {c.periodTelemetry && (
+                          <FreshnessChip
+                            freshness={c.periodTelemetry.freshness}
+                            label={c.periodTelemetry.freshnessLabel}
+                            reason={`${c.periodTelemetry.freshnessReason} · Days ${c.periodTelemetry.daysImproved}/${c.periodTelemetry.daysEvaluated} · Weeks ${c.periodTelemetry.weeksImproved}/${c.periodTelemetry.weeksEvaluated} · Months ${c.periodTelemetry.monthsImproved}/${c.periodTelemetry.monthsEvaluated}`}
+                          />
+                        )}
                         <RobustnessChip cand={c} />
                       </Box>
                     </TableCell>

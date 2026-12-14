@@ -227,6 +227,31 @@ export function RuleSimulatorPage() {
     };
   }, []);
 
+  const applyDatePreset = (preset: '7D' | 'THIS_WEEK' | '14D' | '30D' | 'THIS_MONTH' | '90D' | 'ALL') => {
+    if (preset === 'ALL') {
+      setStartDate('');
+      setEndDate('');
+      return;
+    }
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const toYmd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const end = toYmd(now);
+    const startObj = new Date(now);
+    if (preset === '7D') startObj.setDate(now.getDate() - 6);
+    else if (preset === '14D') startObj.setDate(now.getDate() - 13);
+    else if (preset === '30D') startObj.setDate(now.getDate() - 29);
+    else if (preset === '90D') startObj.setDate(now.getDate() - 89);
+    else if (preset === 'THIS_WEEK') {
+      const day = now.getDay() || 7; // Mon=1..Sun=7
+      startObj.setDate(now.getDate() - (day - 1));
+    } else if (preset === 'THIS_MONTH') {
+      startObj.setDate(1);
+    }
+    setStartDate(toYmd(startObj));
+    setEndDate(end);
+  };
+
   const applyPreset = (preset: 'LIVE' | 'BALANCED' | 'PROTECTOR' | 'RUNNER' | 'PROP') => {
     if (preset === 'LIVE') {
       const s = mapLiveProfileToSimRules(effectiveLiveRules);
@@ -866,6 +891,35 @@ export function RuleSimulatorPage() {
               </Box>
             </Grid>
           </Grid>
+
+          {/* 1-Click Quick Timeframe Presets */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexWrap: 'wrap', mt: 1 }}>
+            <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', mr: 0.25 }}>
+              Quick Period:
+            </Typography>
+            {(
+              [
+                { key: '7D', label: 'Last 7D' },
+                { key: 'THIS_WEEK', label: 'This Week' },
+                { key: '14D', label: 'Last 14D' },
+                { key: '30D', label: 'Last 30D' },
+                { key: 'THIS_MONTH', label: 'This Month' },
+                { key: '90D', label: 'Last 90D' },
+                { key: 'ALL', label: 'All Time' },
+              ] as const
+            ).map((p) => (
+              <Chip
+                key={p.key}
+                size="small"
+                clickable
+                variant={p.key === 'ALL' && !startDate && !endDate ? 'filled' : 'outlined'}
+                color={p.key === 'ALL' && !startDate && !endDate ? 'secondary' : 'default'}
+                label={p.label}
+                onClick={() => applyDatePreset(p.key)}
+                sx={{ height: 22, fontSize: '0.68rem', fontWeight: 800 }}
+              />
+            ))}
+          </Box>
 
           {/* Shared OHLC Vault Coverage Health Strip */}
           {ohlcCoverage && ohlcCoverage.totalTrades > 0 && (

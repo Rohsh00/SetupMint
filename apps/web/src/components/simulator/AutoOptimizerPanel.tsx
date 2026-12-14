@@ -232,6 +232,7 @@ export function AutoOptimizerPanel({
                     onChange={(e) => setObjective(e.target.value as OptimizationObjective)}
                   >
                     <MenuItem value="CONSISTENT_PROFIT">Best Consistent Overall Profit (Recommended)</MenuItem>
+                    <MenuItem value="RECENT_CONSISTENT">🔥 Recency-Weighted Consistent Edge (Best Right Now)</MenuItem>
                     <MenuItem value="BEST_EDGE">Best Risk-Adjusted Edge</MenuItem>
                     <MenuItem value="MAX_PROFIT">Maximum Raw Profit (Allows 1-Trade Spikes)</MenuItem>
                     <MenuItem value="PROP_SAFE">Prop-Safe / Minimum Drawdown Survival</MenuItem>

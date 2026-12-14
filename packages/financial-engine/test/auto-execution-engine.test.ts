@@ -321,4 +321,86 @@ describe('Auto-Execution Financial Engine', () => {
     expect(row.triggeredRules.some((r) => r.includes('T1 50%'))).toBe(true);
     expect(row.triggeredRules.some((r) => r.includes('Giveback Exit'))).toBe(true);
   });
+
+  it('9. Entry-Bar Basis Calibration eliminates phantom Bar-0 profit from futures/broker feed offset', () => {
+    const t0 = Date.parse('2026-11-25T20:00:00Z');
+    const sim = simulateAutoExecutionRules(
+      [
+        {
+          id: 'xau-gc-basis',
+          symbol: 'XAUUSD',
+          direction: 'LONG',
+          date: '2026-11-25',
+          currency: 'USD',
+          netPnL: -100,
+          realizedR: -1.0,
+          initialRiskAmount: 100,
+          entryPrice: 3570,
+          exitPrice: 3560,
+          initialStopLoss: 3560, // 1R = $10
+          tickSize: 0.01,
+          entryTimeMs: t0,
+          exitTimeMs: t0 + 10 * 60_000,
+          candleResolution: '1',
+          // Yahoo GC=F Futures feed is +$25 higher than MT5 Spot (0.7% basis) — trade actually went straight down!
+          candles: [
+            { t: t0 / 1000, o: 3595, h: 3596, l: 3594, c: 3594 },
+            { t: (t0 + 5 * 60_000) / 1000, o: 3594, h: 3594, l: 3585, c: 3585 },
+          ],
+        },
+      ],
+      {
+        autoBreakevenEnabled: true,
+        autoBreakevenTriggerR: 1.0,
+        t1ExitRatio: 0,
+        finalTargetEnabled: true,
+        finalTargetR: 2.0,
+        slippageRPerFill: 0.02,
+      }
+    );
+
+    expect(sim.candleReplayedCount).toBe(1);
+    // MUST remain -1.0R loss (NOT phantom +2.0R win from the +$25 GC=F futures basis!)
+    expect(sim.simulatedTotalR).toBeCloseTo(-1.0, 2);
+  });
+
+  it('10. Corrupted-Candle Rejection Guard rejects wildly misaligned snapshots (>2.5% off exit)', () => {
+    const t0 = Date.parse('2026-11-16T10:00:00Z');
+    const sim = simulateAutoExecutionRules(
+      [
+        {
+          id: 'eth-corrupted-exit',
+          symbol: 'ETHUSD',
+          direction: 'SHORT',
+          date: '2026-11-16',
+          currency: 'USD',
+          netPnL: -16.42,
+          realizedR: -1.3,
+          initialRiskAmount: 12.63,
+          entryPrice: 1808.2,
+          exitPrice: 1816.41,
+          initialStopLoss: 1814.5,
+          tickSize: 0.01,
+          entryTimeMs: t0,
+          exitTimeMs: t0 + 10 * 60_000,
+          candleResolution: '1',
+          candles: [
+            { t: t0 / 1000, o: 1808, h: 1809, l: 1807, c: 1808 },
+            // Corrupted 10% drop candle that disagrees with real exit 1816.41!
+            { t: (t0 + 5 * 60_000) / 1000, o: 1633, h: 1634, l: 1628, c: 1630 },
+          ],
+        },
+      ],
+      {
+        dynamicTrailingEnabled: true,
+        dynamicTriggerR: 1.0,
+        dynamicStepR: 0.25,
+        t1ExitRatio: 0,
+      }
+    );
+
+    // Corrupted candle snapshot MUST be rejected (candleReplayedCount = 0), falling back cleanly!
+    expect(sim.candleReplayedCount).toBe(0);
+    expect(sim.simulatedTotalR).toBeCloseTo(-1.3, 2);
+  });
 });

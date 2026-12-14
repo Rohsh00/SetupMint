@@ -635,6 +635,27 @@ function replayTradeWithCandles(
     canExtendPostExit && t.exitTimeMs && sortedCandles[sortedCandles.length - 1].tMs > t.exitTimeMs
   );
 
+  // ── INTEGRITY GUARD 1: Entry-Bar Basis Calibration & Corrupted-Feed Rejection ──
+  // Eliminates phantom Bar-0 profit from broker-vs-feed basis gaps (e.g. MT5 Spot XAUUSD vs GC=F Futures
+  // or MT5 ETHUSD markup vs public CFD feed) and rejects wildly mismatched/corrupted snapshots (>2.5% off).
+  const firstBar = sortedCandles[0];
+  const clampedEntry = Math.min(Math.max(t.entryPrice, firstBar.l), firstBar.h);
+  const basisOffset = t.entryPrice - clampedEntry;
+  if (Math.abs(basisOffset) / t.entryPrice > 0.025) {
+    return null;
+  }
+
+  // ── INTEGRITY GUARD 2: Exit-Bar Alignment Verification ──
+  if (!hasPostExitCandles && t.exitPrice && t.exitPrice > 0) {
+    const lastBar = sortedCandles[sortedCandles.length - 1];
+    const adjLastL = lastBar.l + basisOffset;
+    const adjLastH = lastBar.h + basisOffset;
+    const clampedExit = Math.min(Math.max(t.exitPrice, adjLastL), adjLastH);
+    if (Math.abs(t.exitPrice - clampedExit) / t.exitPrice > 0.025) {
+      return null;
+    }
+  }
+
   const priceToR = (p: Decimal): Decimal =>
     direction === 'LONG'
       ? p.minus(entryD).dividedBy(riskDistD)
@@ -697,6 +718,9 @@ function replayTradeWithCandles(
     const bar = sortedCandles[bi];
     if (remainingWeight.lte(0)) break;
 
+    const barH = bar.h + basisOffset;
+    const barL = bar.l + basisOffset;
+    const barC = bar.c + basisOffset;
     const getBarIso = () => new Date(bar.tMs).toISOString();
 
     // 1. CONSERVATIVE STOP CHECK FIRST: did this candle hit an active moved SL (Auto-BE / Trail)?
@@ -704,8 +728,8 @@ function replayTradeWithCandles(
     if (currentMovedSl !== null && activeMovedSlNum !== null) {
       const stopHit =
         direction === 'LONG'
-          ? bar.l <= activeMovedSlNum
-          : bar.h >= activeMovedSlNum;
+          ? barL <= activeMovedSlNum
+          : barH >= activeMovedSlNum;
       if (stopHit) {
         const rawStopR = priceToR(currentMovedSl);
         const netStopR = rawStopR.minus(rules.slippageR);
@@ -732,8 +756,8 @@ function replayTradeWithCandles(
       // During post-exit continuation, enforce the original -1R initial Stop Loss FIRST
       const initialSlHit =
         direction === 'LONG'
-          ? bar.l <= initialSlNum
-          : bar.h >= initialSlNum;
+          ? barL <= initialSlNum
+          : barH >= initialSlNum;
       if (initialSlHit) {
         const netSlR = new Decimal(-1).minus(rules.slippageR);
         const contrib = remainingWeight.times(netSlR);
@@ -755,7 +779,10 @@ function replayTradeWithCandles(
     }
 
     // 2. Track running peak favorable excursion (fast native pre-check, Decimal.js on peak update)
-    const barFavNum = direction === 'LONG' ? bar.h : bar.l;
+    // Conservative Bar-0 Guard: if the entry minute started BEFORE exact entryTimeMs, use barC so
+    // pre-entry wicks from before the user clicked Buy/Sell cannot falsely trigger targets.
+    const isPartialEntryBar = bi === 0 && Boolean(t.entryTimeMs && bar.tMs < t.entryTimeMs);
+    const barFavNum = isPartialEntryBar ? barC : direction === 'LONG' ? barH : barL;
     const barFavRNum =
       direction === 'LONG'
         ? (barFavNum - entryNum) / riskDistNum
@@ -862,10 +889,10 @@ function replayTradeWithCandles(
     if (rules.gbEnabled && peakRNum >= rules.gbMinPeakR - 1e-9 && peakR.gte(rules.gbMinPeakR)) {
       const gbFloorR = peakR.times(new Decimal(100 - rules.gbMaxPct).dividedBy(100));
       const retraceNum = peakUpdatedThisBar
-        ? bar.c
+        ? barC
         : direction === 'LONG'
-          ? bar.l
-          : bar.h;
+          ? barL
+          : barH;
       const retraceR = priceToR(new Decimal(retraceNum));
       if (retraceR.lte(gbFloorR)) {
         const netGbR = gbFloorR.minus(rules.slippageR);
@@ -924,7 +951,7 @@ function replayTradeWithCandles(
     if (rules.stagEnabled && t.entryTimeMs) {
       const elapsedMins = (bar.tMs - t.entryTimeMs) / 60_000;
       if (elapsedMins >= rules.stagMins && peakRNum <= rules.stagMaxR + 0.15 + 1e-9) {
-        const barCloseD = new Decimal(bar.c);
+        const barCloseD = new Decimal(barC);
         const closeR = priceToR(barCloseD);
         if (
           closeR.abs().lte(rules.stagMaxR) &&
@@ -956,8 +983,9 @@ function replayTradeWithCandles(
   // Remaining runner exits at the trade's actual closing R (or last post-exit close when extending)
   if (remainingWeight.gt(0)) {
     const lastBar = sortedCandles[sortedCandles.length - 1];
-    const finalExitR = hasPostExitCandles ? priceToR(new Decimal(lastBar.c)) : actualRD;
-    const finalExitPrice = hasPostExitCandles ? lastBar.c : t.exitPrice;
+    const adjLastClose = lastBar.c + basisOffset;
+    const finalExitR = hasPostExitCandles ? priceToR(new Decimal(adjLastClose)) : actualRD;
+    const finalExitPrice = hasPostExitCandles ? adjLastClose : t.exitPrice;
     const contrib = remainingWeight.times(finalExitR);
     bankedR = bankedR.plus(contrib);
     tranches.push({

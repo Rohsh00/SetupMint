@@ -32,6 +32,7 @@ interface Props {
   candidate?: IAutoExecutionOptimizerCandidate | null;
   rules: IAutoExecutionSimulationInput | null;
   accountId: string;
+  symbol?: string;
   startDate: string;
   endDate: string;
   onOpenInBuilder: (rules: IAutoExecutionSimulationInput, name: string) => void;
@@ -46,6 +47,7 @@ export function ScenarioDrilldownDialog({
   candidate,
   rules,
   accountId,
+  symbol,
   startDate,
   endDate,
   onOpenInBuilder,
@@ -67,6 +69,7 @@ export function ScenarioDrilldownDialog({
       .simulate({
         ...rules,
         accountId: accountId !== 'ALL' ? accountId : undefined,
+        symbol: symbol && symbol !== 'ALL' ? symbol : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
       })
@@ -83,7 +86,7 @@ export function ScenarioDrilldownDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, rules, accountId, startDate, endDate]);
+  }, [open, rules, accountId, symbol, startDate, endDate]);
 
   const paramChips: Array<{ label: string; value: string }> = rules
     ? [
@@ -144,6 +147,9 @@ export function ScenarioDrilldownDialog({
             <Typography variant="h6" sx={{ fontWeight: 900 }}>
               Scenario Drill-Down: {scenarioName}
             </Typography>
+            {symbol && symbol !== 'ALL' && (
+              <Chip size="small" color="info" label={`Symbol: ${symbol}`} sx={{ fontWeight: 900 }} />
+            )}
             {candidate?.rrTierLabel && (
               <Chip size="small" color="warning" label={candidate.rrTierLabel} sx={{ fontWeight: 900 }} />
             )}

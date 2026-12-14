@@ -143,6 +143,8 @@ export function RuleSimulatorPage() {
   const { startDate: globalStart, endDate: globalEnd } = useDateRange();
 
   const [accountId, setAccountId] = useState<string>(selectedAccountId || 'ALL');
+  const [symbol, setSymbol] = useState<string>('ALL');
+  const [availableSymbols, setAvailableSymbols] = useState<Array<{ symbol: string; count: number; currencies: string[] }>>([]);
   const [startDate, setStartDate] = useState<string>(globalStart || '');
   const [endDate, setEndDate] = useState<string>(globalEnd || '');
 
@@ -209,6 +211,30 @@ export function RuleSimulatorPage() {
   useEffect(() => {
     void fetchAccountLiveProfile(accountId);
   }, [accountId, fetchAccountLiveProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.autoExecution
+      .listSymbols({
+        accountId: accountId !== 'ALL' ? accountId : undefined,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.symbols || [];
+        setAvailableSymbols(list);
+        if (symbol !== 'ALL' && !list.some((s) => s.symbol === symbol)) {
+          setSymbol('ALL');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableSymbols([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, startDate, endDate]);
 
   useEffect(() => {
     return () => {
@@ -293,11 +319,13 @@ export function RuleSimulatorPage() {
       ? {
           ...overrideRules,
           accountId: accountId !== 'ALL' ? accountId : undefined,
+          symbol: symbol !== 'ALL' ? symbol : undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
         }
       : {
           accountId: accountId !== 'ALL' ? accountId : undefined,
+          symbol: symbol !== 'ALL' ? symbol : undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           autoBreakevenEnabled: autoBe,
@@ -704,12 +732,12 @@ export function RuleSimulatorPage() {
         {/* Shared Scope & Realism Bar */}
         <CardContent sx={{ p: 1.75, pt: 1.5, '&:last-child': { pb: 1.75 } }}>
           <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
-            <Grid size={{ xs: 12, sm: 3 }}>
+            <Grid size={{ xs: 12, sm: 2.5 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <FormControl size="small" fullWidth>
                   <InputLabel>Account Scope</InputLabel>
                   <Select label="Account Scope" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                    <MenuItem value="ALL">All Accounts (Per-Currency Isolated)</MenuItem>
+                    <MenuItem value="ALL">All Accounts (Per-Currency)</MenuItem>
                     {accounts.map((a: any) => (
                       <MenuItem key={a.id} value={a.id}>
                         {a.name} ({a.baseCurrency})
@@ -717,10 +745,26 @@ export function RuleSimulatorPage() {
                     ))}
                   </Select>
                 </FormControl>
-                <FieldHelp tip="Choose a specific account (e.g. FYERS INR or The5ers USD) or test across all accounts with strict currency separation." />
+                <FieldHelp tip="Choose a specific account (e.g. FYERS INR or Elefin USD) or test across all accounts with strict currency separation." />
               </Box>
             </Grid>
-            <Grid size={{ xs: 6, sm: 2.25 }}>
+            <Grid size={{ xs: 12, sm: 2.25 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Symbol</InputLabel>
+                  <Select label="Symbol" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+                    <MenuItem value="ALL">All Symbols ({availableSymbols.reduce((s, x) => s + x.count, 0)})</MenuItem>
+                    {availableSymbols.map((s) => (
+                      <MenuItem key={s.symbol} value={s.symbol}>
+                        {s.symbol} ({s.count} trades)
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <FieldHelp tip="Run the Auto-Edge Scan or Custom Rule Simulator strictly for ONE symbol (e.g. CRUDEOILMINI vs NIFTY vs XAUUSD), or keep All Symbols to see the automatic Best Scenario By Symbol matrix." />
+              </Box>
+            </Grid>
+            <Grid size={{ xs: 6, sm: 1.75 }}>
               <TextField
                 label="From Date"
                 size="small"
@@ -731,7 +775,7 @@ export function RuleSimulatorPage() {
                 slotProps={{ inputLabel: { shrink: true } }}
               />
             </Grid>
-            <Grid size={{ xs: 6, sm: 2.25 }}>
+            <Grid size={{ xs: 6, sm: 1.75 }}>
               <TextField
                 label="To Date"
                 size="small"
@@ -742,7 +786,7 @@ export function RuleSimulatorPage() {
                 slotProps={{ inputLabel: { shrink: true } }}
               />
             </Grid>
-            <Grid size={{ xs: 6, sm: 2 }}>
+            <Grid size={{ xs: 6, sm: 1.75 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <TextField
                   label="Slippage / Fill (R)"
@@ -756,10 +800,10 @@ export function RuleSimulatorPage() {
                 <FieldHelp tip="Realistic spread, slippage & brokerage friction deducted on every simulated partial fill or stop-out (e.g. 0.02R = 2% of 1R per fill)." />
               </Box>
             </Grid>
-            <Grid size={{ xs: 6, sm: 2.5 }}>
+            <Grid size={{ xs: 6, sm: 2 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <Switch size="small" checked={onlyCandles} onChange={(e) => setOnlyCandles(e.target.checked)} />
-                <Typography variant="caption" sx={{ fontWeight: 700 }}>Exact Candles Only</Typography>
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>Exact Candles</Typography>
                 <FieldHelp tip="When ON, skips trades without stored OHLC candle snapshots so 100% of evaluated trades are exact bar-by-bar candle replays." />
               </Box>
             </Grid>
@@ -770,10 +814,15 @@ export function RuleSimulatorPage() {
       {activeTab === 'OPTIMIZER' && (
         <AutoOptimizerPanel
           accountId={accountId}
+          symbol={symbol}
           startDate={startDate}
           endDate={endDate}
           slippageR={slippageR}
           onlyCandles={onlyCandles}
+          onSelectSymbolFilter={(sym) => {
+            setSymbol(sym);
+            toast.info(`Filtered Rule Simulator scope to ${sym} — click Run Auto-Edge Scan to deep-scan ${sym} only!`);
+          }}
           onInspectScenario={handleInspectOptimizedScenario}
           onApplyScenario={handleApplyOptimizedScenario}
           applyingName={applyingOptimizerName}

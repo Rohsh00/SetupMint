@@ -38,10 +38,12 @@ import { ScenarioDrilldownDialog } from './ScenarioDrilldownDialog.js';
 
 interface Props {
   accountId: string;
+  symbol: string;
   startDate: string;
   endDate: string;
   slippageR: number;
   onlyCandles: boolean;
+  onSelectSymbolFilter?: (symbol: string) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   applyingName?: string | null;
@@ -64,10 +66,12 @@ const OPT_STAGES = [
 
 export function AutoOptimizerPanel({
   accountId,
+  symbol,
   startDate,
   endDate,
   slippageR,
   onlyCandles,
+  onSelectSymbolFilter,
   onInspectScenario,
   onApplyScenario,
   applyingName,
@@ -84,6 +88,7 @@ export function AutoOptimizerPanel({
   const [drilldownState, setDrilldownState] = useState<{
     open: boolean;
     name: string;
+    symbolOverride?: string;
     candidate: IAutoExecutionOptimizerCandidate | null;
     rules: IAutoExecutionSimulationInput | null;
   }>({ open: false, name: '', candidate: null, rules: null });
@@ -116,6 +121,7 @@ export function AutoOptimizerPanel({
     try {
       const started = await api.autoExecution.startOptimization({
         accountId: accountId !== 'ALL' ? accountId : undefined,
+        symbol: symbol && symbol !== 'ALL' ? symbol : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
         objective,
@@ -338,14 +344,16 @@ export function AutoOptimizerPanel({
           />
           <OptimizerResultsSection
             result={result}
-            onDrillDownScenario={(cand) =>
+            onDrillDownScenario={(cand, symbolOverride) =>
               setDrilldownState({
                 open: true,
                 name: cand.name,
+                symbolOverride,
                 candidate: cand,
                 rules: cand.rules,
               })
             }
+            onSelectSymbolFilter={onSelectSymbolFilter}
             onInspectScenario={onInspectScenario}
             onApplyScenario={onApplyScenario}
             applyingName={applyingName}
@@ -369,6 +377,7 @@ export function AutoOptimizerPanel({
         candidate={drilldownState.candidate}
         rules={drilldownState.rules}
         accountId={accountId}
+        symbol={drilldownState.symbolOverride || symbol}
         startDate={startDate}
         endDate={endDate}
         onOpenInBuilder={onInspectScenario}

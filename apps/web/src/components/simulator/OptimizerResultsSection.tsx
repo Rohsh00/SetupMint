@@ -40,7 +40,8 @@ import type {
 
 interface Props {
   result: IAutoExecutionOptimizerResult;
-  onDrillDownScenario: (cand: IAutoExecutionOptimizerCandidate) => void;
+  onDrillDownScenario: (cand: IAutoExecutionOptimizerCandidate, symbolOverride?: string) => void;
+  onSelectSymbolFilter?: (symbol: string) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   applyingName?: string | null;
@@ -150,6 +151,7 @@ function RobustnessChip({ cand }: { cand: IAutoExecutionOptimizerCandidate }) {
 export function OptimizerResultsSection({
   result,
   onDrillDownScenario,
+  onSelectSymbolFilter,
   onInspectScenario,
   onApplyScenario,
   applyingName,
@@ -408,6 +410,160 @@ export function OptimizerResultsSection({
           </Grid>
         ))}
       </Grid>
+
+      {/* Best Scenario Per Symbol Matrix (Shows Exact Best-Fit Rule For Each Symbol!) */}
+      {result.bySymbolBest && result.bySymbolBest.length > 0 && (
+        <Card variant="outlined" sx={{ borderRadius: 2.5, borderColor: alpha('#06b6d4', 0.45) }}>
+          <CardContent sx={{ p: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                <AutoGraphRounded sx={{ color: 'info.main', fontSize: 20 }} />
+                <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                  Best Scenario By Symbol ({result.bySymbolBest.length} Symbol{result.bySymbolBest.length > 1 ? 's' : ''})
+                </Typography>
+                <Hint tip="Runs the full multi-scenario backtest separately for EACH traded symbol so you know exactly which auto-execution rule fits CRUDEOILMINI vs NIFTY vs XAUUSD vs GOLDM for maximum consistent profit." />
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                Different instruments move differently — click any symbol to drill down into its exact proof or filter the lab to that symbol.
+              </Typography>
+            </Box>
+
+            <Grid container spacing={1.25}>
+              {result.bySymbolBest.map((symRow) => {
+                const best =
+                  symRow.consistentEdgeCount > 0
+                    ? symRow.bestConsistentScenario
+                    : symRow.bestConsistentScenario || symRow.maxProfitScenario;
+                const maxRaw = symRow.maxProfitScenario;
+                const hasSeparateMax = maxRaw && maxRaw.id !== best.id;
+                const currSym =
+                  symRow.primaryCurrency === 'INR'
+                    ? '₹'
+                    : symRow.primaryCurrency === 'USD'
+                      ? '$'
+                      : `${symRow.primaryCurrency || ''} `;
+                const actMoneyStr =
+                  typeof symRow.actualPrimaryPnL === 'number'
+                    ? `${symRow.actualPrimaryPnL >= 0 ? '+' : '-'}${currSym}${Math.abs(symRow.actualPrimaryPnL).toLocaleString(undefined, { maximumFractionDigits: 0 })}`
+                    : fmtR(symRow.actualTotalR);
+
+                return (
+                  <Grid key={symRow.symbol} size={{ xs: 12, sm: 6, md: 4 }}>
+                    <Box
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 2,
+                        border: '1px solid',
+                        borderColor: symRow.consistentEdgeCount > 0
+                          ? 'success.main'
+                          : symRow.anyScenarioBeatsActual
+                            ? alpha('#06b6d4', 0.45)
+                            : 'divider',
+                        bgcolor: symRow.consistentEdgeCount > 0
+                          ? alpha('#10b981', isDark ? 0.07 : 0.03)
+                          : 'background.default',
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 0.6,
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                          <Chip
+                            size="small"
+                            color="info"
+                            label={symRow.symbol}
+                            sx={{ fontWeight: 900, height: 22 }}
+                          />
+                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                            {symRow.tradesCount} trades ({symRow.candleReplayedCount} OHLC)
+                          </Typography>
+                        </Box>
+                        <ConsistencyChip cand={best} />
+                      </Box>
+
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                        Actual Baseline: <strong>{actMoneyStr}</strong> ({fmtR(symRow.actualTotalR)}) · {symRow.beatingActualCount} rules beat actual
+                      </Typography>
+
+                      <Typography variant="subtitle2" sx={{ fontWeight: 800, lineHeight: 1.25 }}>
+                        Best Fit: {best.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                        {best.ruleSummary}
+                      </Typography>
+
+                      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, flexWrap: 'wrap', mt: 0.25 }}>
+                        <Typography
+                          variant="subtitle1"
+                          sx={{
+                            fontWeight: 900,
+                            color:
+                              (symRow.isSingleCurrency && typeof best.simulatedPrimaryPnL === 'number'
+                                ? best.simulatedPrimaryPnL >= 0
+                                : best.simulatedTotalR >= 0)
+                                ? 'success.main'
+                                : 'error.main',
+                          }}
+                        >
+                          {symRow.isSingleCurrency && typeof best.simulatedPrimaryPnL === 'number'
+                            ? fmtCurrencyList(best)
+                            : fmtR(best.simulatedTotalR)}
+                        </Typography>
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            fontWeight: 800,
+                            color: best.beatsActual ? 'success.main' : 'text.secondary',
+                          }}
+                        >
+                          ({symRow.isSingleCurrency ? fmtDeltaCurrencyList(best) : `${fmtR(best.deltaR)} vs actual`})
+                        </Typography>
+                      </Box>
+
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
+                        {fmtR(best.simulatedTotalR)} · WR {best.simulatedWinRate}% · PF {best.simulatedProfitFactor} · DD {best.simulatedMaxDrawdownR}R
+                      </Typography>
+
+                      {hasSeparateMax && (
+                        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.65rem', fontStyle: 'italic' }}>
+                          Raw Max Profit: {maxRaw.name} ({symRow.isSingleCurrency ? fmtCurrencyList(maxRaw) : fmtR(maxRaw.simulatedTotalR)})
+                        </Typography>
+                      )}
+
+                      <Box sx={{ display: 'flex', gap: 0.75, mt: 'auto', pt: 0.75 }}>
+                        <Button
+                          size="small"
+                          fullWidth
+                          variant="outlined"
+                          color="secondary"
+                          onClick={() => onDrillDownScenario(best, symRow.symbol)}
+                          sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.35 }}
+                        >
+                          Drill Down {symRow.symbol}
+                        </Button>
+                        {onSelectSymbolFilter && (
+                          <Button
+                            size="small"
+                            fullWidth
+                            variant="contained"
+                            color="info"
+                            onClick={() => onSelectSymbolFilter(symRow.symbol)}
+                            sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.35 }}
+                          >
+                            Focus Symbol
+                          </Button>
+                        )}
+                      </Box>
+                    </Box>
+                  </Grid>
+                );
+              })}
+            </Grid>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Complete RR Tier Profit Matrix (1:1 through 1:5, 1:7, 1:10) */}
       {result.rrTierMatrix.length > 0 && (

@@ -1195,8 +1195,15 @@ export function simulateAutoExecutionRules(
   const onlyCandleReplayed = Boolean(rules.onlyCandleReplayed);
   const allowPostExitCandles = Boolean(rules.allowPostExitCandles);
 
-  // Process chronologically ascending so cumulative equity curves & drawdowns are exact
-  const chronologicalTrades = [...trades].sort((a, b) => {
+  // Optional symbol filter + chronological ascending sort so cumulative equity curves & drawdowns are exact
+  const symFilter =
+    rules.symbol && rules.symbol.trim().toUpperCase() !== 'ALL'
+      ? rules.symbol.trim().toUpperCase()
+      : null;
+  const scopedTrades = symFilter
+    ? trades.filter((t) => (t.symbol || '').trim().toUpperCase() === symFilter)
+    : trades;
+  const chronologicalTrades = [...scopedTrades].sort((a, b) => {
     const ta = a.entryTimeMs ?? Date.parse(a.date || '1970-01-01');
     const tb = b.entryTimeMs ?? Date.parse(b.date || '1970-01-01');
     return ta - tb;

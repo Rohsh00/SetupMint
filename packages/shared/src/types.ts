@@ -3399,6 +3399,7 @@ export interface IPendingExecutionApproval {
 
 export interface IAutoExecutionSimulationInput {
   accountId?: string;
+  symbol?: string;
   startDate?: string;
   endDate?: string;
   autoBreakevenEnabled?: boolean;
@@ -3601,6 +3602,7 @@ export type WalkForwardRobustness = 'ROBUST_EDGE' | 'MODERATE' | 'OVERFIT_RISK' 
 
 export interface IAutoExecutionOptimizerInput {
   accountId?: string;
+  symbol?: string;
   startDate?: string;
   endDate?: string;
   objective?: OptimizationObjective;
@@ -3669,8 +3671,24 @@ export interface IAutoExecutionCategoryBest {
   bestScenario: IAutoExecutionOptimizerCandidate;
 }
 
+export interface IAutoExecutionSymbolBest {
+  symbol: string;
+  tradesCount: number;
+  candleReplayedCount: number;
+  isSingleCurrency: boolean;
+  primaryCurrency?: string;
+  actualTotalR: number;
+  actualPrimaryPnL?: number;
+  beatingActualCount: number;
+  consistentEdgeCount: number;
+  anyScenarioBeatsActual: boolean;
+  bestConsistentScenario: IAutoExecutionOptimizerCandidate;
+  maxProfitScenario: IAutoExecutionOptimizerCandidate;
+}
+
 export interface IAutoExecutionOptimizerResult {
   objective: OptimizationObjective;
+  symbolFilter?: string;
   tradesEvaluated: number;
   skippedNoRiskCount: number;
   candleReplayedCount: number;
@@ -3694,6 +3712,7 @@ export interface IAutoExecutionOptimizerResult {
   bestPropSafeScenario: IAutoExecutionOptimizerCandidate;
   categoryBest: IAutoExecutionCategoryBest[];
   rrTierMatrix: IAutoExecutionRrTierSummary[];
+  bySymbolBest: IAutoExecutionSymbolBest[];
   topScenarios: IAutoExecutionOptimizerCandidate[];
   allScenarios: IAutoExecutionOptimizerCandidate[];
   warnings: string[];

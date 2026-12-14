@@ -342,4 +342,73 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
     // And in CONSISTENT_PROFIT objective, rank #1 MUST NOT be a 1-trade spike!
     expect(opt.topScenarios[0].consistency.isSingleTradeSpike).toBe(false);
   });
+
+  it('computes independent best-fit scenarios per symbol in bySymbolBest and filters cleanly by symbol', () => {
+    const base = Date.UTC(2026, 0, 10, 9, 30, 0);
+    // Symbol 1: CRUDEOILMINI — big runner (+6R peak, exited at +1.2R)
+    const crudeTrades: SimulationHistoricalTrade[] = [0, 1].map((idx) => ({
+      id: `crude_${idx}`,
+      symbol: 'CRUDEOILMINI',
+      direction: 'LONG',
+      date: `2026-01-${10 + idx}`,
+      currency: 'INR',
+      netPnL: 1200,
+      realizedR: 1.2,
+      initialRiskAmount: 1000,
+      entryPrice: 7000,
+      exitPrice: 7060,
+      initialStopLoss: 6950,
+      tickSize: 1,
+      entryTimeMs: base + idx * 86400_000,
+      exitTimeMs: base + idx * 86400_000 + 20 * 60_000,
+      candles: [
+        { t: (base + idx * 86400_000) / 1000, o: 7000, h: 7310, l: 6990, c: 7300 },
+        { t: (base + idx * 86400_000 + 5 * 60_000) / 1000, o: 7300, h: 7300, l: 7050, c: 7060 },
+      ],
+      candleResolution: '5',
+    }));
+
+    // Symbol 2: NIFTY — giveback scalps (+1.5R peak, reversed to -0.8R)
+    const niftyTrades: SimulationHistoricalTrade[] = [0, 1].map((idx) => ({
+      id: `nifty_${idx}`,
+      symbol: 'NIFTY',
+      direction: 'LONG',
+      date: `2026-01-${12 + idx}`,
+      currency: 'INR',
+      netPnL: -800,
+      realizedR: -0.8,
+      initialRiskAmount: 1000,
+      entryPrice: 100,
+      exitPrice: 92,
+      initialStopLoss: 90,
+      tickSize: 0.05,
+      entryTimeMs: base + (2 + idx) * 86400_000,
+      exitTimeMs: base + (2 + idx) * 86400_000 + 20 * 60_000,
+      candles: [
+        { t: (base + (2 + idx) * 86400_000) / 1000, o: 100, h: 115, l: 99, c: 114 },
+        { t: (base + (2 + idx) * 86400_000 + 5 * 60_000) / 1000, o: 114, h: 114, l: 91, c: 92 },
+      ],
+      candleResolution: '5',
+    }));
+
+    const combined = optimizeAutoExecutionRules([...crudeTrades, ...niftyTrades], {
+      objective: 'CONSISTENT_PROFIT',
+      includeHighRrScenarios: true,
+    });
+    expect(combined.bySymbolBest.length).toBe(2);
+    const crudeBest = combined.bySymbolBest.find((s) => s.symbol === 'CRUDEOILMINI');
+    const niftyBest = combined.bySymbolBest.find((s) => s.symbol === 'NIFTY');
+    expect(crudeBest?.tradesCount).toBe(2);
+    expect(niftyBest?.tradesCount).toBe(2);
+    expect(crudeBest?.maxProfitScenario.simulatedTotalR).toBeGreaterThan(crudeBest!.actualTotalR);
+    expect(niftyBest?.maxProfitScenario.simulatedTotalR).toBeGreaterThan(niftyBest!.actualTotalR);
+
+    // Filter strictly to NIFTY only
+    const niftyOnly = optimizeAutoExecutionRules([...crudeTrades, ...niftyTrades], {
+      symbol: 'NIFTY',
+      objective: 'CONSISTENT_PROFIT',
+    });
+    expect(niftyOnly.tradesEvaluated).toBe(2);
+    expect(niftyOnly.symbolFilter).toBe('NIFTY');
+  });
 });

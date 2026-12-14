@@ -1829,6 +1829,16 @@ export const api = {
           body: JSON.stringify({ decision }),
         }
       ),
+    listSymbols: (params: { accountId?: string; startDate?: string; endDate?: string } = {}) => {
+      const q = new URLSearchParams();
+      if (params.accountId && params.accountId !== 'ALL') q.set('accountId', params.accountId);
+      if (params.startDate) q.set('startDate', params.startDate);
+      if (params.endDate) q.set('endDate', params.endDate);
+      const qs = q.toString();
+      return request<{ symbols: Array<{ symbol: string; count: number; currencies: string[] }> }>(
+        `/auto-execution/symbols${qs ? `?${qs}` : ''}`
+      );
+    },
     simulate: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
       request<import('@tradevault/shared').IAutoExecutionSimulationResult>(
         '/auto-execution/simulate',

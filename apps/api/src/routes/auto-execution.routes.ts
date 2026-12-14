@@ -208,6 +208,17 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       }
     );
 
+    // List distinct traded symbols & counts for symbol-specific simulation / optimization
+    authed.get('/symbols', async (req: any, reply) => {
+      const { accountId, startDate, endDate } = req.query || {};
+      const symbols = await AutoExecutionAuditService.listSimulatedSymbols(req.user!.id, {
+        accountId,
+        startDate,
+        endDate,
+      });
+      return reply.send({ success: true, data: { symbols } });
+    });
+
     // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades (immediate)
     authed.post('/simulate', async (req: any, reply) => {
       const result = await AutoExecutionAuditService.simulateForUser(req.user!.id, req.body || {});

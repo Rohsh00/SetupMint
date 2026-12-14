@@ -6,6 +6,7 @@ import type {
   IAutoExecutionOptimizerResult,
   IAutoExecutionRrTierSummary,
   IAutoExecutionSimulationInput,
+  IAutoExecutionSymbolBest,
   OptimizationObjective,
   OptimizerScenarioCategory,
   WalkForwardRobustness,
@@ -976,11 +977,100 @@ function evaluateSingleScenario(
   };
 }
 
+function computePerSymbolBestMatrix(
+  chronologicalTrades: SimulationHistoricalTrade[],
+  catalog: OptimizerScenarioDefinition[],
+  objective: OptimizationObjective
+): IAutoExecutionSymbolBest[] {
+  const bySym = new Map<string, SimulationHistoricalTrade[]>();
+  for (const t of chronologicalTrades) {
+    const sym = (t.symbol || 'UNKNOWN').trim().toUpperCase();
+    const arr = bySym.get(sym) || [];
+    arr.push(t);
+    bySym.set(sym, arr);
+  }
+
+  // Sort by most traded symbols first (cap at top 12 symbols so scan stays fast)
+  const sortedSymbols = Array.from(bySym.entries())
+    .sort((a, b) => b[1].length - a[1].length)
+    .slice(0, 12);
+
+  const results: IAutoExecutionSymbolBest[] = [];
+
+  for (const [symbol, symTrades] of sortedSymbols) {
+    const splitIdx = Math.max(1, Math.floor(symTrades.length * 0.7));
+    const canWf = symTrades.length >= 8;
+    const isTrades = canWf ? symTrades.slice(0, splitIdx) : [];
+    const oosTrades = canWf ? symTrades.slice(splitIdx) : [];
+    const avgRisk = computeAverageRiskUnitMoney(symTrades);
+
+    const symCandidates: IAutoExecutionOptimizerCandidate[] = [];
+    let evaluated = 0;
+    let candleReplayed = 0;
+
+    for (let i = 0; i < catalog.length; i++) {
+      const scn = catalog[i];
+      const evalRes = evaluateSingleScenario(
+        scn,
+        symTrades,
+        isTrades,
+        oosTrades,
+        canWf,
+        objective,
+        avgRisk
+      );
+      if (i === 0) {
+        evaluated = evalRes.tradesEvaluated;
+        candleReplayed = evalRes.candleReplayedCount;
+      }
+      symCandidates.push(evalRes.candidate);
+    }
+
+    if (evaluated === 0) continue;
+
+    const baseline = symCandidates.find((c) => c.category === 'BASELINE') || symCandidates[0];
+    const nonBase = symCandidates.filter((c) => c.category !== 'BASELINE');
+    const isSingle = baseline.byCurrency.length === 1;
+    const primaryCurrency = isSingle ? baseline.byCurrency[0].currency : undefined;
+
+    const bestConsistent =
+      [...nonBase].sort((a, b) => {
+        const sA = computeCandidateScores(a, 'CONSISTENT_PROFIT', avgRisk).objectiveScore;
+        const sB = computeCandidateScores(b, 'CONSISTENT_PROFIT', avgRisk).objectiveScore;
+        return sB - sA;
+      })[0] || baseline;
+
+    const maxProfit =
+      [...nonBase].sort((a, b) => compareByProfit(a, b, isSingle))[0] || baseline;
+
+    const beatingActualCount = nonBase.filter((c) => c.beatsActual).length;
+    const consistentEdgeCount = nonBase.filter((c) => c.consistency.badge === 'CONSISTENT_EDGE').length;
+
+    results.push({
+      symbol,
+      tradesCount: evaluated,
+      candleReplayedCount: candleReplayed,
+      isSingleCurrency: isSingle,
+      primaryCurrency,
+      actualTotalR: baseline.actualTotalR,
+      actualPrimaryPnL: baseline.actualPrimaryPnL,
+      beatingActualCount,
+      consistentEdgeCount,
+      anyScenarioBeatsActual: beatingActualCount > 0,
+      bestConsistentScenario: bestConsistent,
+      maxProfitScenario: maxProfit,
+    });
+  }
+
+  return results;
+}
+
 function finalizeOptimizerResult(
   catalog: OptimizerScenarioDefinition[],
   candidates: IAutoExecutionOptimizerCandidate[],
   meta: {
     objective: OptimizationObjective;
+    symbolFilter?: string;
     tradesEvaluated: number;
     skippedNoRiskCount: number;
     candleReplayedCount: number;
@@ -989,6 +1079,7 @@ function finalizeOptimizerResult(
     totalCandlesScanned: number;
     allowPostExitCandles: boolean;
     avgRiskUnitMoney?: number;
+    bySymbolBest?: IAutoExecutionSymbolBest[];
   }
 ): IAutoExecutionOptimizerResult {
   const actualBaseline = candidates.find((c) => c.category === 'BASELINE') || candidates[0];
@@ -1127,8 +1218,31 @@ function finalizeOptimizerResult(
     );
   }
 
+  const finalBySymbolBest: IAutoExecutionSymbolBest[] =
+    meta.bySymbolBest !== undefined
+      ? meta.bySymbolBest
+      : meta.symbolFilter && meta.tradesEvaluated > 0
+        ? [
+            {
+              symbol: meta.symbolFilter,
+              tradesCount: meta.tradesEvaluated,
+              candleReplayedCount: meta.candleReplayedCount,
+              isSingleCurrency,
+              primaryCurrency,
+              actualTotalR: actualBaseline.actualTotalR,
+              actualPrimaryPnL: actualBaseline.actualPrimaryPnL,
+              beatingActualCount,
+              consistentEdgeCount,
+              anyScenarioBeatsActual,
+              bestConsistentScenario,
+              maxProfitScenario,
+            },
+          ]
+        : [];
+
   return {
     objective: meta.objective,
+    symbolFilter: meta.symbolFilter,
     tradesEvaluated: meta.tradesEvaluated,
     skippedNoRiskCount: meta.skippedNoRiskCount,
     candleReplayedCount: meta.candleReplayedCount,
@@ -1156,6 +1270,7 @@ function finalizeOptimizerResult(
     bestPropSafeScenario,
     categoryBest,
     rrTierMatrix,
+    bySymbolBest: finalBySymbolBest,
     topScenarios: ranked.slice(0, 30),
     allScenarios: ranked,
     warnings,
@@ -1172,7 +1287,14 @@ export function optimizeAutoExecutionRules(
 ): IAutoExecutionOptimizerResult {
   const objective: OptimizationObjective = input.objective || 'CONSISTENT_PROFIT';
   const allowPostExitCandles = Boolean(input.allowPostExitCandles);
-  const chronologicalTrades = [...trades].sort(
+  const symbolFilter =
+    input.symbol && input.symbol.trim().toUpperCase() !== 'ALL'
+      ? input.symbol.trim().toUpperCase()
+      : undefined;
+  const scopedTrades = symbolFilter
+    ? trades.filter((t) => (t.symbol || '').trim().toUpperCase() === symbolFilter)
+    : trades;
+  const chronologicalTrades = [...scopedTrades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
   );
   const splitIdx = Math.max(1, Math.floor(chronologicalTrades.length * 0.7));
@@ -1238,8 +1360,16 @@ export function optimizeAutoExecutionRules(
     });
   }
 
+  const distinctSyms = new Set(chronologicalTrades.map((t) => (t.symbol || 'UNKNOWN').trim().toUpperCase()));
+  const bySymbolBest =
+    !symbolFilter && distinctSyms.size > 1
+      ? computePerSymbolBestMatrix(chronologicalTrades, catalog, objective)
+      : undefined;
+  const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
+
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
+    symbolFilter: resolvedSymFilter,
     tradesEvaluated,
     skippedNoRiskCount,
     candleReplayedCount,
@@ -1248,6 +1378,7 @@ export function optimizeAutoExecutionRules(
     totalCandlesScanned,
     allowPostExitCandles,
     avgRiskUnitMoney,
+    bySymbolBest,
   });
 }
 
@@ -1262,7 +1393,14 @@ export async function optimizeAutoExecutionRulesAsync(
 ): Promise<IAutoExecutionOptimizerResult> {
   const objective: OptimizationObjective = input.objective || 'CONSISTENT_PROFIT';
   const allowPostExitCandles = Boolean(input.allowPostExitCandles);
-  const chronologicalTrades = [...trades].sort(
+  const symbolFilter =
+    input.symbol && input.symbol.trim().toUpperCase() !== 'ALL'
+      ? input.symbol.trim().toUpperCase()
+      : undefined;
+  const scopedTrades = symbolFilter
+    ? trades.filter((t) => (t.symbol || '').trim().toUpperCase() === symbolFilter)
+    : trades;
+  const chronologicalTrades = [...scopedTrades].sort(
     (a, b) => (a.entryTimeMs ?? Date.parse(a.date || '1970-01-01')) - (b.entryTimeMs ?? Date.parse(b.date || '1970-01-01'))
   );
   const splitIdx = Math.max(1, Math.floor(chronologicalTrades.length * 0.7));
@@ -1332,8 +1470,16 @@ export async function optimizeAutoExecutionRulesAsync(
     }
   }
 
+  const distinctSyms = new Set(chronologicalTrades.map((t) => (t.symbol || 'UNKNOWN').trim().toUpperCase()));
+  const bySymbolBest =
+    !symbolFilter && distinctSyms.size > 1
+      ? computePerSymbolBestMatrix(chronologicalTrades, catalog, objective)
+      : undefined;
+  const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
+
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
+    symbolFilter: resolvedSymFilter,
     tradesEvaluated,
     skippedNoRiskCount,
     candleReplayedCount,
@@ -1342,5 +1488,6 @@ export async function optimizeAutoExecutionRulesAsync(
     totalCandlesScanned,
     allowPostExitCandles,
     avgRiskUnitMoney,
+    bySymbolBest,
   });
 }

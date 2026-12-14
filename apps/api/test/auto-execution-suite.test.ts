@@ -256,6 +256,15 @@ describe('Auto-Execution Suite API & Services Integration', () => {
     expect(Array.isArray(aiReport.detectedLeaks)).toBe(true);
     expect(Array.isArray(aiReport.tomorrowRules)).toBe(true);
     expect(aiReport.tomorrowRules.length).toBeGreaterThanOrEqual(1);
+
+    // Also test distinct traded symbols listing (/symbols)
+    const symRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/auto-execution/symbols?accountId=${accountId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(symRes.statusCode).toBe(200);
+    expect(symRes.json().data.symbols.some((s: any) => s.symbol === 'XAUUSD' && s.count === 1)).toBe(true);
   });
 
   it('3. Queues Semi-Auto Approval, resolves via API, and records Audit Log (Features #7 & #8)', async () => {

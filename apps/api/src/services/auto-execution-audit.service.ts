@@ -378,6 +378,44 @@ export class AutoExecutionAuditService {
   }
 
   /**
+   * Lists distinct traded symbols with closed-trade counts for the Rule Simulator symbol dropdown.
+   */
+  static async listSimulatedSymbols(
+    userId: string,
+    params: { accountId?: string; startDate?: string; endDate?: string }
+  ): Promise<Array<{ symbol: string; count: number; currencies: string[] }>> {
+    const uId = new mongoose.Types.ObjectId(userId);
+    const match: any = { userId: uId, status: 'CLOSED' };
+    if (params.accountId && params.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(params.accountId)) {
+      match.accountId = new mongoose.Types.ObjectId(params.accountId);
+    }
+    if (params.startDate || params.endDate) {
+      match.tradeDate = {};
+      if (params.startDate) match.tradeDate.$gte = new Date(`${params.startDate}T00:00:00.000Z`);
+      if (params.endDate) match.tradeDate.$lte = new Date(`${params.endDate}T23:59:59.999Z`);
+    }
+
+    const agg = await Trade.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: { $toUpper: { $trim: { input: { $ifNull: ['$symbol', 'UNKNOWN'] } } } },
+          count: { $sum: 1 },
+          currencies: { $addToSet: { $ifNull: ['$currency', 'USD'] } },
+        },
+      },
+      { $sort: { count: -1, _id: 1 } },
+      { $limit: 50 },
+    ]);
+
+    return agg.map((row: any) => ({
+      symbol: String(row._id || 'UNKNOWN'),
+      count: Number(row.count || 0),
+      currencies: Array.isArray(row.currencies) ? row.currencies.map(String) : [],
+    }));
+  }
+
+  /**
    * Feature #8: Runs the What-If Auto-Execution Simulator over the user's real closed trades.
    */
   static async simulateForUser(
@@ -397,6 +435,9 @@ export class AutoExecutionAuditService {
 
     if (input.accountId && input.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(input.accountId)) {
       filter.accountId = new mongoose.Types.ObjectId(input.accountId);
+    }
+    if (input.symbol && input.symbol.trim().toUpperCase() !== 'ALL') {
+      filter.symbol = new RegExp(`^${input.symbol.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     }
     if (input.startDate || input.endDate) {
       filter.tradeDate = {};
@@ -546,6 +587,9 @@ export class AutoExecutionAuditService {
 
     if (input.accountId && input.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(input.accountId)) {
       filter.accountId = new mongoose.Types.ObjectId(input.accountId);
+    }
+    if (input.symbol && input.symbol.trim().toUpperCase() !== 'ALL') {
+      filter.symbol = new RegExp(`^${input.symbol.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     }
     if (input.startDate || input.endDate) {
       filter.tradeDate = {};

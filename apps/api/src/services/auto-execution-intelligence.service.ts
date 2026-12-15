@@ -264,11 +264,22 @@ export class AutoExecutionIntelligenceService {
     const scorecards: IShadowTestScorecard[] = [];
 
     for (const cfg of active) {
-      const startMs = Date.parse(cfg.startedAt);
-      const daysElapsed = Math.max(0, Math.floor((nowMs - startMs) / 86400_000));
-      const daysRemaining = Math.max(0, cfg.durationDays - daysElapsed);
-      const progressPercent = Math.min(100, Math.round(((nowMs - startMs) / (cfg.durationDays * 86400_000)) * 100));
       const startDateYmd = cfg.startedAt.slice(0, 10);
+      const startDayMs = Date.UTC(
+        Number(startDateYmd.slice(0, 4)),
+        Number(startDateYmd.slice(5, 7)) - 1,
+        Number(startDateYmd.slice(8, 10))
+      );
+      const todayYmd = new Date(nowMs).toISOString().slice(0, 10);
+      const todayDayMs = Date.UTC(
+        Number(todayYmd.slice(0, 4)),
+        Number(todayYmd.slice(5, 7)) - 1,
+        Number(todayYmd.slice(8, 10))
+      );
+      const calendarDaysDiff = Math.max(0, Math.round((todayDayMs - startDayMs) / 86400_000));
+      const daysElapsed = Math.min(cfg.durationDays, calendarDaysDiff + 1);
+      const daysRemaining = Math.max(0, cfg.durationDays - daysElapsed);
+      const progressPercent = Math.min(100, Math.round((daysElapsed / Math.max(1, cfg.durationDays)) * 100));
       const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${handsOffMode ? '1' : '0'}`;
       const bucketTrades = bucketCache.get(key) || [];
 

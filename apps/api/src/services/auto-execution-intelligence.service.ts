@@ -162,7 +162,10 @@ export class AutoExecutionIntelligenceService {
       symbol: normSymbol || undefined,
       direction: normDirection,
       session: normSession || undefined,
-      rules: payload.rules,
+      rules: {
+        ...payload.rules,
+        allowPostExitCandles: true,
+      },
       durationDays,
       startedAt: now.toISOString(),
       expiresAt: expires.toISOString(),
@@ -210,8 +213,17 @@ export class AutoExecutionIntelligenceService {
    * Evaluates live forward Shadow P&L vs Manual P&L for every active Shadow-Test.
    * Loads trades + OHLC candles ONCE per unique (accountId, symbol, startDate) bucket
    * so 30+ active shadow tests across multiple instruments evaluate in milliseconds.
+   *
+   * handsOffMode = true (default): True Hands-Off Auto-Execution proof — ignores early manual
+   * exits and replays stored post-exit OHLC candles until Initial -1R SL, BE SL, Trail SL,
+   * Giveback Shield, Stagnation Stop, or Target triggers.
+   * handsOffMode = false: Manual-Assist Overlay — stops at your real manual exit if no rule triggered earlier.
    */
-  static async listShadowTestScorecards(userId: string): Promise<IShadowTestScorecard[]> {
+  static async listShadowTestScorecards(
+    userId: string,
+    options: { handsOffMode?: boolean } = {}
+  ): Promise<IShadowTestScorecard[]> {
+    const handsOffMode = options.handsOffMode !== false;
     const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
     const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
       ? (user!.liveWatcherSettings as any).shadowTests
@@ -222,7 +234,7 @@ export class AutoExecutionIntelligenceService {
 
     const nowMs = Date.now();
 
-    // Preload trades + OHLC once per unique (accountId, symbol, startDateYmd, allowPostExit) bucket
+    // Preload trades + OHLC once per unique (accountId, symbol, startDateYmd, handsOffMode) bucket
     const bucketCache = new Map<string, SimulationHistoricalTrade[]>();
     const uniqueBuckets = new Map<
       string,
@@ -231,14 +243,13 @@ export class AutoExecutionIntelligenceService {
 
     for (const cfg of active) {
       const startDateYmd = cfg.startedAt.slice(0, 10);
-      const allowPostExit = Boolean(cfg.rules?.allowPostExitCandles);
-      const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${allowPostExit ? '1' : '0'}`;
+      const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${handsOffMode ? '1' : '0'}`;
       if (!uniqueBuckets.has(key)) {
         uniqueBuckets.set(key, {
           accountId: cfg.accountId,
           symbol: cfg.symbol,
           startDate: startDateYmd,
-          allowPostExitCandles: allowPostExit,
+          allowPostExitCandles: handsOffMode,
         });
       }
     }
@@ -258,12 +269,12 @@ export class AutoExecutionIntelligenceService {
       const daysRemaining = Math.max(0, cfg.durationDays - daysElapsed);
       const progressPercent = Math.min(100, Math.round(((nowMs - startMs) / (cfg.durationDays * 86400_000)) * 100));
       const startDateYmd = cfg.startedAt.slice(0, 10);
-      const allowPostExit = Boolean(cfg.rules?.allowPostExitCandles);
-      const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${allowPostExit ? '1' : '0'}`;
+      const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${handsOffMode ? '1' : '0'}`;
       const bucketTrades = bucketCache.get(key) || [];
 
       const sim = simulateAutoExecutionRules(bucketTrades, {
         ...cfg.rules,
+        allowPostExitCandles: handsOffMode,
         accountId: cfg.accountId,
         symbol: cfg.symbol,
         direction: cfg.direction,
@@ -306,6 +317,42 @@ export class AutoExecutionIntelligenceService {
     }
 
     return scorecards;
+  }
+
+  static async getShadowTestDrilldown(
+    userId: string,
+    id: string,
+    options: { handsOffMode?: boolean } = {}
+  ) {
+    const handsOffMode = options.handsOffMode !== false;
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+    const cfg = tests.find((t) => t.id === id);
+    if (!cfg) {
+      throw new Error('Shadow-Test not found.');
+    }
+
+    const startDateYmd = cfg.startedAt.slice(0, 10);
+    const trades = await AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
+      accountId: cfg.accountId,
+      symbol: cfg.symbol,
+      startDate: startDateYmd,
+      allowPostExitCandles: handsOffMode,
+    });
+
+    const simulation = simulateAutoExecutionRules(trades, {
+      ...cfg.rules,
+      allowPostExitCandles: handsOffMode,
+      accountId: cfg.accountId,
+      symbol: cfg.symbol,
+      direction: cfg.direction,
+      session: cfg.session,
+      startDate: startDateYmd,
+    });
+
+    return { config: cfg, handsOffMode, simulation };
   }
 
   static async deleteShadowTest(userId: string, id: string): Promise<void> {

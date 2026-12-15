@@ -656,7 +656,6 @@ function replayTradeWithCandles(
 
   const canExtendPostExit =
     rules.allowPostExitCandles &&
-    rules.finalTargetEnabled &&
     actualRD.gt(-0.95);
 
   const sortedCandles = getCachedSortedCandles(t, canExtendPostExit);

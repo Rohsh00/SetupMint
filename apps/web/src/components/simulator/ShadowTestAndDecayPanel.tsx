@@ -9,9 +9,15 @@ import {
   Chip,
   CircularProgress,
   Collapse,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Grid,
   IconButton,
   LinearProgress,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
   alpha,
@@ -27,14 +33,19 @@ import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRounded from '@mui/icons-material/ExpandLessRounded';
 import EmojiEventsRounded from '@mui/icons-material/EmojiEventsRounded';
 import CandlestickChartRounded from '@mui/icons-material/CandlestickChartRounded';
+import CloseRounded from '@mui/icons-material/CloseRounded';
+import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import type {
   IAutoExecutionSimulationCurrencyBreakdown,
+  IAutoExecutionSimulationResult,
   IEdgeDecayReport,
+  IShadowTestConfig,
   IShadowTestScorecard,
 } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
 import { toast } from '../../context/ToastContext.js';
 import { FreshnessChip } from './PeriodRegimePanel.js';
+import { SimulatorResultsView } from './SimulatorResultsView.js';
 
 interface Props {
   onPromoted?: () => void;
@@ -69,16 +80,50 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
   const [checkingDecay, setCheckingDecay] = useState(false);
   const [decayReport, setDecayReport] = useState<IEdgeDecayReport | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [handsOffMode, setHandsOffMode] = useState<boolean>(true);
+  const [drilldownState, setDrilldownState] = useState<{
+    open: boolean;
+    loading: boolean;
+    error: string | null;
+    config: IShadowTestConfig | null;
+    simulation: IAutoExecutionSimulationResult | null;
+  }>({ open: false, loading: false, error: null, config: null, simulation: null });
 
   const {
     data: shadowData,
     isLoading: loadingShadows,
     refetch: refetchShadows,
   } = useQuery({
-    queryKey: ['auto-exec-shadow-tests'],
-    queryFn: () => api.autoExecution.listShadowTests(),
+    queryKey: ['auto-exec-shadow-tests', handsOffMode],
+    queryFn: () => api.autoExecution.listShadowTests(handsOffMode),
     staleTime: 30_000,
   });
+
+  const handleOpenDrilldown = async (sc: IShadowTestScorecard) => {
+    setDrilldownState({
+      open: true,
+      loading: true,
+      error: null,
+      config: sc.config,
+      simulation: null,
+    });
+    try {
+      const res = await api.autoExecution.getShadowTestDrilldown(sc.config.id, handsOffMode);
+      setDrilldownState({
+        open: true,
+        loading: false,
+        error: null,
+        config: res.config,
+        simulation: res.simulation,
+      });
+    } catch (err: any) {
+      setDrilldownState((prev) => ({
+        ...prev,
+        loading: false,
+        error: err?.message || 'Failed to load trade-by-trade shadow proof.',
+      }));
+    }
+  };
 
   const scorecards: IShadowTestScorecard[] = shadowData?.scorecards || [];
 
@@ -189,20 +234,39 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                   Live Shadow-Test Forward Mode (Zero-Risk Proof)
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Silently replays your real live trades from the moment you start a 7-day shadow test — without touching broker orders — so you prove the edge forward before promoting to live.
+                  {handsOffMode
+                    ? 'True Hands-Off Mode: Assumes you only opened the trade with your Initial SL and took hands off — replays past early manual exits until Initial -1R SL, Auto-BE, Partial, Trail, Giveback, or Target hits.'
+                    : 'Manual-Assist Mode: Stops at your real manual exit if the auto-execution rule did not trigger earlier.'}
                 </Typography>
               </Box>
             </Box>
-            <Button
-              size="small"
-              variant="outlined"
-              color="info"
-              startIcon={<RefreshRounded />}
-              onClick={() => void refetchShadows()}
-              sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
-            >
-              Refresh Scorecards
-            </Button>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={handsOffMode ? 'HANDS_OFF' : 'ASSIST'}
+                onChange={(_, val) => {
+                  if (val) setHandsOffMode(val === 'HANDS_OFF');
+                }}
+              >
+                <ToggleButton value="HANDS_OFF" sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.72rem', px: 1.25 }}>
+                  Hands-Off Auto (SL / Target)
+                </ToggleButton>
+                <ToggleButton value="ASSIST" sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.72rem', px: 1.25 }}>
+                  Manual-Assist Overlay
+                </ToggleButton>
+              </ToggleButtonGroup>
+              <Button
+                size="small"
+                variant="outlined"
+                color="info"
+                startIcon={<RefreshRounded />}
+                onClick={() => void refetchShadows()}
+                sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+              >
+                Refresh
+              </Button>
+            </Box>
           </Box>
 
           {loadingShadows ? (
@@ -413,7 +477,17 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                                       {sc.verdict}
                                     </Typography>
 
-                                    <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 'auto', pt: 0.5 }}>
+                                    <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.75, mt: 'auto', pt: 0.5, flexWrap: 'wrap' }}>
+                                      <Button
+                                        size="small"
+                                        variant="outlined"
+                                        color="secondary"
+                                        startIcon={<FactCheckRounded sx={{ fontSize: 15 }} />}
+                                        onClick={() => void handleOpenDrilldown(sc)}
+                                        sx={{ textTransform: 'none', fontWeight: 800, borderRadius: 2 }}
+                                      >
+                                        Drill Down Proof
+                                      </Button>
                                       <Button
                                         size="small"
                                         variant="contained"
@@ -581,6 +655,60 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
           )}
         </CardContent>
       </Card>
+
+      {/* Trade-by-Trade Shadow-Test Proof Drill-Down Dialog */}
+      <Dialog
+        open={drilldownState.open}
+        onClose={() => setDrilldownState((prev) => ({ ...prev, open: false }))}
+        maxWidth="xl"
+        fullWidth
+      >
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <FactCheckRounded color="secondary" />
+            <Typography variant="h6" sx={{ fontWeight: 900 }}>
+              Shadow-Test Trade Proof: {drilldownState.config?.name || ''}
+            </Typography>
+            {drilldownState.config?.symbol && (
+              <Chip size="small" color="info" label={drilldownState.config.symbol} sx={{ fontWeight: 900 }} />
+            )}
+            <Chip
+              size="small"
+              color={handsOffMode ? 'success' : 'default'}
+              label={handsOffMode ? 'Hands-Off Auto (Post-Exit SL/BE/Target)' : 'Manual-Assist Overlay'}
+              sx={{ fontWeight: 800 }}
+            />
+          </Box>
+          <IconButton size="small" onClick={() => setDrilldownState((prev) => ({ ...prev, open: false }))}>
+            <CloseRounded />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent dividers>
+          {drilldownState.loading ? (
+            <Box sx={{ py: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5 }}>
+              <CircularProgress size={22} color="secondary" />
+              <Typography variant="body2" color="text.secondary">
+                Replaying exact 1m/5m OHLC candles for every live trade since {drilldownState.config?.startedAt.slice(0, 10)}...
+              </Typography>
+            </Box>
+          ) : drilldownState.error ? (
+            <Alert severity="error">{drilldownState.error}</Alert>
+          ) : drilldownState.simulation ? (
+            <SimulatorResultsView result={drilldownState.simulation} />
+          ) : (
+            <Alert severity="info">No trades tracked yet for this Shadow-Test.</Alert>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.25 }}>
+          <Button
+            variant="outlined"
+            onClick={() => setDrilldownState((prev) => ({ ...prev, open: false }))}
+            sx={{ textTransform: 'none', fontWeight: 800 }}
+          >
+            Close Proof
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

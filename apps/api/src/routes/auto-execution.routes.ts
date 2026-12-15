@@ -528,10 +528,30 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       });
     });
 
-    // Live Shadow-Test Forward Mode CRUD + Promote to Live
+    // Live Shadow-Test Forward Mode CRUD + Drill-Down + Promote to Live
     authed.get('/shadow-tests', async (req: any, reply) => {
-      const scorecards = await AutoExecutionIntelligenceService.listShadowTestScorecards(req.user!.id);
-      return reply.send({ success: true, data: { scorecards } });
+      const handsOffMode = String(req.query?.handsOff ?? 'true').toLowerCase() !== 'false';
+      const scorecards = await AutoExecutionIntelligenceService.listShadowTestScorecards(req.user!.id, {
+        handsOffMode,
+      });
+      return reply.send({ success: true, data: { scorecards, handsOffMode } });
+    });
+
+    authed.get('/shadow-tests/:id/drilldown', async (req: any, reply) => {
+      try {
+        const handsOffMode = String(req.query?.handsOff ?? 'true').toLowerCase() !== 'false';
+        const res = await AutoExecutionIntelligenceService.getShadowTestDrilldown(
+          req.user!.id,
+          String(req.params.id),
+          { handsOffMode }
+        );
+        return reply.send({ success: true, data: res });
+      } catch (err: any) {
+        return reply.status(404).send({
+          success: false,
+          error: { code: 'SHADOW_NOT_FOUND', message: err?.message || 'Shadow-Test not found.' },
+        });
+      }
     });
 
     authed.post('/shadow-tests', async (req: any, reply) => {

@@ -1913,10 +1913,16 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(params),
       }),
-    listShadowTests: () =>
-      request<{ scorecards: import('@tradevault/shared').IShadowTestScorecard[] }>(
-        '/auto-execution/shadow-tests'
+    listShadowTests: (handsOff = true) =>
+      request<{ scorecards: import('@tradevault/shared').IShadowTestScorecard[]; handsOffMode?: boolean }>(
+        `/auto-execution/shadow-tests?handsOff=${handsOff ? 'true' : 'false'}`
       ),
+    getShadowTestDrilldown: (id: string, handsOff = true) =>
+      request<{
+        config: import('@tradevault/shared').IShadowTestConfig;
+        handsOffMode: boolean;
+        simulation: import('@tradevault/shared').IAutoExecutionSimulationResult;
+      }>(`/auto-execution/shadow-tests/${encodeURIComponent(id)}/drilldown?handsOff=${handsOff ? 'true' : 'false'}`),
     startShadowTest: (payload: {
       name: string;
       ruleSummary: string;

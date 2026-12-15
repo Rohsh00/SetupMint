@@ -15,6 +15,7 @@ export class ExcursionReconciliationWorker {
   private static isRunning = false;
   private static timer: NodeJS.Timeout | null = null;
   private static isProcessing = false;
+  private static rateLimitedUntil = 0;
 
   /**
    * Starts the background daemon (checks once every 60 seconds)
@@ -57,25 +58,40 @@ export class ExcursionReconciliationWorker {
    */
   static async runCycle(batchLimit = 5): Promise<number> {
     if (this.isProcessing) return 0;
+    const now = Date.now();
+    if (now < this.rateLimitedUntil) {
+      return 0;
+    }
     this.isProcessing = true;
 
     try {
-      const now = Date.now();
       // Only process trades closed at least 15 minutes ago
       const minAgeThreshold = new Date(now - 15 * 60 * 1000);
       // Bound lookback to the last 45 days
       const maxAgeThreshold = new Date(now - 45 * 24 * 60 * 60 * 1000);
+      // Cooldown: never re-query a trade attempted within the last 30 minutes
+      const retryCooldownThreshold = new Date(now - 30 * 60 * 1000);
 
       const candidateTrades = await Trade.find({
         status: 'CLOSED',
         exitTime: { $lte: minAgeThreshold, $gte: maxAgeThreshold },
-        $or: [
-          { 'calculated.excursion.isPostExitPending': true },
+        $and: [
           {
-            'calculated.excursion.status': { $in: ['COMPUTED', 'COMPLETED'] },
             $or: [
-              { 'calculated.excursion.postExitCandleCount': { $exists: false } },
-              { 'calculated.excursion.postExitCandleCount': 0 },
+              { 'calculated.excursion.isPostExitPending': true },
+              {
+                'calculated.excursion.status': { $in: ['COMPUTED', 'COMPLETED'] },
+                $or: [
+                  { 'calculated.excursion.postExitCandleCount': { $exists: false } },
+                  { 'calculated.excursion.postExitCandleCount': 0 },
+                ],
+              },
+            ],
+          },
+          {
+            $or: [
+              { 'calculated.excursion.computedAt': { $exists: false } },
+              { 'calculated.excursion.computedAt': { $lte: retryCooldownThreshold } },
             ],
           },
         ],
@@ -93,6 +109,13 @@ export class ExcursionReconciliationWorker {
       for (const t of candidateTrades) {
         try {
           const res = await FyersService.computeExcursionForTrade(t._id, t.userId, true);
+          if (res?.failureReason && /RATE_LIMITED|429/i.test(res.failureReason)) {
+            this.rateLimitedUntil = Date.now() + 15 * 60 * 1000;
+            console.warn(
+              `[ExcursionReconciliationWorker] Upstream rate-limited (429) on ${t.symbol} — pausing reconciliation for 15 minutes.`
+            );
+            break;
+          }
           if (res && (res.status === 'COMPLETED' || res.status === 'COMPUTED')) {
             updatedCount++;
             console.log(

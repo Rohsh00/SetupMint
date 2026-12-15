@@ -2249,8 +2249,11 @@ export class FyersService {
       provider: options?.provider || 'AUTO',
     });
 
-    // If 1m unavailable from provider, fallback to 5m, then D
-    if (!candleResult.ok || !candleResult.candles || candleResult.candles.length === 0) {
+    // If 1m unavailable from provider (and NOT rate-limited!), fallback to 5m, then D
+    if (
+      (!candleResult.ok && candleResult.reason !== 'RATE_LIMITED') ||
+      (candleResult.ok && (!candleResult.candles || candleResult.candles.length === 0))
+    ) {
       const fallbackRes = '5';
       barMinutes = 5;
       from = moment(trade.entryTime).subtract(5 * barMinutes, 'minutes').toDate();
@@ -2333,6 +2336,7 @@ export class FyersService {
           reversedAfterStopHit: false,
           candleCount: 0,
           excursionFlags: [],
+          failureReason: candleResult.reason === 'RATE_LIMITED' ? 'RATE_LIMITED (429)' : undefined,
           warnings: ['Derived from real-time live execution telemetry'],
         };
         await trade.save();

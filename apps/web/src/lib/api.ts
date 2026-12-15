@@ -1898,6 +1898,8 @@ export const api = {
         vaultDaysUpdated: number;
         fetchedCount: number;
         failedCount: number;
+        rateLimited?: boolean;
+        rateLimitMessage?: string;
         coverage: {
           totalTrades: number;
           exact1mCount: number;

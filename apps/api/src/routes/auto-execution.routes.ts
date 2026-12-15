@@ -467,17 +467,23 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       const limit = Math.min(25, Math.max(1, Number(maxFetch ?? 15)));
       const targets = before.missingTradeIds.slice(0, limit);
       const targetTrades = targets.length
-        ? await Trade.find({ _id: { $in: targets }, userId: req.user!.id }).lean()
+        ? await Trade.find({ _id: { $in: targets }, userId: req.user!.id })
+            .sort({ tradeDate: -1 })
+            .lean()
         : [];
       let fetchedCount = 0;
       let failedCount = 0;
+      let rateLimited = false;
+      let rateLimitMessage: string | undefined;
+      const deadlineMs = Date.now() + 25_000;
 
       for (const tr of targetTrades as any[]) {
+        if (Date.now() > deadlineMs) break;
         try {
           const entryMs = tr.entryTime ? new Date(tr.entryTime).getTime() : new Date(tr.tradeDate).getTime();
           const exitMs = tr.exitTime ? new Date(tr.exitTime).getTime() : entryMs + 4 * 3600_000;
           const from = new Date(entryMs - 30 * 60_000);
-          const to = new Date(exitMs + 30 * 60_000);
+          const to = new Date(exitMs + 60 * 60_000);
 
           const res1m = await MarketDataService.getCandlesWithFallback({
             trade: tr,
@@ -491,6 +497,14 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
             fetchedCount += 1;
             continue;
           }
+          if (!res1m.ok && res1m.reason === 'RATE_LIMITED') {
+            rateLimited = true;
+            rateLimitMessage = res1m.message || 'Broker historical data API rate-limited (429). Please retry in a few minutes.';
+            failedCount += 1;
+            break;
+          }
+          if (Date.now() > deadlineMs) break;
+
           const res5m = await MarketDataService.getCandlesWithFallback({
             trade: tr,
             resolution: '5',
@@ -503,6 +517,11 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
             fetchedCount += 1;
           } else {
             failedCount += 1;
+            if (!res5m.ok && res5m.reason === 'RATE_LIMITED') {
+              rateLimited = true;
+              rateLimitMessage = res5m.message || 'Broker historical data API rate-limited (429). Please retry in a few minutes.';
+              break;
+            }
           }
         } catch {
           failedCount += 1;
@@ -523,6 +542,8 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
           vaultDaysUpdated: migration.daysUpdated,
           fetchedCount,
           failedCount,
+          rateLimited,
+          rateLimitMessage,
           coverage: after,
         },
       });

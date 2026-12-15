@@ -216,9 +216,16 @@ export function RuleSimulatorPage() {
         maxFetch: 15,
       });
       setOhlcCoverage(res.coverage);
-      toast.success(
-        `OHLC Vault updated: ${res.coverage.coveredCount}/${res.coverage.totalTrades} trades covered (${res.coverage.coveragePercent}%) · ${res.fetchedCount} fetched, ${res.vaultDaysUpdated} vault days compressed.`
-      );
+      if (res.rateLimited) {
+        toast.warning(
+          res.rateLimitMessage ||
+            `Broker OHLC API rate-limited (429). Fetched ${res.fetchedCount} trade(s) before pausing — retry in a few minutes.`
+        );
+      } else {
+        toast.success(
+          `OHLC Vault updated: ${res.coverage.coveredCount}/${res.coverage.totalTrades} trades covered (${res.coverage.coveragePercent}%) · ${res.fetchedCount} fetched, ${res.vaultDaysUpdated} vault days compressed.`
+        );
+      }
     } catch (err: any) {
       toast.error(err?.message || 'Failed to backfill OHLC candles.');
     } finally {

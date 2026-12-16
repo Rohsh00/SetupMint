@@ -1944,6 +1944,33 @@ export const api = {
       request<{ deleted: boolean }>(`/auto-execution/shadow-tests/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+    addShadowManualTrade: (payload: {
+      shadowTestId?: string;
+      applyToAllInSymbol?: boolean;
+      symbol: string;
+      direction: 'LONG' | 'SHORT';
+      entryTime: string;
+      exitTime?: string;
+      entryPrice: number;
+      stopLoss: number;
+      exitPrice?: number;
+      riskAmount?: number;
+      currency?: string;
+      peakMfeR?: number;
+      notes?: string;
+    }) =>
+      request<{
+        manualTrade: import('@tradevault/shared').IShadowManualTrade;
+        updatedShadowCount: number;
+      }>('/auto-execution/shadow-tests/manual-trades', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    deleteShadowManualTrade: (manualTradeId: string) =>
+      request<{ removedFrom: number }>(
+        `/auto-execution/shadow-tests/manual-trades/${encodeURIComponent(manualTradeId)}`,
+        { method: 'DELETE' }
+      ),
     promoteShadowTest: (id: string) =>
       request<{ message: string }>(`/auto-execution/shadow-tests/${encodeURIComponent(id)}/promote`, {
         method: 'POST',

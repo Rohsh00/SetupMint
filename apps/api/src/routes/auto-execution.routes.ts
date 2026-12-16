@@ -592,6 +592,32 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       }
     });
 
+    authed.post('/shadow-tests/manual-trades', async (req: any, reply) => {
+      try {
+        const res = await AutoExecutionIntelligenceService.addManualTradeToShadowTests(
+          req.user!.id,
+          req.body || {}
+        );
+        return reply.send({ success: true, data: res });
+      } catch (err: any) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'MANUAL_SHADOW_TRADE_ERROR',
+            message: err?.message || 'Unable to add manual shadow trade.',
+          },
+        });
+      }
+    });
+
+    authed.delete('/shadow-tests/manual-trades/:manualTradeId', async (req: any, reply) => {
+      const removedFrom = await AutoExecutionIntelligenceService.removeManualTradeFromShadowTests(
+        req.user!.id,
+        String(req.params.manualTradeId)
+      );
+      return reply.send({ success: true, data: { removedFrom } });
+    });
+
     authed.delete('/shadow-tests/:id', async (req: any, reply) => {
       await AutoExecutionIntelligenceService.deleteShadowTest(req.user!.id, String(req.params.id));
       return reply.send({ success: true, data: { deleted: true } });

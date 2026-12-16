@@ -1,8 +1,10 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import type {
   IAutoExecutionSimulationInput,
   IEdgeDecayCheckItem,
   IEdgeDecayReport,
+  IShadowManualTrade,
   IShadowTestConfig,
   IShadowTestScorecard,
 } from '@tradevault/shared';
@@ -10,6 +12,7 @@ import { DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
 import { simulateAutoExecutionRules, type SimulationHistoricalTrade } from '@tradevault/financial-engine';
 import { TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
+import { OhlcVaultService } from './market-data/ohlc-vault.service.js';
 
 function liveProfileToSimRules(p: any): IAutoExecutionSimulationInput {
   const s = { ...DEFAULT_LIVE_WATCHER_SETTINGS, ...(p || {}) };
@@ -263,6 +266,19 @@ export class AutoExecutionIntelligenceService {
 
     const scorecards: IShadowTestScorecard[] = [];
 
+    // Hydrate OHLC candles from shared MarketCandleDay vault for any manual shadow trades
+    const manualById = new Map<string, IShadowManualTrade>();
+    for (const cfg of active) {
+      for (const mt of cfg.manualTrades || []) {
+        if (!manualById.has(mt.id)) manualById.set(mt.id, mt);
+      }
+    }
+    const manualSimMap = await this.buildManualSimulationTrades(
+      userId,
+      Array.from(manualById.values()),
+      handsOffMode
+    );
+
     for (const cfg of active) {
       const startDateYmd = cfg.startedAt.slice(0, 10);
       const startDayMs = Date.UTC(
@@ -282,9 +298,15 @@ export class AutoExecutionIntelligenceService {
       const progressPercent = Math.min(100, Math.round((daysElapsed / Math.max(1, cfg.durationDays)) * 100));
       const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${handsOffMode ? '1' : '0'}`;
       const bucketTrades = bucketCache.get(key) || [];
+      const manualTradesForCfg = (cfg.manualTrades || [])
+        .map((mt) => manualSimMap.get(mt.id))
+        .filter((x): x is SimulationHistoricalTrade => Boolean(x));
+      const combinedTrades =
+        manualTradesForCfg.length > 0 ? [...bucketTrades, ...manualTradesForCfg] : bucketTrades;
 
-      const sim = simulateAutoExecutionRules(bucketTrades, {
+      const sim = simulateAutoExecutionRules(combinedTrades, {
         ...cfg.rules,
+        onlyCandleReplayed: manualTradesForCfg.length > 0 ? false : cfg.rules.onlyCandleReplayed,
         allowPostExitCandles: handsOffMode,
         accountId: cfg.accountId,
         symbol: cfg.symbol,
@@ -314,6 +336,7 @@ export class AutoExecutionIntelligenceService {
         daysRemaining,
         progressPercent,
         tradesEvaluated: sim.tradesEvaluated,
+        manualTradesCount: manualTradesForCfg.length,
         candleReplayedCount: sim.candleReplayedCount,
         actualTotalR: sim.actualTotalR,
         shadowTotalR: sim.simulatedTotalR,
@@ -328,6 +351,188 @@ export class AutoExecutionIntelligenceService {
     }
 
     return scorecards;
+  }
+
+  private static async buildManualSimulationTrades(
+    userId: string,
+    manualTrades: IShadowManualTrade[],
+    handsOffMode: boolean
+  ): Promise<Map<string, SimulationHistoricalTrade>> {
+    const out = new Map<string, SimulationHistoricalTrade>();
+    if (!manualTrades || manualTrades.length === 0) return out;
+
+    const uId = new mongoose.Types.ObjectId(userId);
+    const pseudoDocs = manualTrades.map((mt) => ({
+      _id: mt.id,
+      symbol: mt.symbol,
+      entryTime: new Date(mt.entryTime),
+      exitTime: new Date(mt.exitTime),
+      tradeDate: new Date(mt.entryTime),
+    }));
+
+    let bestSnapshotByTrade = new Map<string, { candles: any[]; resolution: string }>();
+    try {
+      const loaded = await OhlcVaultService.loadCandlesForTrades(uId, pseudoDocs, handsOffMode);
+      bestSnapshotByTrade = loaded.bestSnapshotByTrade;
+    } catch {
+      // Non-fatal: manual trade still evaluates via exitPrice / peakMfeR
+    }
+
+    for (const mt of manualTrades) {
+      const riskDist = Math.abs(mt.entryPrice - mt.stopLoss);
+      if (riskDist <= 0) continue;
+      const move =
+        mt.direction === 'LONG' ? mt.exitPrice - mt.entryPrice : mt.entryPrice - mt.exitPrice;
+      const realizedR = Number((move / riskDist).toFixed(4));
+      const riskAmt = Math.max(0.01, Number(mt.riskAmount || 10));
+      const netPnL = Number((realizedR * riskAmt).toFixed(2));
+      const snap = bestSnapshotByTrade.get(mt.id);
+      const entryMs = new Date(mt.entryTime).getTime();
+      const exitMs = new Date(mt.exitTime).getTime();
+
+      out.set(mt.id, {
+        id: mt.id,
+        symbol: mt.symbol,
+        direction: mt.direction,
+        date: mt.date || mt.entryTime.slice(0, 10),
+        currency: mt.currency || 'USD',
+        netPnL,
+        realizedR,
+        initialRiskAmount: riskAmt,
+        entryPrice: mt.entryPrice,
+        exitPrice: mt.exitPrice,
+        initialStopLoss: mt.stopLoss,
+        entryTimeMs: Number.isFinite(entryMs) ? entryMs : undefined,
+        exitTimeMs: Number.isFinite(exitMs) ? exitMs : undefined,
+        peakMfeR: typeof mt.peakMfeR === 'number' ? mt.peakMfeR : Math.max(0, realizedR),
+        candles: snap?.candles,
+        candleResolution: snap?.resolution,
+      });
+    }
+
+    return out;
+  }
+
+  static async addManualTradeToShadowTests(
+    userId: string,
+    payload: {
+      shadowTestId?: string;
+      applyToAllInSymbol?: boolean;
+      symbol: string;
+      direction: 'LONG' | 'SHORT';
+      entryTime: string;
+      exitTime?: string;
+      entryPrice: number;
+      stopLoss: number;
+      exitPrice?: number;
+      riskAmount?: number;
+      currency?: string;
+      peakMfeR?: number;
+      notes?: string;
+    }
+  ): Promise<{ manualTrade: IShadowManualTrade; updatedShadowCount: number }> {
+    const symbol = String(payload.symbol || '').trim().toUpperCase();
+    if (!symbol) throw new Error('Symbol is required.');
+
+    const direction: 'LONG' | 'SHORT' = payload.direction === 'SHORT' ? 'SHORT' : 'LONG';
+    const entryPrice = Number(payload.entryPrice);
+    const stopLoss = Number(payload.stopLoss);
+    if (!Number.isFinite(entryPrice) || entryPrice <= 0) throw new Error('Valid entry price is required.');
+    if (!Number.isFinite(stopLoss) || stopLoss <= 0) throw new Error('Valid stop-loss price is required.');
+    if (direction === 'LONG' && stopLoss >= entryPrice) {
+      throw new Error('For a LONG trade, Stop-Loss must be below Entry Price.');
+    }
+    if (direction === 'SHORT' && stopLoss <= entryPrice) {
+      throw new Error('For a SHORT trade, Stop-Loss must be above Entry Price.');
+    }
+
+    const exitPrice =
+      payload.exitPrice !== undefined && payload.exitPrice !== null && Number.isFinite(Number(payload.exitPrice)) && Number(payload.exitPrice) > 0
+        ? Number(payload.exitPrice)
+        : entryPrice;
+    const entryMs = Date.parse(payload.entryTime);
+    if (!Number.isFinite(entryMs)) throw new Error('Valid entry date/time is required.');
+    const exitMs = payload.exitTime && Number.isFinite(Date.parse(payload.exitTime))
+      ? Math.max(entryMs + 60_000, Date.parse(payload.exitTime))
+      : entryMs + 60 * 60_000;
+
+    const currency = String(payload.currency || (/(NIFTY|BANKNIFTY|CRUDE|GOLDM|SILVER|NATURALGAS)/i.test(symbol) ? 'INR' : 'USD')).toUpperCase();
+    const riskAmount = Math.max(0.01, Number(payload.riskAmount || (currency === 'INR' ? 3000 : 10)));
+
+    const manualTrade: IShadowManualTrade = {
+      id: `shmt_${crypto.randomBytes(6).toString('hex')}`,
+      symbol,
+      direction,
+      date: new Date(entryMs).toISOString().slice(0, 10),
+      entryTime: new Date(entryMs).toISOString(),
+      exitTime: new Date(exitMs).toISOString(),
+      entryPrice,
+      stopLoss,
+      exitPrice,
+      riskAmount,
+      currency,
+      peakMfeR:
+        payload.peakMfeR !== undefined && payload.peakMfeR !== null && Number.isFinite(Number(payload.peakMfeR))
+          ? Math.max(0, Number(payload.peakMfeR))
+          : undefined,
+      notes: payload.notes ? String(payload.notes).trim().slice(0, 200) : undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+
+    let updatedShadowCount = 0;
+    const updatedTests = tests.map((t) => {
+      if (t.status !== 'ACTIVE') return t;
+      const matchesTarget = payload.applyToAllInSymbol !== false
+        ? (t.symbol || '').toUpperCase() === symbol || !t.symbol
+        : t.id === payload.shadowTestId;
+      if (!matchesTarget) return t;
+      updatedShadowCount += 1;
+      const existingManual = Array.isArray(t.manualTrades) ? t.manualTrades : [];
+      return {
+        ...t,
+        manualTrades: [manualTrade, ...existingManual].slice(0, 50),
+      };
+    });
+
+    if (updatedShadowCount === 0) {
+      throw new Error(`No active Shadow-Tests matched ${symbol}.`);
+    }
+
+    await User.findByIdAndUpdate(userId, {
+      $set: { 'liveWatcherSettings.shadowTests': updatedTests },
+    });
+
+    return { manualTrade, updatedShadowCount };
+  }
+
+  static async removeManualTradeFromShadowTests(userId: string, manualTradeId: string): Promise<number> {
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+
+    let removedFrom = 0;
+    const updatedTests = tests.map((t) => {
+      const list = Array.isArray(t.manualTrades) ? t.manualTrades : [];
+      const nextList = list.filter((mt) => mt.id !== manualTradeId);
+      if (nextList.length !== list.length) {
+        removedFrom += 1;
+        return { ...t, manualTrades: nextList };
+      }
+      return t;
+    });
+
+    if (removedFrom > 0) {
+      await User.findByIdAndUpdate(userId, {
+        $set: { 'liveWatcherSettings.shadowTests': updatedTests },
+      });
+    }
+    return removedFrom;
   }
 
   static async getShadowTestDrilldown(
@@ -346,15 +551,25 @@ export class AutoExecutionIntelligenceService {
     }
 
     const startDateYmd = cfg.startedAt.slice(0, 10);
-    const trades = await AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
-      accountId: cfg.accountId,
-      symbol: cfg.symbol,
-      startDate: startDateYmd,
-      allowPostExitCandles: handsOffMode,
-    });
+    const [trades, manualSimMap] = await Promise.all([
+      AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
+        accountId: cfg.accountId,
+        symbol: cfg.symbol,
+        startDate: startDateYmd,
+        allowPostExitCandles: handsOffMode,
+      }),
+      this.buildManualSimulationTrades(userId, cfg.manualTrades || [], handsOffMode),
+    ]);
 
-    const simulation = simulateAutoExecutionRules(trades, {
+    const manualTradesForCfg = (cfg.manualTrades || [])
+      .map((mt) => manualSimMap.get(mt.id))
+      .filter((x): x is SimulationHistoricalTrade => Boolean(x));
+    const combinedTrades =
+      manualTradesForCfg.length > 0 ? [...trades, ...manualTradesForCfg] : trades;
+
+    const simulation = simulateAutoExecutionRules(combinedTrades, {
       ...cfg.rules,
+      onlyCandleReplayed: manualTradesForCfg.length > 0 ? false : cfg.rules.onlyCandleReplayed,
       allowPostExitCandles: handsOffMode,
       accountId: cfg.accountId,
       symbol: cfg.symbol,

@@ -3443,6 +3443,23 @@ export interface IPendingExecutionApproval {
   createdAt: string;
 }
 
+export interface IShadowManualTrade {
+  id: string;
+  symbol: string;
+  direction: 'LONG' | 'SHORT';
+  date: string; // YYYY-MM-DD
+  entryTime: string; // ISO timestamp
+  exitTime: string; // ISO timestamp
+  entryPrice: number;
+  stopLoss: number;
+  exitPrice: number;
+  riskAmount: number;
+  currency: string;
+  peakMfeR?: number;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface IShadowTestConfig {
   id: string;
   name: string;
@@ -3457,6 +3474,7 @@ export interface IShadowTestConfig {
   startedAt: string; // ISO date
   expiresAt: string; // ISO date
   status: 'ACTIVE' | 'PROMOTED' | 'STOPPED';
+  manualTrades?: IShadowManualTrade[];
 }
 
 export interface IShadowTestScorecard {
@@ -3465,6 +3483,7 @@ export interface IShadowTestScorecard {
   daysRemaining: number;
   progressPercent: number;
   tradesEvaluated: number;
+  manualTradesCount?: number;
   candleReplayedCount: number;
   actualTotalR: number;
   shadowTotalR: number;

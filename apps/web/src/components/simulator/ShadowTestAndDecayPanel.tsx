@@ -13,9 +13,16 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
+  FormControlLabel,
   Grid,
   IconButton,
+  InputLabel,
   LinearProgress,
+  MenuItem,
+  Select,
+  Switch,
+  TextField,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
@@ -35,10 +42,12 @@ import EmojiEventsRounded from '@mui/icons-material/EmojiEventsRounded';
 import CandlestickChartRounded from '@mui/icons-material/CandlestickChartRounded';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
+import AddRounded from '@mui/icons-material/AddRounded';
 import type {
   IAutoExecutionSimulationCurrencyBreakdown,
   IAutoExecutionSimulationResult,
   IEdgeDecayReport,
+  IShadowManualTrade,
   IShadowTestConfig,
   IShadowTestScorecard,
 } from '@tradevault/shared';
@@ -88,6 +97,132 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
     config: IShadowTestConfig | null;
     simulation: IAutoExecutionSimulationResult | null;
   }>({ open: false, loading: false, error: null, config: null, simulation: null });
+
+  const toLocalDateTimeInput = (d: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [savingManualTrade, setSavingManualTrade] = useState(false);
+  const [deletingManualId, setDeletingManualId] = useState<string | null>(null);
+  const [manualForm, setManualForm] = useState<{
+    shadowTestId?: string;
+    applyToAllInSymbol: boolean;
+    groupCount: number;
+    symbol: string;
+    direction: 'LONG' | 'SHORT';
+    entryTime: string;
+    exitTime: string;
+    entryPrice: string;
+    stopLoss: string;
+    exitPrice: string;
+    riskAmount: string;
+    currency: 'USD' | 'INR';
+    peakMfeR: string;
+    notes: string;
+  }>({
+    applyToAllInSymbol: true,
+    groupCount: 1,
+    symbol: '',
+    direction: 'LONG',
+    entryTime: toLocalDateTimeInput(new Date()),
+    exitTime: '',
+    entryPrice: '',
+    stopLoss: '',
+    exitPrice: '',
+    riskAmount: '10',
+    currency: 'USD',
+    peakMfeR: '',
+    notes: '',
+  });
+
+  const openAddManualModal = (sym: string, groupCount: number, shadowTestId?: string) => {
+    const cleanSym = sym && sym !== '__ALL_SYMBOLS__' ? sym.toUpperCase() : '';
+    const isInr = /(NIFTY|BANKNIFTY|CRUDE|GOLDM|SILVER|NATURALGAS)/i.test(cleanSym);
+    const now = new Date();
+    setManualForm({
+      shadowTestId,
+      applyToAllInSymbol: !shadowTestId,
+      groupCount,
+      symbol: cleanSym,
+      direction: 'LONG',
+      entryTime: toLocalDateTimeInput(now),
+      exitTime: '',
+      entryPrice: '',
+      stopLoss: '',
+      exitPrice: '',
+      riskAmount: isInr ? '3000' : '10',
+      currency: isInr ? 'INR' : 'USD',
+      peakMfeR: '',
+      notes: '',
+    });
+    setManualModalOpen(true);
+  };
+
+  const handleSaveManualTrade = async () => {
+    const entryPrice = Number(manualForm.entryPrice);
+    const stopLoss = Number(manualForm.stopLoss);
+    if (!manualForm.symbol.trim()) {
+      toast.error('Please enter an instrument symbol.');
+      return;
+    }
+    if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(stopLoss) || stopLoss <= 0) {
+      toast.error('Please enter valid Entry Price and Initial Stop-Loss.');
+      return;
+    }
+    if (manualForm.direction === 'LONG' && stopLoss >= entryPrice) {
+      toast.error('For a LONG trade, Stop-Loss must be below Entry Price.');
+      return;
+    }
+    if (manualForm.direction === 'SHORT' && stopLoss <= entryPrice) {
+      toast.error('For a SHORT trade, Stop-Loss must be above Entry Price.');
+      return;
+    }
+
+    setSavingManualTrade(true);
+    try {
+      const entryIso = new Date(manualForm.entryTime).toISOString();
+      const exitIso = manualForm.exitTime ? new Date(manualForm.exitTime).toISOString() : undefined;
+      const res = await api.autoExecution.addShadowManualTrade({
+        shadowTestId: manualForm.shadowTestId,
+        applyToAllInSymbol: manualForm.applyToAllInSymbol,
+        symbol: manualForm.symbol.trim().toUpperCase(),
+        direction: manualForm.direction,
+        entryTime: entryIso,
+        exitTime: exitIso,
+        entryPrice,
+        stopLoss,
+        exitPrice: manualForm.exitPrice ? Number(manualForm.exitPrice) : undefined,
+        riskAmount: manualForm.riskAmount ? Number(manualForm.riskAmount) : undefined,
+        currency: manualForm.currency,
+        peakMfeR: manualForm.peakMfeR ? Number(manualForm.peakMfeR) : undefined,
+        notes: manualForm.notes.trim() || undefined,
+      });
+      setManualModalOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+      toast.success(
+        `Added manual ${manualForm.direction} ${manualForm.symbol.toUpperCase()} trade to ${res.updatedShadowCount} Shadow-Test(s)!`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add manual shadow trade.');
+    } finally {
+      setSavingManualTrade(false);
+    }
+  };
+
+  const handleDeleteManualTrade = async (manualTradeId: string) => {
+    setDeletingManualId(manualTradeId);
+    try {
+      await api.autoExecution.deleteShadowManualTrade(manualTradeId);
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+      toast.info('Removed manual shadow trade.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to remove manual shadow trade.');
+    } finally {
+      setDeletingManualId(null);
+    }
+  };
 
   const {
     data: shadowData,
@@ -286,6 +421,13 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                 const isCollapsed = !expandedGroups[group.key];
                 const hasMultiple = group.items.length > 1;
                 const leader = group.items[0];
+                const uniqueManualTrades: IShadowManualTrade[] = Array.from(
+                  new Map(
+                    group.items
+                      .flatMap((it) => it.config.manualTrades || [])
+                      .map((mt) => [mt.id, mt] as const)
+                  ).values()
+                );
                 return (
                   <Box
                     key={group.key}
@@ -330,6 +472,15 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                           label={`${group.items.length} Shadow Rule${group.items.length > 1 ? 's' : ''}`}
                           sx={{ height: 21, fontSize: '0.67rem', fontWeight: 800 }}
                         />
+                        {uniqueManualTrades.length > 0 && (
+                          <Chip
+                            size="small"
+                            color="secondary"
+                            variant="outlined"
+                            label={`+${uniqueManualTrades.length} Manual Trade${uniqueManualTrades.length > 1 ? 's' : ''}`}
+                            sx={{ height: 21, fontSize: '0.66rem', fontWeight: 800 }}
+                          />
+                        )}
                         {hasMultiple && leader && (
                           <Chip
                             size="small"
@@ -340,13 +491,66 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                           />
                         )}
                       </Box>
-                      <IconButton size="small" aria-label="Toggle instrument shadow group">
-                        {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
-                      </IconButton>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="secondary"
+                          startIcon={<AddRounded sx={{ fontSize: 15 }} />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAddManualModal(group.key, group.items.length);
+                          }}
+                          sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.25, borderRadius: 1.75 }}
+                        >
+                          Add Manual Trade
+                        </Button>
+                        <IconButton size="small" aria-label="Toggle instrument shadow group">
+                          {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
+                        </IconButton>
+                      </Box>
                     </Box>
 
                     <Collapse in={!isCollapsed}>
-                      <Box sx={{ p: 1.5 }}>
+                      <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                        {uniqueManualTrades.length > 0 && (
+                          <Box
+                            sx={{
+                              p: 1.1,
+                              borderRadius: 1.75,
+                              border: '1px dashed',
+                              borderColor: alpha('#8b5cf6', 0.45),
+                              bgcolor: alpha('#8b5cf6', isDark ? 0.08 : 0.04),
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 0.6,
+                            }}
+                          >
+                            <Typography variant="caption" sx={{ fontWeight: 900, color: 'secondary.main' }}>
+                              Manually Added Shadow Trades ({uniqueManualTrades.length}) — isolated from your real broker journal:
+                            </Typography>
+                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                              {uniqueManualTrades.map((mt) => {
+                                const currSym = mt.currency === 'INR' ? '₹' : '$';
+                                return (
+                                  <Chip
+                                    key={mt.id}
+                                    size="small"
+                                    variant="outlined"
+                                    color="secondary"
+                                    label={`${mt.date} · ${mt.direction} ${mt.symbol} @ ${mt.entryPrice} (SL ${mt.stopLoss} · 1R ${currSym}${mt.riskAmount})`}
+                                    onDelete={
+                                      deletingManualId === mt.id
+                                        ? undefined
+                                        : () => void handleDeleteManualTrade(mt.id)
+                                    }
+                                    sx={{ fontWeight: 700, fontSize: '0.68rem' }}
+                                  />
+                                );
+                              })}
+                            </Box>
+                          </Box>
+                        )}
                         <Grid container spacing={1.5}>
                           {group.items.map((sc, idx) => {
                             const money = fmtMoneyByCurrency(sc.byCurrency);
@@ -655,6 +859,205 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
           )}
         </CardContent>
       </Card>
+
+      {/* Add Manual Shadow Trade Dialog */}
+      <Dialog
+        open={manualModalOpen}
+        onClose={() => !savingManualTrade && setManualModalOpen(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <AddRounded color="secondary" />
+            <Typography variant="h6" sx={{ fontWeight: 900 }}>
+              Add Manual Trade to Shadow-Tests
+            </Typography>
+          </Box>
+          <IconButton size="small" disabled={savingManualTrade} onClick={() => setManualModalOpen(false)}>
+            <CloseRounded />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+          <Alert severity="info" sx={{ borderRadius: 2, py: 0.5 }}>
+            Manual shadow trades are stored <strong>only inside your Shadow-Tests</strong> (never added to your real broker journal). Stored 1m/5m OHLC candles are automatically attached for exact bar-by-bar replay!
+          </Alert>
+
+          <Grid container spacing={1.5}>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label="Symbol"
+                size="small"
+                fullWidth
+                required
+                placeholder="e.g. XAUUSD or CRUDEOILMINI"
+                value={manualForm.symbol}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, symbol: e.target.value.toUpperCase() }))}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Direction</InputLabel>
+                <Select
+                  label="Direction"
+                  value={manualForm.direction}
+                  onChange={(e) => setManualForm((prev) => ({ ...prev, direction: e.target.value as 'LONG' | 'SHORT' }))}
+                >
+                  <MenuItem value="LONG">LONG (Buy)</MenuItem>
+                  <MenuItem value="SHORT">SHORT (Sell)</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label="Entry Date & Time"
+                type="datetime-local"
+                size="small"
+                fullWidth
+                required
+                value={manualForm.entryTime}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, entryTime: e.target.value }))}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label="Exit Date & Time (Optional)"
+                type="datetime-local"
+                size="small"
+                fullWidth
+                helperText="Defaults to +60m for Hands-Off OHLC replay"
+                value={manualForm.exitTime}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, exitTime: e.target.value }))}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </Grid>
+
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <TextField
+                label="Entry Price"
+                type="number"
+                size="small"
+                fullWidth
+                required
+                value={manualForm.entryPrice}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, entryPrice: e.target.value }))}
+                slotProps={{ htmlInput: { step: 'any' } }}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <TextField
+                label="Initial Stop-Loss"
+                type="number"
+                size="small"
+                fullWidth
+                required
+                value={manualForm.stopLoss}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, stopLoss: e.target.value }))}
+                slotProps={{ htmlInput: { step: 'any' } }}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <TextField
+                label="Manual Exit Price (Opt.)"
+                type="number"
+                size="small"
+                fullWidth
+                placeholder="Blank = 0R"
+                value={manualForm.exitPrice}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, exitPrice: e.target.value }))}
+                slotProps={{ htmlInput: { step: 'any' } }}
+              />
+            </Grid>
+
+            <Grid size={{ xs: 6, sm: 4 }}>
+              <TextField
+                label="1R Risk Amount"
+                type="number"
+                size="small"
+                fullWidth
+                value={manualForm.riskAmount}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, riskAmount: e.target.value }))}
+                slotProps={{ htmlInput: { step: 'any', min: '0.01' } }}
+              />
+            </Grid>
+            <Grid size={{ xs: 6, sm: 4 }}>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Currency</InputLabel>
+                <Select
+                  label="Currency"
+                  value={manualForm.currency}
+                  onChange={(e) => setManualForm((prev) => ({ ...prev, currency: e.target.value as 'USD' | 'INR' }))}
+                >
+                  <MenuItem value="USD">USD ($)</MenuItem>
+                  <MenuItem value="INR">INR (₹)</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <TextField
+                label="Peak MFE R (Optional)"
+                type="number"
+                size="small"
+                fullWidth
+                placeholder="e.g. 2.5"
+                helperText="Fallback if OHLC not cached"
+                value={manualForm.peakMfeR}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, peakMfeR: e.target.value }))}
+                slotProps={{ htmlInput: { step: '0.1', min: '0' } }}
+              />
+            </Grid>
+
+            <Grid size={{ xs: 12 }}>
+              <TextField
+                label="Notes (Optional)"
+                size="small"
+                fullWidth
+                placeholder="e.g. Missed London breakout setup, testing 1:4 vs Trail"
+                value={manualForm.notes}
+                onChange={(e) => setManualForm((prev) => ({ ...prev, notes: e.target.value }))}
+              />
+            </Grid>
+          </Grid>
+
+          {manualForm.groupCount > 1 && (
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={manualForm.applyToAllInSymbol}
+                  onChange={(e) => setManualForm((prev) => ({ ...prev, applyToAllInSymbol: e.target.checked }))}
+                />
+              }
+              label={
+                <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                  Apply to all {manualForm.groupCount} active {manualForm.symbol || 'matching'} Shadow-Tests at once
+                </Typography>
+              }
+            />
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.25 }}>
+          <Button
+            variant="outlined"
+            disabled={savingManualTrade}
+            onClick={() => setManualModalOpen(false)}
+            sx={{ textTransform: 'none', fontWeight: 800 }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="secondary"
+            disabled={savingManualTrade}
+            startIcon={savingManualTrade ? <CircularProgress size={14} color="inherit" /> : <AddRounded />}
+            onClick={() => void handleSaveManualTrade()}
+            sx={{ textTransform: 'none', fontWeight: 900 }}
+          >
+            {savingManualTrade ? 'Adding...' : 'Add Manual Shadow Trade'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Trade-by-Trade Shadow-Test Proof Drill-Down Dialog */}
       <Dialog

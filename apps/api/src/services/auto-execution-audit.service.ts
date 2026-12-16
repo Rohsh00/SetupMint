@@ -751,22 +751,31 @@ export class AutoExecutionAuditService {
       symbol?: string;
       startDate?: string;
       endDate?: string;
+      tradeIds?: string[];
       allowPostExitCandles?: boolean;
     }
   ): Promise<SimulationHistoricalTrade[]> {
     const uId = new mongoose.Types.ObjectId(userId);
     const filter: any = { userId: uId, status: 'CLOSED' };
 
-    if (input.accountId && input.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(input.accountId)) {
-      filter.accountId = new mongoose.Types.ObjectId(input.accountId);
-    }
-    if (input.symbol && input.symbol.trim().toUpperCase() !== 'ALL') {
-      filter.symbol = new RegExp(`^${input.symbol.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-    }
-    if (input.startDate || input.endDate) {
-      filter.tradeDate = {};
-      if (input.startDate) filter.tradeDate.$gte = new Date(`${input.startDate}T00:00:00.000Z`);
-      if (input.endDate) filter.tradeDate.$lte = new Date(`${input.endDate}T23:59:59.999Z`);
+    if (input.tradeIds && input.tradeIds.length > 0) {
+      const validIds = input.tradeIds
+        .filter((id) => mongoose.Types.ObjectId.isValid(id))
+        .map((id) => new mongoose.Types.ObjectId(id));
+      if (validIds.length === 0) return [];
+      filter._id = { $in: validIds };
+    } else {
+      if (input.accountId && input.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(input.accountId)) {
+        filter.accountId = new mongoose.Types.ObjectId(input.accountId);
+      }
+      if (input.symbol && input.symbol.trim().toUpperCase() !== 'ALL') {
+        filter.symbol = new RegExp(`^${input.symbol.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+      }
+      if (input.startDate || input.endDate) {
+        filter.tradeDate = {};
+        if (input.startDate) filter.tradeDate.$gte = new Date(`${input.startDate}T00:00:00.000Z`);
+        if (input.endDate) filter.tradeDate.$lte = new Date(`${input.endDate}T23:59:59.999Z`);
+      }
     }
 
     const [trades, accounts] = await Promise.all([

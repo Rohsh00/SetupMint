@@ -592,6 +592,43 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       }
     });
 
+    authed.get('/shadow-tests/candidate-trades', async (req: any, reply) => {
+      const symbol = req.query?.symbol ? String(req.query.symbol) : undefined;
+      const accountId = req.query?.accountId ? String(req.query.accountId) : undefined;
+      const limit = req.query?.limit ? Number(req.query.limit) : 80;
+      const trades = await AutoExecutionIntelligenceService.listCandidateClosedTradesForShadow(
+        req.user!.id,
+        { symbol, accountId, limit }
+      );
+      return reply.send({ success: true, data: { trades } });
+    });
+
+    authed.post('/shadow-tests/attach-trades', async (req: any, reply) => {
+      try {
+        const res = await AutoExecutionIntelligenceService.attachClosedTradesToShadowTests(
+          req.user!.id,
+          req.body || {}
+        );
+        return reply.send({ success: true, data: res });
+      } catch (err: any) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'ATTACH_SHADOW_TRADE_ERROR',
+            message: err?.message || 'Unable to attach closed trades to shadow-tests.',
+          },
+        });
+      }
+    });
+
+    authed.delete('/shadow-tests/attach-trades/:tradeId', async (req: any, reply) => {
+      const removedFrom = await AutoExecutionIntelligenceService.detachClosedTradeFromShadowTests(
+        req.user!.id,
+        String(req.params.tradeId)
+      );
+      return reply.send({ success: true, data: { removedFrom } });
+    });
+
     authed.post('/shadow-tests/manual-trades', async (req: any, reply) => {
       try {
         const res = await AutoExecutionIntelligenceService.addManualTradeToShadowTests(

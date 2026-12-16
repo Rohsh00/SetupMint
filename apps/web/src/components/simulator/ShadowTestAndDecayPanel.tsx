@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   Chip,
   CircularProgress,
   Collapse,
@@ -22,6 +23,8 @@ import {
   MenuItem,
   Select,
   Switch,
+  Tab,
+  Tabs,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -104,8 +107,32 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
   };
 
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [addTradeTab, setAddTradeTab] = useState<'PICK_CLOSED' | 'CUSTOM'>('PICK_CLOSED');
   const [savingManualTrade, setSavingManualTrade] = useState(false);
   const [deletingManualId, setDeletingManualId] = useState<string | null>(null);
+  const [candidateTrades, setCandidateTrades] = useState<
+    Array<{
+      id: string;
+      symbol: string;
+      direction: 'LONG' | 'SHORT';
+      date: string;
+      entryTime: string;
+      exitTime: string;
+      entryPrice: number;
+      exitPrice: number;
+      stopLoss: number | null;
+      netPnL: number;
+      realizedR: number | null;
+      currency: string;
+      hasSl: boolean;
+    }>
+  >([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [selectedTradeIds, setSelectedTradeIds] = useState<string[]>([]);
+  const [alreadyAttachedIds, setAlreadyAttachedIds] = useState<string[]>([]);
+  const [candidateSearch, setCandidateSearch] = useState('');
+  const [attachingTrades, setAttachingTrades] = useState(false);
+  const [detachingTradeId, setDetachingTradeId] = useState<string | null>(null);
   const [manualForm, setManualForm] = useState<{
     shadowTestId?: string;
     applyToAllInSymbol: boolean;
@@ -137,10 +164,19 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
     notes: '',
   });
 
-  const openAddManualModal = (sym: string, groupCount: number, shadowTestId?: string) => {
+  const openAddManualModal = (
+    sym: string,
+    groupCount: number,
+    existingIncludedIds: string[] = [],
+    shadowTestId?: string
+  ) => {
     const cleanSym = sym && sym !== '__ALL_SYMBOLS__' ? sym.toUpperCase() : '';
     const isInr = /(NIFTY|BANKNIFTY|CRUDE|GOLDM|SILVER|NATURALGAS)/i.test(cleanSym);
     const now = new Date();
+    setAddTradeTab('PICK_CLOSED');
+    setSelectedTradeIds([]);
+    setAlreadyAttachedIds(existingIncludedIds);
+    setCandidateSearch('');
     setManualForm({
       shadowTestId,
       applyToAllInSymbol: !shadowTestId,
@@ -158,6 +194,51 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
       notes: '',
     });
     setManualModalOpen(true);
+    setLoadingCandidates(true);
+    api.autoExecution
+      .listShadowCandidateTrades({ symbol: cleanSym || undefined, limit: 80 })
+      .then((res) => setCandidateTrades(res.trades || []))
+      .catch(() => setCandidateTrades([]))
+      .finally(() => setLoadingCandidates(false));
+  };
+
+  const handleAttachSelectedTrades = async () => {
+    if (selectedTradeIds.length === 0) {
+      toast.error('Please select at least one closed trade.');
+      return;
+    }
+    setAttachingTrades(true);
+    try {
+      const res = await api.autoExecution.attachShadowClosedTrades({
+        tradeIds: selectedTradeIds,
+        symbol: manualForm.symbol || undefined,
+        shadowTestId: manualForm.shadowTestId,
+        applyToAllInSymbol: manualForm.applyToAllInSymbol,
+      });
+      setManualModalOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+      toast.success(
+        `Added ${res.attachedCount} closed trade(s) to ${res.updatedShadowCount} Shadow-Test(s)!`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to add closed trades.');
+    } finally {
+      setAttachingTrades(false);
+    }
+  };
+
+  const handleDetachClosedTrade = async (tradeId: string) => {
+    setDetachingTradeId(tradeId);
+    try {
+      await api.autoExecution.detachShadowClosedTrade(tradeId);
+      setAlreadyAttachedIds((prev) => prev.filter((id) => id !== tradeId));
+      await queryClient.invalidateQueries({ queryKey: ['auto-exec-shadow-tests'] });
+      toast.info('Removed attached closed trade from Shadow-Tests.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to remove attached trade.');
+    } finally {
+      setDetachingTradeId(null);
+    }
   };
 
   const handleSaveManualTrade = async () => {
@@ -428,6 +509,10 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                       .map((mt) => [mt.id, mt] as const)
                   ).values()
                 );
+                const uniqueIncludedTradeIds: string[] = Array.from(
+                  new Set(group.items.flatMap((it) => it.config.includedTradeIds || []))
+                );
+                const extraTradesCount = uniqueIncludedTradeIds.length + uniqueManualTrades.length;
                 return (
                   <Box
                     key={group.key}
@@ -472,12 +557,12 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                           label={`${group.items.length} Shadow Rule${group.items.length > 1 ? 's' : ''}`}
                           sx={{ height: 21, fontSize: '0.67rem', fontWeight: 800 }}
                         />
-                        {uniqueManualTrades.length > 0 && (
+                        {extraTradesCount > 0 && (
                           <Chip
                             size="small"
                             color="secondary"
                             variant="outlined"
-                            label={`+${uniqueManualTrades.length} Manual Trade${uniqueManualTrades.length > 1 ? 's' : ''}`}
+                            label={`+${extraTradesCount} Added Trade${extraTradesCount > 1 ? 's' : ''}`}
                             sx={{ height: 21, fontSize: '0.66rem', fontWeight: 800 }}
                           />
                         )}
@@ -499,11 +584,11 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                           startIcon={<AddRounded sx={{ fontSize: 15 }} />}
                           onClick={(e) => {
                             e.stopPropagation();
-                            openAddManualModal(group.key, group.items.length);
+                            openAddManualModal(group.key, group.items.length, uniqueIncludedTradeIds);
                           }}
                           sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.7rem', py: 0.25, borderRadius: 1.75 }}
                         >
-                          Add Manual Trade
+                          Add Closed Trade
                         </Button>
                         <IconButton size="small" aria-label="Toggle instrument shadow group">
                           {isCollapsed ? <ExpandMoreRounded fontSize="small" /> : <ExpandLessRounded fontSize="small" />}
@@ -513,6 +598,43 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
 
                     <Collapse in={!isCollapsed}>
                       <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+                        {uniqueIncludedTradeIds.length > 0 && (
+                          <Box
+                            sx={{
+                              p: 1.1,
+                              borderRadius: 1.75,
+                              border: '1px dashed',
+                              borderColor: alpha('#06b6d4', 0.45),
+                              bgcolor: alpha('#06b6d4', isDark ? 0.08 : 0.04),
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 0.75,
+                            }}
+                          >
+                            <Typography variant="caption" sx={{ fontWeight: 900, color: 'info.main' }}>
+                              {uniqueIncludedTradeIds.length} closed trade(s) manually included in this instrument&apos;s Shadow-Tests:
+                            </Typography>
+                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                              {uniqueIncludedTradeIds.map((tid) => (
+                                <Chip
+                                  key={tid}
+                                  size="small"
+                                  variant="outlined"
+                                  color="info"
+                                  label={`Trade #${tid.slice(-6)}`}
+                                  onDelete={
+                                    detachingTradeId === tid
+                                      ? undefined
+                                      : () => void handleDetachClosedTrade(tid)
+                                  }
+                                  sx={{ fontWeight: 700, fontSize: '0.67rem' }}
+                                />
+                              ))}
+                            </Box>
+                          </Box>
+                        )}
                         {uniqueManualTrades.length > 0 && (
                           <Box
                             sx={{
@@ -860,166 +982,314 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
         </CardContent>
       </Card>
 
-      {/* Add Manual Shadow Trade Dialog */}
+      {/* Add Closed Trade (or Custom Trade) to Shadow-Tests Dialog */}
       <Dialog
         open={manualModalOpen}
-        onClose={() => !savingManualTrade && setManualModalOpen(false)}
-        maxWidth="sm"
+        onClose={() => !savingManualTrade && !attachingTrades && setManualModalOpen(false)}
+        maxWidth="md"
         fullWidth
       >
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 1 }}>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pb: 0.5 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
             <AddRounded color="secondary" />
             <Typography variant="h6" sx={{ fontWeight: 900 }}>
-              Add Manual Trade to Shadow-Tests
+              Add Closed Trade to {manualForm.symbol || 'Shadow-Tests'}
             </Typography>
           </Box>
-          <IconButton size="small" disabled={savingManualTrade} onClick={() => setManualModalOpen(false)}>
+          <IconButton
+            size="small"
+            disabled={savingManualTrade || attachingTrades}
+            onClick={() => setManualModalOpen(false)}
+          >
             <CloseRounded />
           </IconButton>
         </DialogTitle>
-        <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
-          <Alert severity="info" sx={{ borderRadius: 2, py: 0.5 }}>
-            Manual shadow trades are stored <strong>only inside your Shadow-Tests</strong> (never added to your real broker journal). Stored 1m/5m OHLC candles are automatically attached for exact bar-by-bar replay!
-          </Alert>
+        <Box sx={{ px: 2.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+          <Tabs
+            value={addTradeTab}
+            onChange={(_, v) => setAddTradeTab(v)}
+            textColor="secondary"
+            indicatorColor="secondary"
+          >
+            <Tab
+              value="PICK_CLOSED"
+              label={`Pick Existing Closed Trade (${candidateTrades.length})`}
+              sx={{ textTransform: 'none', fontWeight: 800, minHeight: 40 }}
+            />
+            <Tab
+              value="CUSTOM"
+              label="Enter Custom Paper Trade"
+              sx={{ textTransform: 'none', fontWeight: 800, minHeight: 40 }}
+            />
+          </Tabs>
+        </Box>
+        <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          {addTradeTab === 'PICK_CLOSED' ? (
+            <>
+              <TextField
+                size="small"
+                fullWidth
+                placeholder="Search by date (e.g. 2026-12-12), LONG/SHORT, price, or symbol..."
+                value={candidateSearch}
+                onChange={(e) => setCandidateSearch(e.target.value)}
+              />
+              {loadingCandidates ? (
+                <Box sx={{ py: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+                  <CircularProgress size={20} color="secondary" />
+                  <Typography variant="caption" color="text.secondary">
+                    Loading your closed {manualForm.symbol || ''} trades...
+                  </Typography>
+                </Box>
+              ) : candidateTrades.length === 0 ? (
+                <Alert severity="info">No closed trades found for {manualForm.symbol || 'this scope'}.</Alert>
+              ) : (
+                <Box sx={{ maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                  {candidateTrades
+                    .filter((t) => {
+                      const q = candidateSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        t.date.toLowerCase().includes(q) ||
+                        t.symbol.toLowerCase().includes(q) ||
+                        t.direction.toLowerCase().includes(q) ||
+                        String(t.entryPrice).includes(q) ||
+                        String(t.exitPrice).includes(q)
+                      );
+                    })
+                    .map((t) => {
+                      const isAttached = alreadyAttachedIds.includes(t.id);
+                      const isChecked = selectedTradeIds.includes(t.id);
+                      const currSym = t.currency === 'INR' ? '₹' : '$';
+                      return (
+                        <Box
+                          key={t.id}
+                          onClick={() => {
+                            if (isAttached) return;
+                            setSelectedTradeIds((prev) =>
+                              prev.includes(t.id) ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                            );
+                          }}
+                          sx={{
+                            px: 1.25,
+                            py: 0.85,
+                            borderRadius: 1.75,
+                            border: '1px solid',
+                            borderColor: isAttached
+                              ? 'success.main'
+                              : isChecked
+                                ? 'secondary.main'
+                                : 'divider',
+                            bgcolor: isChecked
+                              ? alpha('#8b5cf6', isDark ? 0.12 : 0.06)
+                              : isAttached
+                                ? alpha('#10b981', isDark ? 0.08 : 0.04)
+                                : 'background.paper',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 1,
+                            cursor: isAttached ? 'default' : 'pointer',
+                          }}
+                        >
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                            <Checkbox
+                              size="small"
+                              checked={isAttached || isChecked}
+                              disabled={isAttached}
+                              sx={{ p: 0.25 }}
+                            />
+                            <Typography variant="caption" sx={{ fontWeight: 900, fontFamily: 'monospace' }}>
+                              {t.date}
+                            </Typography>
+                            <Chip
+                              size="small"
+                              label={t.direction}
+                              color={t.direction === 'LONG' ? 'success' : 'error'}
+                              sx={{ height: 19, fontSize: '0.62rem', fontWeight: 900 }}
+                            />
+                            <Typography variant="caption" sx={{ fontWeight: 800 }}>
+                              {t.symbol}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+                              {t.entryPrice} → {t.exitPrice}
+                              {t.stopLoss ? ` (SL ${t.stopLoss})` : ' (No SL)'}
+                            </Typography>
+                          </Box>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                fontWeight: 900,
+                                fontFamily: 'monospace',
+                                color: t.netPnL >= 0 ? 'success.main' : 'error.main',
+                              }}
+                            >
+                              {t.netPnL >= 0 ? '+' : '-'}
+                              {currSym}
+                              {Math.abs(t.netPnL).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                              {typeof t.realizedR === 'number' ? ` (${t.realizedR >= 0 ? '+' : ''}${t.realizedR.toFixed(2)}R)` : ''}
+                            </Typography>
+                            {isAttached && (
+                              <Chip
+                                size="small"
+                                color="success"
+                                label="Added ✓"
+                                onDelete={() => void handleDetachClosedTrade(t.id)}
+                                sx={{ height: 20, fontSize: '0.62rem', fontWeight: 900 }}
+                              />
+                            )}
+                          </Box>
+                        </Box>
+                      );
+                    })}
+                </Box>
+              )}
+            </>
+          ) : (
+            <>
+              <Alert severity="info" sx={{ borderRadius: 2, py: 0.5 }}>
+                Manual shadow trades are stored <strong>only inside your Shadow-Tests</strong> (never added to your real broker journal). Stored 1m/5m OHLC candles are automatically attached for exact bar-by-bar replay!
+              </Alert>
 
-          <Grid container spacing={1.5}>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label="Symbol"
-                size="small"
-                fullWidth
-                required
-                placeholder="e.g. XAUUSD or CRUDEOILMINI"
-                value={manualForm.symbol}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, symbol: e.target.value.toUpperCase() }))}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <FormControl size="small" fullWidth>
-                <InputLabel>Direction</InputLabel>
-                <Select
-                  label="Direction"
-                  value={manualForm.direction}
-                  onChange={(e) => setManualForm((prev) => ({ ...prev, direction: e.target.value as 'LONG' | 'SHORT' }))}
-                >
-                  <MenuItem value="LONG">LONG (Buy)</MenuItem>
-                  <MenuItem value="SHORT">SHORT (Sell)</MenuItem>
-                </Select>
-              </FormControl>
-            </Grid>
+              <Grid container spacing={1.5}>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    label="Symbol"
+                    size="small"
+                    fullWidth
+                    required
+                    placeholder="e.g. XAUUSD or CRUDEOILMINI"
+                    value={manualForm.symbol}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, symbol: e.target.value.toUpperCase() }))}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <FormControl size="small" fullWidth>
+                    <InputLabel>Direction</InputLabel>
+                    <Select
+                      label="Direction"
+                      value={manualForm.direction}
+                      onChange={(e) => setManualForm((prev) => ({ ...prev, direction: e.target.value as 'LONG' | 'SHORT' }))}
+                    >
+                      <MenuItem value="LONG">LONG (Buy)</MenuItem>
+                      <MenuItem value="SHORT">SHORT (Sell)</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
 
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label="Entry Date & Time"
-                type="datetime-local"
-                size="small"
-                fullWidth
-                required
-                value={manualForm.entryTime}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, entryTime: e.target.value }))}
-                slotProps={{ inputLabel: { shrink: true } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label="Exit Date & Time (Optional)"
-                type="datetime-local"
-                size="small"
-                fullWidth
-                helperText="Defaults to +60m for Hands-Off OHLC replay"
-                value={manualForm.exitTime}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, exitTime: e.target.value }))}
-                slotProps={{ inputLabel: { shrink: true } }}
-              />
-            </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    label="Entry Date & Time"
+                    type="datetime-local"
+                    size="small"
+                    fullWidth
+                    required
+                    value={manualForm.entryTime}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, entryTime: e.target.value }))}
+                    slotProps={{ inputLabel: { shrink: true } }}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    label="Exit Date & Time (Optional)"
+                    type="datetime-local"
+                    size="small"
+                    fullWidth
+                    helperText="Defaults to +60m for Hands-Off OHLC replay"
+                    value={manualForm.exitTime}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, exitTime: e.target.value }))}
+                    slotProps={{ inputLabel: { shrink: true } }}
+                  />
+                </Grid>
 
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField
-                label="Entry Price"
-                type="number"
-                size="small"
-                fullWidth
-                required
-                value={manualForm.entryPrice}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, entryPrice: e.target.value }))}
-                slotProps={{ htmlInput: { step: 'any' } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField
-                label="Initial Stop-Loss"
-                type="number"
-                size="small"
-                fullWidth
-                required
-                value={manualForm.stopLoss}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, stopLoss: e.target.value }))}
-                slotProps={{ htmlInput: { step: 'any' } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField
-                label="Manual Exit Price (Opt.)"
-                type="number"
-                size="small"
-                fullWidth
-                placeholder="Blank = 0R"
-                value={manualForm.exitPrice}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, exitPrice: e.target.value }))}
-                slotProps={{ htmlInput: { step: 'any' } }}
-              />
-            </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    label="Entry Price"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    required
+                    value={manualForm.entryPrice}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, entryPrice: e.target.value }))}
+                    slotProps={{ htmlInput: { step: 'any' } }}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    label="Initial Stop-Loss"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    required
+                    value={manualForm.stopLoss}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, stopLoss: e.target.value }))}
+                    slotProps={{ htmlInput: { step: 'any' } }}
+                  />
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    label="Manual Exit Price (Opt.)"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    placeholder="Blank = 0R"
+                    value={manualForm.exitPrice}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, exitPrice: e.target.value }))}
+                    slotProps={{ htmlInput: { step: 'any' } }}
+                  />
+                </Grid>
 
-            <Grid size={{ xs: 6, sm: 4 }}>
-              <TextField
-                label="1R Risk Amount"
-                type="number"
-                size="small"
-                fullWidth
-                value={manualForm.riskAmount}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, riskAmount: e.target.value }))}
-                slotProps={{ htmlInput: { step: 'any', min: '0.01' } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 6, sm: 4 }}>
-              <FormControl size="small" fullWidth>
-                <InputLabel>Currency</InputLabel>
-                <Select
-                  label="Currency"
-                  value={manualForm.currency}
-                  onChange={(e) => setManualForm((prev) => ({ ...prev, currency: e.target.value as 'USD' | 'INR' }))}
-                >
-                  <MenuItem value="USD">USD ($)</MenuItem>
-                  <MenuItem value="INR">INR (₹)</MenuItem>
-                </Select>
-              </FormControl>
-            </Grid>
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField
-                label="Peak MFE R (Optional)"
-                type="number"
-                size="small"
-                fullWidth
-                placeholder="e.g. 2.5"
-                helperText="Fallback if OHLC not cached"
-                value={manualForm.peakMfeR}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, peakMfeR: e.target.value }))}
-                slotProps={{ htmlInput: { step: '0.1', min: '0' } }}
-              />
-            </Grid>
+                <Grid size={{ xs: 6, sm: 4 }}>
+                  <TextField
+                    label="1R Risk Amount"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    value={manualForm.riskAmount}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, riskAmount: e.target.value }))}
+                    slotProps={{ htmlInput: { step: 'any', min: '0.01' } }}
+                  />
+                </Grid>
+                <Grid size={{ xs: 6, sm: 4 }}>
+                  <FormControl size="small" fullWidth>
+                    <InputLabel>Currency</InputLabel>
+                    <Select
+                      label="Currency"
+                      value={manualForm.currency}
+                      onChange={(e) => setManualForm((prev) => ({ ...prev, currency: e.target.value as 'USD' | 'INR' }))}
+                    >
+                      <MenuItem value="USD">USD ($)</MenuItem>
+                      <MenuItem value="INR">INR (₹)</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <TextField
+                    label="Peak MFE R (Optional)"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    placeholder="e.g. 2.5"
+                    helperText="Fallback if OHLC not cached"
+                    value={manualForm.peakMfeR}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, peakMfeR: e.target.value }))}
+                    slotProps={{ htmlInput: { step: '0.1', min: '0' } }}
+                  />
+                </Grid>
 
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                label="Notes (Optional)"
-                size="small"
-                fullWidth
-                placeholder="e.g. Missed London breakout setup, testing 1:4 vs Trail"
-                value={manualForm.notes}
-                onChange={(e) => setManualForm((prev) => ({ ...prev, notes: e.target.value }))}
-              />
-            </Grid>
-          </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <TextField
+                    label="Notes (Optional)"
+                    size="small"
+                    fullWidth
+                    placeholder="e.g. Missed London breakout setup, testing 1:4 vs Trail"
+                    value={manualForm.notes}
+                    onChange={(e) => setManualForm((prev) => ({ ...prev, notes: e.target.value }))}
+                  />
+                </Grid>
+              </Grid>
+            </>
+          )}
 
           {manualForm.groupCount > 1 && (
             <FormControlLabel
@@ -1040,22 +1310,37 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
         <DialogActions sx={{ px: 2.5, py: 1.25 }}>
           <Button
             variant="outlined"
-            disabled={savingManualTrade}
+            disabled={savingManualTrade || attachingTrades}
             onClick={() => setManualModalOpen(false)}
             sx={{ textTransform: 'none', fontWeight: 800 }}
           >
             Cancel
           </Button>
-          <Button
-            variant="contained"
-            color="secondary"
-            disabled={savingManualTrade}
-            startIcon={savingManualTrade ? <CircularProgress size={14} color="inherit" /> : <AddRounded />}
-            onClick={() => void handleSaveManualTrade()}
-            sx={{ textTransform: 'none', fontWeight: 900 }}
-          >
-            {savingManualTrade ? 'Adding...' : 'Add Manual Shadow Trade'}
-          </Button>
+          {addTradeTab === 'PICK_CLOSED' ? (
+            <Button
+              variant="contained"
+              color="secondary"
+              disabled={attachingTrades || selectedTradeIds.length === 0}
+              startIcon={attachingTrades ? <CircularProgress size={14} color="inherit" /> : <AddRounded />}
+              onClick={() => void handleAttachSelectedTrades()}
+              sx={{ textTransform: 'none', fontWeight: 900 }}
+            >
+              {attachingTrades
+                ? 'Adding...'
+                : `Add Selected Closed Trade${selectedTradeIds.length === 1 ? '' : 's'} (${selectedTradeIds.length})`}
+            </Button>
+          ) : (
+            <Button
+              variant="contained"
+              color="secondary"
+              disabled={savingManualTrade}
+              startIcon={savingManualTrade ? <CircularProgress size={14} color="inherit" /> : <AddRounded />}
+              onClick={() => void handleSaveManualTrade()}
+              sx={{ textTransform: 'none', fontWeight: 900 }}
+            >
+              {savingManualTrade ? 'Adding...' : 'Add Custom Paper Trade'}
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
 

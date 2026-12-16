@@ -3475,6 +3475,7 @@ export interface IShadowTestConfig {
   expiresAt: string; // ISO date
   status: 'ACTIVE' | 'PROMOTED' | 'STOPPED';
   manualTrades?: IShadowManualTrade[];
+  includedTradeIds?: string[];
 }
 
 export interface IShadowTestScorecard {
@@ -3484,6 +3485,7 @@ export interface IShadowTestScorecard {
   progressPercent: number;
   tradesEvaluated: number;
   manualTradesCount?: number;
+  includedTradesCount?: number;
   candleReplayedCount: number;
   actualTotalR: number;
   shadowTotalR: number;

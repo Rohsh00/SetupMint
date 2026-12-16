@@ -1971,6 +1971,48 @@ export const api = {
         `/auto-execution/shadow-tests/manual-trades/${encodeURIComponent(manualTradeId)}`,
         { method: 'DELETE' }
       ),
+    listShadowCandidateTrades: (params: { symbol?: string; accountId?: string; limit?: number } = {}) => {
+      const qs = new URLSearchParams();
+      if (params.symbol && params.symbol !== 'ALL' && params.symbol !== '__ALL_SYMBOLS__') {
+        qs.set('symbol', params.symbol);
+      }
+      if (params.accountId && params.accountId !== 'ALL') {
+        qs.set('accountId', params.accountId);
+      }
+      if (params.limit) qs.set('limit', String(params.limit));
+      return request<{
+        trades: Array<{
+          id: string;
+          symbol: string;
+          direction: 'LONG' | 'SHORT';
+          date: string;
+          entryTime: string;
+          exitTime: string;
+          entryPrice: number;
+          exitPrice: number;
+          stopLoss: number | null;
+          netPnL: number;
+          realizedR: number | null;
+          currency: string;
+          hasSl: boolean;
+        }>;
+      }>(`/auto-execution/shadow-tests/candidate-trades${qs.toString() ? `?${qs.toString()}` : ''}`);
+    },
+    attachShadowClosedTrades: (payload: {
+      tradeIds: string[];
+      symbol?: string;
+      shadowTestId?: string;
+      applyToAllInSymbol?: boolean;
+    }) =>
+      request<{ attachedCount: number; updatedShadowCount: number }>(
+        '/auto-execution/shadow-tests/attach-trades',
+        { method: 'POST', body: JSON.stringify(payload) }
+      ),
+    detachShadowClosedTrade: (tradeId: string) =>
+      request<{ removedFrom: number }>(
+        `/auto-execution/shadow-tests/attach-trades/${encodeURIComponent(tradeId)}`,
+        { method: 'DELETE' }
+      ),
     promoteShadowTest: (id: string) =>
       request<{ message: string }>(`/auto-execution/shadow-tests/${encodeURIComponent(id)}/promote`, {
         method: 'POST',

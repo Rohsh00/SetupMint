@@ -10,7 +10,7 @@ import type {
 } from '@tradevault/shared';
 import { DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
 import { simulateAutoExecutionRules, type SimulationHistoricalTrade } from '@tradevault/financial-engine';
-import { TradingAccount, User } from '../db/models/index.js';
+import { Trade, TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
 import { OhlcVaultService } from './market-data/ohlc-vault.service.js';
 
@@ -266,17 +266,28 @@ export class AutoExecutionIntelligenceService {
 
     const scorecards: IShadowTestScorecard[] = [];
 
-    // Hydrate OHLC candles from shared MarketCandleDay vault for any manual shadow trades
+    // Hydrate OHLC candles from shared MarketCandleDay vault for any manual shadow trades AND attached closed trades
     const manualById = new Map<string, IShadowManualTrade>();
+    const allIncludedIds = new Set<string>();
     for (const cfg of active) {
       for (const mt of cfg.manualTrades || []) {
         if (!manualById.has(mt.id)) manualById.set(mt.id, mt);
       }
+      for (const tid of cfg.includedTradeIds || []) {
+        allIncludedIds.add(String(tid));
+      }
     }
-    const manualSimMap = await this.buildManualSimulationTrades(
-      userId,
-      Array.from(manualById.values()),
-      handsOffMode
+    const [manualSimMap, includedSimList] = await Promise.all([
+      this.buildManualSimulationTrades(userId, Array.from(manualById.values()), handsOffMode),
+      allIncludedIds.size > 0
+        ? AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
+            tradeIds: Array.from(allIncludedIds),
+            allowPostExitCandles: handsOffMode,
+          })
+        : Promise.resolve([] as SimulationHistoricalTrade[]),
+    ]);
+    const includedSimMap = new Map<string, SimulationHistoricalTrade>(
+      includedSimList.map((t) => [t.id, t])
     );
 
     for (const cfg of active) {
@@ -298,21 +309,29 @@ export class AutoExecutionIntelligenceService {
       const progressPercent = Math.min(100, Math.round((daysElapsed / Math.max(1, cfg.durationDays)) * 100));
       const key = `${cfg.accountId || 'ALL'}|${cfg.symbol || 'ALL'}|${startDateYmd}|${handsOffMode ? '1' : '0'}`;
       const bucketTrades = bucketCache.get(key) || [];
+      const seenIds = new Set<string>(bucketTrades.map((t) => t.id));
+      const attachedClosedForCfg = (cfg.includedTradeIds || [])
+        .map((tid) => includedSimMap.get(String(tid)))
+        .filter((x): x is SimulationHistoricalTrade => Boolean(x && !seenIds.has(x.id)));
       const manualTradesForCfg = (cfg.manualTrades || [])
         .map((mt) => manualSimMap.get(mt.id))
         .filter((x): x is SimulationHistoricalTrade => Boolean(x));
       const combinedTrades =
-        manualTradesForCfg.length > 0 ? [...bucketTrades, ...manualTradesForCfg] : bucketTrades;
+        attachedClosedForCfg.length > 0 || manualTradesForCfg.length > 0
+          ? [...bucketTrades, ...attachedClosedForCfg, ...manualTradesForCfg]
+          : bucketTrades;
 
       const sim = simulateAutoExecutionRules(combinedTrades, {
         ...cfg.rules,
-        onlyCandleReplayed: manualTradesForCfg.length > 0 ? false : cfg.rules.onlyCandleReplayed,
+        onlyCandleReplayed:
+          manualTradesForCfg.length > 0 || attachedClosedForCfg.length > 0
+            ? false
+            : cfg.rules.onlyCandleReplayed,
         allowPostExitCandles: handsOffMode,
         accountId: cfg.accountId,
         symbol: cfg.symbol,
         direction: cfg.direction,
         session: cfg.session,
-        startDate: startDateYmd,
       });
 
       const isSingle = sim.byCurrency.length === 1;
@@ -337,6 +356,7 @@ export class AutoExecutionIntelligenceService {
         progressPercent,
         tradesEvaluated: sim.tradesEvaluated,
         manualTradesCount: manualTradesForCfg.length,
+        includedTradesCount: (cfg.includedTradeIds || []).length,
         candleReplayedCount: sim.candleReplayedCount,
         actualTotalR: sim.actualTotalR,
         shadowTotalR: sim.simulatedTotalR,
@@ -535,6 +555,138 @@ export class AutoExecutionIntelligenceService {
     return removedFrom;
   }
 
+  static async listCandidateClosedTradesForShadow(
+    userId: string,
+    options: { symbol?: string; accountId?: string; limit?: number } = {}
+  ) {
+    const uId = new mongoose.Types.ObjectId(userId);
+    const filter: any = { userId: uId, status: 'CLOSED' };
+    if (options.symbol && options.symbol !== 'ALL' && options.symbol !== '__ALL_SYMBOLS__') {
+      filter.symbol = new RegExp(`^${options.symbol.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    }
+    if (options.accountId && options.accountId !== 'ALL' && mongoose.Types.ObjectId.isValid(options.accountId)) {
+      filter.accountId = new mongoose.Types.ObjectId(options.accountId);
+    }
+
+    const limit = Math.min(120, Math.max(10, Number(options.limit ?? 80)));
+    const [trades, accounts] = await Promise.all([
+      Trade.find(filter)
+        .sort({ tradeDate: -1, entryTime: -1 })
+        .limit(limit)
+        .select('symbol direction tradeDate entryTime exitTime currency accountId simpleExecution risk calculated')
+        .lean(),
+      TradingAccount.find({ userId: uId }).select('baseCurrency name').lean(),
+    ]);
+
+    const accCurrMap = new Map<string, string>(
+      accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
+    );
+
+    return (trades as any[]).map((t) => ({
+      id: t._id.toString(),
+      symbol: t.symbol || 'UNKNOWN',
+      direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
+      date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
+      entryTime: t.entryTime ? new Date(t.entryTime).toISOString() : '',
+      exitTime: t.exitTime ? new Date(t.exitTime).toISOString() : '',
+      entryPrice: Number(t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0),
+      exitPrice: Number(t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0),
+      stopLoss: t.risk?.initialStopLoss ?? null,
+      netPnL: Number(t.calculated?.netPnL ?? 0),
+      realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple ?? null,
+      currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
+      hasSl: Boolean(t.risk?.initialStopLoss && t.risk.initialStopLoss > 0),
+    }));
+  }
+
+  static async attachClosedTradesToShadowTests(
+    userId: string,
+    payload: {
+      tradeIds: string[];
+      symbol?: string;
+      shadowTestId?: string;
+      applyToAllInSymbol?: boolean;
+    }
+  ): Promise<{ attachedCount: number; updatedShadowCount: number }> {
+    const rawIds = Array.isArray(payload.tradeIds)
+      ? payload.tradeIds.filter((id) => mongoose.Types.ObjectId.isValid(id))
+      : [];
+    if (rawIds.length === 0) {
+      throw new Error('Select at least one closed trade to add.');
+    }
+
+    const uId = new mongoose.Types.ObjectId(userId);
+    const validTrades = await Trade.find({
+      _id: { $in: rawIds.map((id) => new mongoose.Types.ObjectId(id)) },
+      userId: uId,
+      status: 'CLOSED',
+    })
+      .select('_id symbol')
+      .lean();
+
+    if (validTrades.length === 0) {
+      throw new Error('No matching closed trades found in your account.');
+    }
+
+    const validIds = validTrades.map((t: any) => t._id.toString());
+    const targetSymbol =
+      payload.symbol && payload.symbol !== 'ALL' && payload.symbol !== '__ALL_SYMBOLS__'
+        ? payload.symbol.trim().toUpperCase()
+        : String((validTrades[0] as any).symbol || '').toUpperCase();
+
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+
+    let updatedShadowCount = 0;
+    const updatedTests = tests.map((t) => {
+      if (t.status !== 'ACTIVE') return t;
+      const matchesTarget = payload.applyToAllInSymbol !== false
+        ? (t.symbol || '').toUpperCase() === targetSymbol || !t.symbol
+        : t.id === payload.shadowTestId;
+      if (!matchesTarget) return t;
+      updatedShadowCount += 1;
+      const merged = Array.from(new Set([...(t.includedTradeIds || []), ...validIds]));
+      return { ...t, includedTradeIds: merged };
+    });
+
+    if (updatedShadowCount === 0) {
+      throw new Error(`No active Shadow-Tests matched ${targetSymbol || 'your selection'}.`);
+    }
+
+    await User.findByIdAndUpdate(userId, {
+      $set: { 'liveWatcherSettings.shadowTests': updatedTests },
+    });
+
+    return { attachedCount: validIds.length, updatedShadowCount };
+  }
+
+  static async detachClosedTradeFromShadowTests(userId: string, tradeId: string): Promise<number> {
+    const user = await User.findById(userId).select('liveWatcherSettings.shadowTests').lean();
+    const tests: IShadowTestConfig[] = Array.isArray((user?.liveWatcherSettings as any)?.shadowTests)
+      ? (user!.liveWatcherSettings as any).shadowTests
+      : [];
+
+    let removedFrom = 0;
+    const updatedTests = tests.map((t) => {
+      const list = Array.isArray(t.includedTradeIds) ? t.includedTradeIds : [];
+      const nextList = list.filter((id) => String(id) !== String(tradeId));
+      if (nextList.length !== list.length) {
+        removedFrom += 1;
+        return { ...t, includedTradeIds: nextList };
+      }
+      return t;
+    });
+
+    if (removedFrom > 0) {
+      await User.findByIdAndUpdate(userId, {
+        $set: { 'liveWatcherSettings.shadowTests': updatedTests },
+      });
+    }
+    return removedFrom;
+  }
+
   static async getShadowTestDrilldown(
     userId: string,
     id: string,
@@ -551,31 +703,43 @@ export class AutoExecutionIntelligenceService {
     }
 
     const startDateYmd = cfg.startedAt.slice(0, 10);
-    const [trades, manualSimMap] = await Promise.all([
+    const [trades, attachedTrades, manualSimMap] = await Promise.all([
       AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
         accountId: cfg.accountId,
         symbol: cfg.symbol,
         startDate: startDateYmd,
         allowPostExitCandles: handsOffMode,
       }),
+      (cfg.includedTradeIds || []).length > 0
+        ? AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
+            tradeIds: cfg.includedTradeIds,
+            allowPostExitCandles: handsOffMode,
+          })
+        : Promise.resolve([] as SimulationHistoricalTrade[]),
       this.buildManualSimulationTrades(userId, cfg.manualTrades || [], handsOffMode),
     ]);
 
+    const seenIds = new Set<string>(trades.map((t) => t.id));
+    const uniqueAttached = attachedTrades.filter((t) => !seenIds.has(t.id));
     const manualTradesForCfg = (cfg.manualTrades || [])
       .map((mt) => manualSimMap.get(mt.id))
       .filter((x): x is SimulationHistoricalTrade => Boolean(x));
     const combinedTrades =
-      manualTradesForCfg.length > 0 ? [...trades, ...manualTradesForCfg] : trades;
+      uniqueAttached.length > 0 || manualTradesForCfg.length > 0
+        ? [...trades, ...uniqueAttached, ...manualTradesForCfg]
+        : trades;
 
     const simulation = simulateAutoExecutionRules(combinedTrades, {
       ...cfg.rules,
-      onlyCandleReplayed: manualTradesForCfg.length > 0 ? false : cfg.rules.onlyCandleReplayed,
+      onlyCandleReplayed:
+        manualTradesForCfg.length > 0 || uniqueAttached.length > 0
+          ? false
+          : cfg.rules.onlyCandleReplayed,
       allowPostExitCandles: handsOffMode,
       accountId: cfg.accountId,
       symbol: cfg.symbol,
       direction: cfg.direction,
       session: cfg.session,
-      startDate: startDateYmd,
     });
 
     return { config: cfg, handsOffMode, simulation };

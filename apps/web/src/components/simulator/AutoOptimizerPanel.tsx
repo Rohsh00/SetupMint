@@ -28,6 +28,7 @@ import type {
   IAutoExecutionOptimizerJobStatus,
   IAutoExecutionOptimizerResult,
   IAutoExecutionSimulationInput,
+  MarketRegimeType,
   OptimizationObjective,
 } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
@@ -42,6 +43,7 @@ interface Props {
   symbol: string;
   direction?: 'ALL' | 'LONG' | 'SHORT';
   session?: string;
+  marketRegime?: 'ALL' | MarketRegimeType;
   startDate: string;
   endDate: string;
   slippageR: number;
@@ -49,6 +51,7 @@ interface Props {
   onSelectSymbolFilter?: (symbol: string) => void;
   onSelectDirectionFilter?: (direction: 'ALL' | 'LONG' | 'SHORT') => void;
   onSelectSessionFilter?: (session: string) => void;
+  onSelectRegimeFilter?: (regime: 'ALL' | MarketRegimeType) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
   onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
@@ -76,6 +79,7 @@ export function AutoOptimizerPanel({
   symbol,
   direction = 'ALL',
   session = 'ALL',
+  marketRegime = 'ALL',
   startDate,
   endDate,
   slippageR,
@@ -83,6 +87,7 @@ export function AutoOptimizerPanel({
   onSelectSymbolFilter,
   onSelectDirectionFilter,
   onSelectSessionFilter,
+  onSelectRegimeFilter,
   onInspectScenario,
   onApplyScenario,
   onStartShadowTest,
@@ -149,6 +154,7 @@ export function AutoOptimizerPanel({
         symbol: symbol && symbol !== 'ALL' ? symbol : undefined,
         direction: direction && direction !== 'ALL' ? direction : undefined,
         session: session && session !== 'ALL' ? session : undefined,
+        marketRegime: marketRegime && marketRegime !== 'ALL' ? marketRegime : undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
         objective,
@@ -396,6 +402,7 @@ export function AutoOptimizerPanel({
             onSelectSymbolFilter={onSelectSymbolFilter}
             onSelectDirectionFilter={onSelectDirectionFilter}
             onSelectSessionFilter={onSelectSessionFilter}
+            onSelectRegimeFilter={onSelectRegimeFilter}
             onInspectScenario={onInspectScenario}
             onApplyScenario={onApplyScenario}
             onStartShadowTest={onStartShadowTest}

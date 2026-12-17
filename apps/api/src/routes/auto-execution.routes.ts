@@ -685,6 +685,42 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
       return reply.send({ success: true, data: report });
     });
 
+    // Quant Risk & Stop-Loss Sensitivity Lab (0.75x - 2.0x SL + Daily Tilt Lock & Loss-Streak Sizing)
+    authed.post('/risk-lab', async (req: any, reply) => {
+      const report = await AutoExecutionIntelligenceService.runQuantRiskLabForUser(
+        req.user!.id,
+        req.body || {}
+      );
+      return reply.send({ success: true, data: report });
+    });
+
+    // Combined Multi-Symbol Live Portfolio Simulator (replays armed Symbol -> Account -> Global rules together)
+    authed.post('/simulate-portfolio', async (req: any, reply) => {
+      const report = await AutoExecutionIntelligenceService.simulateLivePortfolioForUser(
+        req.user!.id,
+        req.body || {}
+      );
+      return reply.send({ success: true, data: report });
+    });
+
+    // Interactive OHLC Candlestick Replay Data for a single trade in Drill-Down Proof
+    authed.get('/trade-replay/:tradeId', async (req: any, reply) => {
+      try {
+        const handsOff = String(req.query?.handsOff ?? 'true').toLowerCase() !== 'false';
+        const data = await AutoExecutionIntelligenceService.getTradeReplayCandles(
+          req.user!.id,
+          String(req.params.tradeId),
+          handsOff
+        );
+        return reply.send({ success: true, data });
+      } catch (err: any) {
+        return reply.status(404).send({
+          success: false,
+          error: { code: 'REPLAY_NOT_FOUND', message: err?.message || 'Trade OHLC candles not found.' },
+        });
+      }
+    });
+
     // Feature #8: Auto-Execution What-If Simulator on User's Closed Trades (immediate)
     authed.post('/simulate', async (req: any, reply) => {
       const result = await AutoExecutionAuditService.simulateForUser(req.user!.id, req.body || {});

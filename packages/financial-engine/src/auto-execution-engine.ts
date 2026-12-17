@@ -12,6 +12,10 @@ import type {
   IAutoExecutionSimulationResult,
   IAutoExecutionSimulationTradeRow,
   IAutoExecutionSimulationTranche,
+  IRiskLabResult,
+  IRiskLabSizingRow,
+  IRiskLabSlRow,
+  MarketRegimeType,
 } from '@tradevault/shared';
 
 function roundToTick(price: Decimal, tickSize: number, direction: 'LONG' | 'SHORT'): number {
@@ -518,6 +522,55 @@ export const SESSION_DISPLAY_LABELS: Record<string, string> = {
   OFF_HOURS: 'Off-Hours / Late',
 };
 
+export const MARKET_REGIME_LABELS: Record<MarketRegimeType, string> = {
+  BULLISH_TREND: 'Bullish Trend',
+  BEARISH_TREND: 'Bearish Trend',
+  CONSOLIDATION: 'Consolidation / Chop',
+  VOLATILE_BREAKOUT: 'Volatile Breakout',
+};
+
+/**
+ * Classifies a trade's market phase from its stored OHLC candles using Kaufman's
+ * directional Efficiency Ratio (|netMove| / sum(barRanges)) and ATR-to-Risk volatility ratio.
+ */
+export function classifyMarketRegime(t: SimulationHistoricalTrade): MarketRegimeType {
+  const candles = t.candles;
+  if (!candles || candles.length < 3) {
+    const move =
+      t.entryPrice && t.exitPrice ? t.exitPrice - t.entryPrice : (t.direction === 'SHORT' ? -1 : 1) * (t.netPnL || 0);
+    if (Math.abs(t.realizedR ?? 0) >= 2.0) return 'VOLATILE_BREAKOUT';
+    if (Math.abs(t.realizedR ?? 0) < 0.35) return 'CONSOLIDATION';
+    return move >= 0 ? 'BULLISH_TREND' : 'BEARISH_TREND';
+  }
+
+  const sample = candles.slice(0, Math.min(40, candles.length));
+  const firstOpen = sample[0].o || sample[0].c;
+  const lastClose = sample[sample.length - 1].c;
+  const netMove = lastClose - firstOpen;
+
+  let sumRange = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const r = Math.abs(sample[i].h - sample[i].l);
+    if (Number.isFinite(r)) sumRange += r;
+  }
+  const avgRange = sumRange / Math.max(1, sample.length);
+  const efficiency = sumRange > 0 ? Math.abs(netMove) / sumRange : 0;
+
+  const riskDist =
+    t.entryPrice && t.initialStopLoss && t.initialStopLoss > 0
+      ? Math.abs(t.entryPrice - t.initialStopLoss)
+      : avgRange * 2;
+  const volRatio = riskDist > 0 ? avgRange / riskDist : 0;
+
+  if (volRatio >= 0.45 && efficiency >= 0.25) {
+    return 'VOLATILE_BREAKOUT';
+  }
+  if (efficiency >= 0.24) {
+    return netMove >= 0 ? 'BULLISH_TREND' : 'BEARISH_TREND';
+  }
+  return 'CONSOLIDATION';
+}
+
 function normalizeCandleMs(t: number): number {
   return t < 1e11 ? t * 1000 : t;
 }
@@ -617,6 +670,7 @@ function replayTradeWithCandles(
     stagMaxR: number;
     slippageR: Decimal;
     allowPostExitCandles: boolean;
+    stopLossMultiplier?: number;
   }
 ): CandleReplayOutcome | 'REJECTED_CORRUPT' | null {
   if (!t.candles || t.candles.length === 0 || !t.entryPrice || t.entryPrice <= 0) {
@@ -641,6 +695,14 @@ function replayTradeWithCandles(
     return null;
   }
 
+  const slMult =
+    rules.stopLossMultiplier && Number.isFinite(rules.stopLossMultiplier) && rules.stopLossMultiplier > 0.1
+      ? rules.stopLossMultiplier
+      : 1;
+  if (Math.abs(slMult - 1) > 1e-6) {
+    riskDistD = riskDistD.times(slMult);
+  }
+
   // Smart tick size inference so Forex pairs (EURUSD/GBPUSD) never default to 0.05 (50R!)
   const inferredTick =
     t.tickSize && t.tickSize > 0
@@ -655,8 +717,8 @@ function replayTradeWithCandles(
   const tickD = new Decimal(inferredTick);
 
   const canExtendPostExit =
-    rules.allowPostExitCandles &&
-    actualRD.gt(-0.95);
+    (rules.allowPostExitCandles || Math.abs(slMult - 1) > 1e-6) &&
+    (Math.abs(slMult - 1) > 1e-6 ? true : actualRD.gt(-0.95));
 
   const sortedCandles = getCachedSortedCandles(t, canExtendPostExit);
 
@@ -785,8 +847,11 @@ function replayTradeWithCandles(
         remainingWeight = new Decimal(0);
         break;
       }
-    } else if (hasPostExitCandles && t.exitTimeMs && bar.tMs > t.exitTimeMs) {
-      // During post-exit continuation, enforce the original -1R initial Stop Loss FIRST
+    } else if (
+      (hasPostExitCandles && t.exitTimeMs && bar.tMs > t.exitTimeMs) ||
+      Math.abs(slMult - 1) > 1e-6
+    ) {
+      // Enforce the (possibly scaled) -1R initial Stop Loss FIRST
       const initialSlHit =
         direction === 'LONG'
           ? barL <= initialSlNum
@@ -1017,7 +1082,11 @@ function replayTradeWithCandles(
   if (remainingWeight.gt(0)) {
     const lastBar = sortedCandles[sortedCandles.length - 1];
     const adjLastClose = lastBar.c + basisOffset;
-    const finalExitR = hasPostExitCandles ? priceToR(new Decimal(adjLastClose)) : actualRD;
+    const finalExitR = hasPostExitCandles
+      ? priceToR(new Decimal(adjLastClose))
+      : Math.abs(slMult - 1) > 1e-6
+        ? actualRD.dividedBy(slMult)
+        : actualRD;
     const finalExitPrice = hasPostExitCandles ? adjLastClose : t.exitPrice;
     const contrib = remainingWeight.times(finalExitR);
     bankedR = bankedR.plus(contrib);
@@ -1312,8 +1381,12 @@ export function simulateAutoExecutionRules(
   const slippageR = new Decimal(Math.max(0, rules.slippageRPerFill ?? 0.02));
   const onlyCandleReplayed = Boolean(rules.onlyCandleReplayed);
   const allowPostExitCandles = Boolean(rules.allowPostExitCandles);
+  const stopLossMultiplier =
+    rules.stopLossMultiplier && Number.isFinite(rules.stopLossMultiplier) && rules.stopLossMultiplier > 0.1
+      ? rules.stopLossMultiplier
+      : 1;
 
-  // Optional symbol / direction / session filters + chronological ascending sort
+  // Optional symbol / direction / session / marketRegime filters + chronological ascending sort
   const symFilter =
     rules.symbol && rules.symbol.trim().toUpperCase() !== 'ALL'
       ? rules.symbol.trim().toUpperCase()
@@ -1326,6 +1399,10 @@ export function simulateAutoExecutionRules(
     rules.session && rules.session.trim().toUpperCase() !== 'ALL'
       ? rules.session.trim().toUpperCase()
       : null;
+  const regimeFilter =
+    rules.marketRegime && rules.marketRegime !== 'ALL'
+      ? rules.marketRegime
+      : null;
   const scopedTrades = trades.filter((t) => {
     if (symFilter && (t.symbol || '').trim().toUpperCase() !== symFilter) return false;
     if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
@@ -1333,6 +1410,7 @@ export function simulateAutoExecutionRules(
       const trSess = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
       if (trSess !== sessFilter) return false;
     }
+    if (regimeFilter && classifyMarketRegime(t) !== regimeFilter) return false;
     return true;
   });
   const chronologicalTrades = [...scopedTrades].sort((a, b) => {
@@ -1431,6 +1509,7 @@ export function simulateAutoExecutionRules(
       stagMaxR,
       slippageR,
       allowPostExitCandles,
+      stopLossMultiplier,
     });
 
     if (onlyCandleReplayed && (!candleOutcome || candleOutcome === 'REJECTED_CORRUPT')) {
@@ -1675,6 +1754,7 @@ export function simulateAutoExecutionRules(
       tradeId: t.id,
       symbol: t.symbol,
       direction: t.direction,
+      marketRegime: classifyMarketRegime(t),
       date: t.date,
       currency: cur,
       replayMethod,
@@ -2063,5 +2143,187 @@ function computePeriodTelemetry(params: {
     byDate,
     equityCurve,
     topImpactedTrades: rows.slice(0, 250),
+  };
+}
+
+/**
+ * Quant Risk & SL Sensitivity Lab:
+ * 1) Replays stored OHLC candles at 0.75x, 1.0x, 1.25x, 1.5x, and 2.0x Stop-Loss distances
+ *    (constant dollar risk via proportional lot sizing) to test if stops are too tight or too wide.
+ * 2) Simulates Daily Loss Limit (Daily Tilt Lock -2R / -3R) & Anti-Tilt Loss-Streak Half-Sizing
+ *    over the exact chronological trade sequence.
+ */
+export function runQuantRiskLab(
+  trades: SimulationHistoricalTrade[],
+  baseRules: IAutoExecutionSimulationInput
+): IRiskLabResult {
+  const baseline = simulateAutoExecutionRules(trades, {
+    ...baseRules,
+    stopLossMultiplier: 1.0,
+  });
+
+  const multipliers: Array<{ mult: number; label: string }> = [
+    { mult: 0.75, label: '0.75× Tighter SL (+33% lots)' },
+    { mult: 1.0, label: '1.00× Your Actual SL (Baseline)' },
+    { mult: 1.25, label: '1.25× Wider SL (-20% lots)' },
+    { mult: 1.5, label: '1.50× Wider SL (-33% lots)' },
+    { mult: 2.0, label: '2.00× Wide Breathing SL (-50% lots)' },
+  ];
+
+  const slSensitivity: IRiskLabSlRow[] = multipliers.map(({ mult, label }) => {
+    const sim =
+      mult === 1.0
+        ? baseline
+        : simulateAutoExecutionRules(trades, {
+            ...baseRules,
+            stopLossMultiplier: mult,
+          });
+    return {
+      multiplier: mult,
+      label,
+      tradesEvaluated: sim.tradesEvaluated,
+      simulatedTotalR: sim.simulatedTotalR,
+      deltaVsBaselineR: Number((sim.simulatedTotalR - baseline.simulatedTotalR).toFixed(2)),
+      simulatedWinRate: sim.simulatedWinRate,
+      simulatedProfitFactor: sim.simulatedProfitFactor,
+      simulatedMaxDrawdownR: sim.simulatedMaxDrawdownR,
+      byCurrency: sim.byCurrency,
+    };
+  });
+
+  const bestSlRow = slSensitivity.reduce(
+    (best, row) => (row.simulatedTotalR > best.simulatedTotalR ? row : best),
+    slSensitivity[1] || slSensitivity[0]
+  );
+
+  let slInsight = 'Your current 1.0× Stop-Loss distance is already optimal for your trades.';
+  if (bestSlRow.multiplier > 1.0 && bestSlRow.deltaVsBaselineR > 0.25) {
+    slInsight = `Widening your SL to ${bestSlRow.multiplier}× (with proportionally smaller lot size) adds +${bestSlRow.deltaVsBaselineR.toFixed(2)}R — you are getting wicked out by tight stops before winners run.`;
+  } else if (bestSlRow.multiplier < 1.0 && bestSlRow.deltaVsBaselineR > 0.25) {
+    slInsight = `Tightening your SL to ${bestSlRow.multiplier}× (keeping dollar risk constant) adds +${bestSlRow.deltaVsBaselineR.toFixed(2)}R — your entries are sharp enough to support tighter invalidation.`;
+  }
+
+  // Chronological trade rows from baseline for exact money-management guard simulation
+  const orderedRows = [...baseline.topImpactedTrades].reverse(); // chronological oldest -> newest
+
+  const evalSizingGuard = (
+    id: string,
+    label: string,
+    description: string,
+    opts: { dailyMaxLossR?: number; streakScaleAfter2?: number }
+  ): IRiskLabSizingRow => {
+    let cumR = 0;
+    let peakCumR = 0;
+    let maxDdR = 0;
+    let consecutiveLosses = 0;
+    let tradesTaken = 0;
+    let tradesSkipped = 0;
+    const dailyR = new Map<string, number>();
+    const currMap = new Map<string, { tradesCount: number; actualPnL: number; simPnL: number; actualR: number; simR: number }>();
+
+    for (const r of orderedRows) {
+      const curDayR = dailyR.get(r.date) || 0;
+      const cur = (r.currency || 'USD').toUpperCase();
+      const b = currMap.get(cur) || { tradesCount: 0, actualPnL: 0, simPnL: 0, actualR: 0, simR: 0 };
+      b.tradesCount += 1;
+      b.actualPnL += r.actualPnL;
+      b.actualR += r.actualR;
+
+      if (opts.dailyMaxLossR && curDayR <= -opts.dailyMaxLossR + 1e-6) {
+        tradesSkipped += 1;
+        currMap.set(cur, b);
+        continue;
+      }
+
+      const scale = opts.streakScaleAfter2 && consecutiveLosses >= 2 ? opts.streakScaleAfter2 : 1.0;
+      const tradeR = r.actualR * scale;
+      const tradePnL = r.actualPnL * scale;
+      tradesTaken += 1;
+      cumR += tradeR;
+      dailyR.set(r.date, curDayR + tradeR);
+      if (cumR > peakCumR) peakCumR = cumR;
+      const dd = peakCumR - cumR;
+      if (dd > maxDdR) maxDdR = dd;
+
+      if (r.actualR < -0.05) consecutiveLosses += 1;
+      else if (r.actualR > 0.05) consecutiveLosses = 0;
+
+      b.simPnL += tradePnL;
+      b.simR += tradeR;
+      currMap.set(cur, b);
+    }
+
+    const byCurrency: IAutoExecutionSimulationCurrencyBreakdown[] = Array.from(currMap.entries()).map(
+      ([currency, b]) => ({
+        currency,
+        tradesCount: b.tradesCount,
+        candleReplayedCount: b.tradesCount,
+        actualNetPnL: Number(b.actualPnL.toFixed(2)),
+        simulatedNetPnL: Number(b.simPnL.toFixed(2)),
+        deltaPnL: Number((b.simPnL - b.actualPnL).toFixed(2)),
+        actualTotalR: Number(b.actualR.toFixed(2)),
+        simulatedTotalR: Number(b.simR.toFixed(2)),
+        deltaR: Number((b.simR - b.actualR).toFixed(2)),
+      })
+    );
+
+    return {
+      id,
+      label,
+      description,
+      tradesTaken,
+      tradesSkippedByGuard: tradesSkipped,
+      simulatedTotalR: Number(cumR.toFixed(2)),
+      deltaVsActualR: Number((cumR - baseline.actualTotalR).toFixed(2)),
+      simulatedMaxDrawdownR: Number(maxDdR.toFixed(2)),
+      drawdownReductionR: Number((baseline.actualMaxDrawdownR - maxDdR).toFixed(2)),
+      byCurrency,
+    };
+  };
+
+  const sizingGuards: IRiskLabSizingRow[] = [
+    evalSizingGuard('NONE', 'No Risk Guard (Your Actual)', 'Every trade taken at 1.0× risk with no daily loss cap.', {}),
+    evalSizingGuard(
+      'DAILY_2R',
+      'Daily Tilt Lock (-2R Cap)',
+      'Automatically stops taking new trades for the day once daily loss reaches -2.0R.',
+      { dailyMaxLossR: 2.0 }
+    ),
+    evalSizingGuard(
+      'DAILY_3R',
+      'Daily Tilt Lock (-3R Cap)',
+      'Automatically stops taking new trades for the day once daily loss reaches -3.0R.',
+      { dailyMaxLossR: 3.0 }
+    ),
+    evalSizingGuard(
+      'STREAK_HALF',
+      'Anti-Tilt Half Size (0.5× after 2 Losses)',
+      'Cuts risk to 0.5× after 2 consecutive losing trades until you book a winning trade.',
+      { streakScaleAfter2: 0.5 }
+    ),
+    evalSizingGuard(
+      'COMBO_2R_HALF',
+      'Prop-Firm Shield (-2R Daily + 0.5× Streak)',
+      'Combines -2R Daily Tilt Lock with 0.5× risk step-down during losing streaks.',
+      { dailyMaxLossR: 2.0, streakScaleAfter2: 0.5 }
+    ),
+  ];
+
+  const bestGuard = sizingGuards.reduce((best, g) => {
+    const scoreG = g.simulatedTotalR - g.simulatedMaxDrawdownR * 0.5;
+    const scoreB = best.simulatedTotalR - best.simulatedMaxDrawdownR * 0.5;
+    return scoreG > scoreB ? g : best;
+  }, sizingGuards[0]);
+
+  return {
+    tradesEvaluated: baseline.tradesEvaluated,
+    candleReplayedCount: baseline.candleReplayedCount,
+    actualTotalR: baseline.actualTotalR,
+    actualMaxDrawdownR: baseline.actualMaxDrawdownR,
+    slSensitivity,
+    bestSlMultiplier: bestSlRow.multiplier,
+    slInsight,
+    sizingGuards,
+    bestSizingGuardId: bestGuard.id,
   };
 }

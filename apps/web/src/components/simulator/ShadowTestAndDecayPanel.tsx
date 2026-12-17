@@ -803,6 +803,33 @@ export function ShadowTestAndDecayPanel({ onPromoted }: Props) {
                                       {sc.verdict}
                                     </Typography>
 
+                                    {((sc.skippedNoRiskCount || 0) > 0 || (sc.skippedNoCandleCount || 0) > 0) && (
+                                      <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                                        {(sc.skippedNoRiskCount || 0) > 0 && (
+                                          <Tooltip title="Trades without an Initial Stop-Loss or 1R risk recorded cannot be simulated for RR targets. Add an SL on those trades to include them." arrow>
+                                            <Chip
+                                              size="small"
+                                              color="warning"
+                                              variant="outlined"
+                                              label={`⚠️ ${sc.skippedNoRiskCount} trade(s) skipped (missing SL)`}
+                                              sx={{ height: 20, fontSize: '0.64rem', fontWeight: 800 }}
+                                            />
+                                          </Tooltip>
+                                        )}
+                                        {(sc.skippedNoCandleCount || 0) > 0 && (
+                                          <Tooltip title="Trades skipped because Exact Candles Only is enabled and their 1m/5m OHLC candles are not yet in the vault. Click Backfill Missing OHLC." arrow>
+                                            <Chip
+                                              size="small"
+                                              color="warning"
+                                              variant="outlined"
+                                              label={`⚠️ ${sc.skippedNoCandleCount} trade(s) awaiting OHLC`}
+                                              sx={{ height: 20, fontSize: '0.64rem', fontWeight: 800 }}
+                                            />
+                                          </Tooltip>
+                                        )}
+                                      </Box>
+                                    )}
+
                                     <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.75, mt: 'auto', pt: 0.5, flexWrap: 'wrap' }}>
                                       <Button
                                         size="small"

@@ -3476,6 +3476,7 @@ export interface IShadowTestConfig {
   status: 'ACTIVE' | 'PROMOTED' | 'STOPPED';
   manualTrades?: IShadowManualTrade[];
   includedTradeIds?: string[];
+  graduatedNotifiedAt?: string;
 }
 
 export interface IShadowTestScorecard {
@@ -3486,6 +3487,8 @@ export interface IShadowTestScorecard {
   tradesEvaluated: number;
   manualTradesCount?: number;
   includedTradesCount?: number;
+  skippedNoRiskCount?: number;
+  skippedNoCandleCount?: number;
   candleReplayedCount: number;
   actualTotalR: number;
   shadowTotalR: number;
@@ -3547,13 +3550,97 @@ export interface IAutoExecutionSessionBest {
   bestScenario: IAutoExecutionOptimizerCandidate;
 }
 
+export type MarketRegimeType =
+  | 'BULLISH_TREND'
+  | 'BEARISH_TREND'
+  | 'CONSOLIDATION'
+  | 'VOLATILE_BREAKOUT';
+
+export interface IAutoExecutionRegimeBest {
+  regime: MarketRegimeType;
+  regimeLabel: string;
+  tradesCount: number;
+  isSingleCurrency: boolean;
+  primaryCurrency?: string;
+  actualTotalR: number;
+  actualPrimaryPnL?: number;
+  bestScenario: IAutoExecutionOptimizerCandidate;
+}
+
+export interface IRiskLabSlRow {
+  multiplier: number;
+  label: string;
+  tradesEvaluated: number;
+  simulatedTotalR: number;
+  deltaVsBaselineR: number;
+  simulatedWinRate: number;
+  simulatedProfitFactor: number;
+  simulatedMaxDrawdownR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+}
+
+export interface IRiskLabSizingRow {
+  id: string;
+  label: string;
+  description: string;
+  tradesTaken: number;
+  tradesSkippedByGuard: number;
+  simulatedTotalR: number;
+  deltaVsActualR: number;
+  simulatedMaxDrawdownR: number;
+  drawdownReductionR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+}
+
+export interface IRiskLabResult {
+  tradesEvaluated: number;
+  candleReplayedCount: number;
+  actualTotalR: number;
+  actualMaxDrawdownR: number;
+  slSensitivity: IRiskLabSlRow[];
+  bestSlMultiplier: number;
+  slInsight: string;
+  sizingGuards: IRiskLabSizingRow[];
+  bestSizingGuardId: string;
+}
+
+export interface IPortfolioLiveSimResult {
+  tradesEvaluated: number;
+  candleReplayedCount: number;
+  actualTotalR: number;
+  simulatedTotalR: number;
+  deltaR: number;
+  actualMaxDrawdownR: number;
+  simulatedMaxDrawdownR: number;
+  byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  bySymbol: Array<{
+    symbol: string;
+    ruleSource: 'SYMBOL' | 'ACCOUNT' | 'GLOBAL';
+    ruleName: string;
+    ruleSummary: string;
+    tradesCount: number;
+    actualTotalR: number;
+    simulatedTotalR: number;
+    deltaR: number;
+    byCurrency: IAutoExecutionSimulationCurrencyBreakdown[];
+  }>;
+  equityCurve: IAutoExecutionEquityPoint[];
+}
+
 export interface IAutoExecutionSimulationInput {
   accountId?: string;
   symbol?: string;
   direction?: 'ALL' | 'LONG' | 'SHORT';
   session?: string;
+  marketRegime?: 'ALL' | MarketRegimeType;
   startDate?: string;
   endDate?: string;
+  /** Optional constant-dollar-risk Stop-Loss multiplier (e.g. 0.75, 1.0, 1.25, 1.5, 2.0) */
+  stopLossMultiplier?: number;
+  /** Optional Daily Tilt Lock: skips remaining trades on a day once cumulative daily R <= -dailyMaxLossR */
+  dailyMaxLossR?: number;
+  /** Optional Loss-Streak Risk Scale: scales risk to this fraction (e.g. 0.5) after 2 consecutive losses until a win */
+  lossStreakRiskScale?: number;
   autoBreakevenEnabled?: boolean;
   autoBreakevenTriggerR?: number;
   beCushionTicks?: number;
@@ -3609,6 +3696,7 @@ export interface IAutoExecutionSimulationTradeRow {
   tradeId: string;
   symbol: string;
   direction?: 'LONG' | 'SHORT';
+  marketRegime?: MarketRegimeType;
   date: string;
   currency: string;
   replayMethod: 'CANDLE_REPLAY' | 'MFE_ESTIMATE';
@@ -3831,6 +3919,7 @@ export interface IAutoExecutionOptimizerInput {
   onlyCandleReplayed?: boolean;
   allowPostExitCandles?: boolean;
   includeHighRrScenarios?: boolean;
+  marketRegime?: 'ALL' | MarketRegimeType;
 }
 
 export interface IAutoExecutionOptimizerCandidate {
@@ -3937,6 +4026,7 @@ export interface IAutoExecutionOptimizerResult {
   bySymbolBest: IAutoExecutionSymbolBest[];
   byDirectionBest?: IAutoExecutionDirectionBest[];
   bySessionBest?: IAutoExecutionSessionBest[];
+  byRegimeBest?: IAutoExecutionRegimeBest[];
   bestByPeriod?: {
     byMonth: IAutoExecutionPeriodBestRow[];
     byWeek: IAutoExecutionPeriodBestRow[];

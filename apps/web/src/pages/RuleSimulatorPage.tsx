@@ -34,6 +34,7 @@ import TuneRounded from '@mui/icons-material/TuneRounded';
 import BoltRounded from '@mui/icons-material/BoltRounded';
 import SettingsRounded from '@mui/icons-material/SettingsRounded';
 import VisibilityRounded from '@mui/icons-material/VisibilityRounded';
+import ShieldRounded from '@mui/icons-material/ShieldRounded';
 import {
   DEFAULT_LIVE_WATCHER_SETTINGS,
   type IAccountAutoExecutionProfile,
@@ -41,6 +42,7 @@ import {
   type IAutoExecutionSimulationInput,
   type IAutoExecutionSimulationJobStatus,
   type IAutoExecutionSimulationResult,
+  type MarketRegimeType,
 } from '@tradevault/shared';
 import { api } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.js';
@@ -50,6 +52,7 @@ import { toast } from '../context/ToastContext.js';
 import { SimulatorResultsView } from '../components/simulator/SimulatorResultsView.js';
 import { AutoOptimizerPanel } from '../components/simulator/AutoOptimizerPanel.js';
 import { ShadowTestAndDecayPanel } from '../components/simulator/ShadowTestAndDecayPanel.js';
+import { QuantRiskLabPanel } from '../components/simulator/QuantRiskLabPanel.js';
 import {
   mapLiveProfileToSimRules,
   mapSimRulesToLivePayload,
@@ -83,6 +86,7 @@ export function RuleSimulatorPage() {
   const [symbol, setSymbol] = useState<string>('ALL');
   const [direction, setDirection] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
   const [session, setSession] = useState<string>('ALL');
+  const [marketRegime, setMarketRegime] = useState<'ALL' | MarketRegimeType>('ALL');
   const [availableSymbols, setAvailableSymbols] = useState<Array<{ symbol: string; count: number; currencies: string[] }>>([]);
   const [ohlcCoverage, setOhlcCoverage] = useState<{
     totalTrades: number;
@@ -124,7 +128,7 @@ export function RuleSimulatorPage() {
   const [slippageR, setSlippageR] = useState(0.02);
   const [onlyCandles, setOnlyCandles] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM' | 'SHADOW_DECAY'>('OPTIMIZER');
+  const [activeTab, setActiveTab] = useState<'OPTIMIZER' | 'CUSTOM' | 'SHADOW_DECAY' | 'RISK_LAB'>('OPTIMIZER');
   const [applyingOptimizerName, setApplyingOptimizerName] = useState<string | null>(null);
   const [accountOverride, setAccountOverride] = useState<IAccountAutoExecutionProfile | null>(null);
   const [symbolProfiles, setSymbolProfiles] = useState<Record<string, any>>({});
@@ -348,6 +352,7 @@ export function RuleSimulatorPage() {
           symbol: symbol !== 'ALL' ? symbol : undefined,
           direction: direction !== 'ALL' ? direction : undefined,
           session: session !== 'ALL' ? session : undefined,
+          marketRegime: marketRegime !== 'ALL' ? marketRegime : undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
         }
@@ -356,6 +361,7 @@ export function RuleSimulatorPage() {
           symbol: symbol !== 'ALL' ? symbol : undefined,
           direction: direction !== 'ALL' ? direction : undefined,
           session: session !== 'ALL' ? session : undefined,
+          marketRegime: marketRegime !== 'ALL' ? marketRegime : undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           autoBreakevenEnabled: autoBe,
@@ -888,6 +894,13 @@ export function RuleSimulatorPage() {
               label="Shadow-Tests & Edge Decay"
               sx={{ textTransform: 'none', fontWeight: 800, minHeight: 44 }}
             />
+            <Tab
+              value="RISK_LAB"
+              icon={<ShieldRounded sx={{ fontSize: 18 }} />}
+              iconPosition="start"
+              label="SL Optimizer & Portfolio Lab"
+              sx={{ textTransform: 'none', fontWeight: 800, minHeight: 44 }}
+            />
           </Tabs>
           <Tooltip title="Scope controls (Account, Dates, Slippage, Exact Candles) apply to BOTH the Auto-Edge Scanner and the Custom Rule Simulator." arrow>
             <Chip size="small" variant="outlined" label="Shared Scope & Realism Controls Below" sx={{ fontWeight: 700, fontSize: '0.68rem' }} />
@@ -1034,6 +1047,21 @@ export function RuleSimulatorPage() {
                   <MenuItem value="NEW_YORK">New York Session</MenuItem>
                 </Select>
               </FormControl>
+              <FormControl size="small" sx={{ minWidth: 155 }}>
+                <InputLabel>Market Phase</InputLabel>
+                <Select
+                  label="Market Phase"
+                  value={marketRegime}
+                  onChange={(e) => setMarketRegime(e.target.value as 'ALL' | MarketRegimeType)}
+                  sx={{ fontSize: '0.78rem' }}
+                >
+                  <MenuItem value="ALL">All Phases</MenuItem>
+                  <MenuItem value="BULLISH_TREND">Bullish Trend</MenuItem>
+                  <MenuItem value="BEARISH_TREND">Bearish Trend</MenuItem>
+                  <MenuItem value="CONSOLIDATION">Consolidation / Chop</MenuItem>
+                  <MenuItem value="VOLATILE_BREAKOUT">Volatile Breakout</MenuItem>
+                </Select>
+              </FormControl>
             </Box>
           </Box>
 
@@ -1094,6 +1122,7 @@ export function RuleSimulatorPage() {
           symbol={symbol}
           direction={direction}
           session={session}
+          marketRegime={marketRegime}
           startDate={startDate}
           endDate={endDate}
           slippageR={slippageR}
@@ -1110,6 +1139,10 @@ export function RuleSimulatorPage() {
             setSession(sess);
             toast.info(`Filtered Rule Simulator scope to ${sess} session — click Run Auto-Edge Scan!`);
           }}
+          onSelectRegimeFilter={(reg) => {
+            setMarketRegime(reg);
+            toast.info(`Filtered Rule Simulator scope to ${reg.replace('_', ' ')} phase — click Run Auto-Edge Scan!`);
+          }}
           onInspectScenario={handleInspectOptimizedScenario}
           onApplyScenario={handleApplyOptimizedScenario}
           onStartShadowTest={handleStartShadowTest}
@@ -1124,6 +1157,18 @@ export function RuleSimulatorPage() {
             void fetchAccountLiveProfile(accountId);
             void refreshUser();
           }}
+        />
+      )}
+
+      {activeTab === 'RISK_LAB' && (
+        <QuantRiskLabPanel
+          accountId={accountId}
+          symbol={symbol}
+          direction={direction}
+          session={session}
+          startDate={startDate}
+          endDate={endDate}
+          onlyCandles={onlyCandles}
         />
       )}
 

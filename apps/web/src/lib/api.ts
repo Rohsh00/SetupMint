@@ -2023,6 +2023,35 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
+    runRiskLab: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
+      request<import('@tradevault/shared').IRiskLabResult>('/auto-execution/risk-lab', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    simulatePortfolio: (input: {
+      accountId?: string;
+      startDate?: string;
+      endDate?: string;
+      allowPostExitCandles?: boolean;
+      onlyCandleReplayed?: boolean;
+    }) =>
+      request<import('@tradevault/shared').IPortfolioLiveSimResult>('/auto-execution/simulate-portfolio', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    getTradeReplayCandles: (tradeId: string, handsOff = true) =>
+      request<{
+        tradeId: string;
+        symbol: string;
+        direction: 'LONG' | 'SHORT';
+        resolution: string;
+        entryPrice: number;
+        exitPrice: number;
+        initialStopLoss: number | null;
+        entryTime: string | null;
+        exitTime: string | null;
+        candles: Array<{ t: number; o: number; h: number; l: number; c: number }>;
+      }>(`/auto-execution/trade-replay/${encodeURIComponent(tradeId)}?handsOff=${handsOff ? 'true' : 'false'}`),
     simulate: (input: import('@tradevault/shared').IAutoExecutionSimulationInput) =>
       request<import('@tradevault/shared').IAutoExecutionSimulationResult>(
         '/auto-execution/simulate',

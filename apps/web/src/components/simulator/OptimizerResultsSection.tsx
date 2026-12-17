@@ -39,6 +39,7 @@ import type {
   IAutoExecutionOptimizerCandidate,
   IAutoExecutionOptimizerResult,
   IAutoExecutionSimulationInput,
+  MarketRegimeType,
   WalkForwardRobustness,
 } from '@tradevault/shared';
 import { BestByPeriodCard, FreshnessChip } from './PeriodRegimePanel.js';
@@ -49,6 +50,7 @@ interface Props {
   onSelectSymbolFilter?: (symbol: string) => void;
   onSelectDirectionFilter?: (direction: 'ALL' | 'LONG' | 'SHORT') => void;
   onSelectSessionFilter?: (session: string) => void;
+  onSelectRegimeFilter?: (regime: 'ALL' | MarketRegimeType) => void;
   onInspectScenario: (rules: IAutoExecutionSimulationInput, name: string) => void;
   onApplyScenario: (rules: IAutoExecutionSimulationInput, name: string, symbolOverride?: string) => void;
   onStartShadowTest?: (cand: IAutoExecutionOptimizerCandidate) => void;
@@ -166,6 +168,7 @@ export function OptimizerResultsSection({
   onSelectSymbolFilter,
   onSelectDirectionFilter,
   onSelectSessionFilter,
+  onSelectRegimeFilter,
   onInspectScenario,
   onApplyScenario,
   onStartShadowTest,
@@ -808,6 +811,105 @@ export function OptimizerResultsSection({
             </Grid>
           )}
         </Grid>
+      )}
+
+      {/* Best Scenario By Market Phase (Trending vs Consolidation / Chop vs Volatile Breakout) */}
+      {result.byRegimeBest && result.byRegimeBest.length > 0 && (
+        <Card variant="outlined" sx={{ borderRadius: 2.5, borderColor: alpha('#8b5cf6', 0.45) }}>
+          <CardContent sx={{ p: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1.25 }}>
+              <AutoGraphRounded sx={{ color: 'secondary.main', fontSize: 20 }} />
+              <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
+                Best Scenario By Market Phase ({result.byRegimeBest.length} Regimes Detected From OHLC)
+              </Typography>
+              <Hint tip="Classifies every trade's OHLC candle structure into Bullish Trend, Bearish Trend, Consolidation / Chop, or Volatile Breakout so you see which rules thrive in trending markets vs choppy ranges." />
+            </Box>
+            <Grid container spacing={1.25}>
+              {result.byRegimeBest.map((row) => (
+                <Grid key={row.regime} size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Box
+                    sx={{
+                      p: 1.35,
+                      borderRadius: 2,
+                      border: '1px solid',
+                      borderColor:
+                        row.regime === 'BULLISH_TREND'
+                          ? alpha('#10b981', 0.45)
+                          : row.regime === 'BEARISH_TREND'
+                            ? alpha('#ef4444', 0.45)
+                            : row.regime === 'VOLATILE_BREAKOUT'
+                              ? alpha('#f59e0b', 0.45)
+                              : 'divider',
+                      bgcolor: 'background.default',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 0.45,
+                      height: '100%',
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                      <Chip
+                        size="small"
+                        label={row.regimeLabel}
+                        color={
+                          row.regime === 'BULLISH_TREND'
+                            ? 'success'
+                            : row.regime === 'BEARISH_TREND'
+                              ? 'error'
+                              : row.regime === 'VOLATILE_BREAKOUT'
+                                ? 'warning'
+                                : 'default'
+                        }
+                        sx={{ height: 20, fontWeight: 900, fontSize: '0.64rem' }}
+                      />
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontSize: '0.66rem' }}>
+                        {row.tradesCount}t
+                      </Typography>
+                    </Box>
+                    <Typography variant="caption" sx={{ fontWeight: 900, lineHeight: 1.25 }}>
+                      {row.bestScenario.name}
+                    </Typography>
+                    <Typography
+                      variant="subtitle2"
+                      sx={{
+                        fontWeight: 900,
+                        fontFamily: 'monospace',
+                        color: row.bestScenario.simulatedTotalR >= 0 ? 'success.main' : 'error.main',
+                      }}
+                    >
+                      {fmtR(row.bestScenario.simulatedTotalR)}{' '}
+                      <Typography component="span" variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', fontSize: '0.66rem' }}>
+                        (Δ {fmtR(row.bestScenario.deltaR)})
+                      </Typography>
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 0.5, mt: 'auto', pt: 0.25 }}>
+                      {onSelectRegimeFilter && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="secondary"
+                          onClick={() => onSelectRegimeFilter(row.regime)}
+                          sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.64rem', py: 0.15, px: 0.75 }}
+                        >
+                          Focus Phase
+                        </Button>
+                      )}
+                      <Button
+                        size="small"
+                        variant="text"
+                        color="secondary"
+                        onClick={() => onDrillDownScenario(row.bestScenario)}
+                        sx={{ textTransform: 'none', fontWeight: 800, fontSize: '0.64rem', py: 0.15, px: 0.5 }}
+                      >
+                        Proof →
+                      </Button>
+                    </Box>
+                  </Box>
+                </Grid>
+              ))}
+            </Grid>
+          </CardContent>
+        </Card>
       )}
 
       {/* Complete RR Tier Profit Matrix (1:1 through 1:5, 1:7, 1:10) */}

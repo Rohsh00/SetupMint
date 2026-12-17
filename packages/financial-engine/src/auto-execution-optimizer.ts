@@ -8,16 +8,20 @@ import type {
   IAutoExecutionOptimizerResult,
   IAutoExecutionPeriodBestRow,
   IAutoExecutionPeriodTelemetry,
+  IAutoExecutionRegimeBest,
   IAutoExecutionRrTierSummary,
   IAutoExecutionSessionBest,
   IAutoExecutionSimulationInput,
   IAutoExecutionSymbolBest,
+  MarketRegimeType,
   OptimizationObjective,
   OptimizerScenarioCategory,
   WalkForwardRobustness,
 } from '@tradevault/shared';
 import {
+  classifyMarketRegime,
   classifyTradingSession,
+  MARKET_REGIME_LABELS,
   SESSION_DISPLAY_LABELS,
   simulateAutoExecutionRules,
   type SimulationHistoricalTrade,
@@ -1106,6 +1110,7 @@ function computeDirectionAndSessionBest(
 ): {
   byDirectionBest: IAutoExecutionDirectionBest[];
   bySessionBest: IAutoExecutionSessionBest[];
+  byRegimeBest: IAutoExecutionRegimeBest[];
 } {
   // Use a focused fast subset of top diverse scenarios (capped at 45) for quick sub-slice discovery
   const subsetCatalog = catalog.length <= 50 ? catalog : catalog.filter((_, idx) => idx === 0 || idx % 4 === 0);
@@ -1170,7 +1175,31 @@ function computeDirectionAndSessionBest(
     });
   }
 
-  return { byDirectionBest, bySessionBest };
+  const regimeBuckets = new Map<MarketRegimeType, SimulationHistoricalTrade[]>();
+  for (const t of chronologicalTrades) {
+    const reg = classifyMarketRegime(t);
+    const arr = regimeBuckets.get(reg) || [];
+    arr.push(t);
+    regimeBuckets.set(reg, arr);
+  }
+
+  const byRegimeBest: IAutoExecutionRegimeBest[] = [];
+  for (const [regime, list] of Array.from(regimeBuckets.entries()).sort((a, b) => b[1].length - a[1].length)) {
+    if (list.length < 2) continue;
+    const { base, best, isSingle, primaryCurrency } = evalSubset(list);
+    byRegimeBest.push({
+      regime,
+      regimeLabel: MARKET_REGIME_LABELS[regime] || regime,
+      tradesCount: list.length,
+      isSingleCurrency: isSingle,
+      primaryCurrency,
+      actualTotalR: base.actualTotalR,
+      actualPrimaryPnL: base.actualPrimaryPnL,
+      bestScenario: best,
+    });
+  }
+
+  return { byDirectionBest, bySessionBest, byRegimeBest };
 }
 
 interface ScenarioPeriodBuckets {
@@ -1281,6 +1310,7 @@ function finalizeOptimizerResult(
     bySymbolBest?: IAutoExecutionSymbolBest[];
     byDirectionBest?: IAutoExecutionDirectionBest[];
     bySessionBest?: IAutoExecutionSessionBest[];
+    byRegimeBest?: IAutoExecutionRegimeBest[];
     periodEntries?: ScenarioPeriodBuckets[];
   }
 ): IAutoExecutionOptimizerResult {
@@ -1475,6 +1505,7 @@ function finalizeOptimizerResult(
     bySymbolBest: finalBySymbolBest,
     byDirectionBest: meta.byDirectionBest,
     bySessionBest: meta.bySessionBest,
+    byRegimeBest: meta.byRegimeBest,
     bestByPeriod: meta.periodEntries
       ? computeBestByPeriodMatrix(
           meta.periodEntries,
@@ -1520,6 +1551,7 @@ export function optimizeAutoExecutionRules(
     input.session && input.session.trim().toUpperCase() !== 'ALL'
       ? input.session.trim().toUpperCase()
       : undefined;
+  const regimeFilter = input.marketRegime && input.marketRegime !== 'ALL' ? input.marketRegime : undefined;
   const scopedTrades = trades.filter((t) => {
     if (symbolFilter && (t.symbol || '').trim().toUpperCase() !== symbolFilter) return false;
     if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
@@ -1527,6 +1559,7 @@ export function optimizeAutoExecutionRules(
       const s = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
       if (s !== sessFilter) return false;
     }
+    if (regimeFilter && classifyMarketRegime(t) !== regimeFilter) return false;
     return true;
   });
   const chronologicalTrades = [...scopedTrades].sort(
@@ -1609,10 +1642,10 @@ export function optimizeAutoExecutionRules(
       : undefined;
   const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
 
-  const { byDirectionBest, bySessionBest } =
+  const { byDirectionBest, bySessionBest, byRegimeBest } =
     chronologicalTrades.length >= 4
       ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective)
-      : { byDirectionBest: [], bySessionBest: [] };
+      : { byDirectionBest: [], bySessionBest: [], byRegimeBest: [] };
 
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
@@ -1628,6 +1661,7 @@ export function optimizeAutoExecutionRules(
     bySymbolBest,
     byDirectionBest,
     bySessionBest,
+    byRegimeBest,
     periodEntries,
   });
 }
@@ -1652,6 +1686,7 @@ export async function optimizeAutoExecutionRulesAsync(
     input.session && input.session.trim().toUpperCase() !== 'ALL'
       ? input.session.trim().toUpperCase()
       : undefined;
+  const regimeFilter = input.marketRegime && input.marketRegime !== 'ALL' ? input.marketRegime : undefined;
   const scopedTrades = trades.filter((t) => {
     if (symbolFilter && (t.symbol || '').trim().toUpperCase() !== symbolFilter) return false;
     if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
@@ -1659,6 +1694,7 @@ export async function optimizeAutoExecutionRulesAsync(
       const s = (t.session || classifyTradingSession(t.entryTimeMs, t.currency)).toUpperCase();
       if (s !== sessFilter) return false;
     }
+    if (regimeFilter && classifyMarketRegime(t) !== regimeFilter) return false;
     return true;
   });
   const chronologicalTrades = [...scopedTrades].sort(
@@ -1745,10 +1781,10 @@ export async function optimizeAutoExecutionRulesAsync(
       : undefined;
   const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
 
-  const { byDirectionBest, bySessionBest } =
+  const { byDirectionBest, bySessionBest, byRegimeBest } =
     chronologicalTrades.length >= 4
       ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective)
-      : { byDirectionBest: [], bySessionBest: [] };
+      : { byDirectionBest: [], bySessionBest: [], byRegimeBest: [] };
 
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
@@ -1764,6 +1800,7 @@ export async function optimizeAutoExecutionRulesAsync(
     bySymbolBest,
     byDirectionBest,
     bySessionBest,
+    byRegimeBest,
     periodEntries,
   });
 }

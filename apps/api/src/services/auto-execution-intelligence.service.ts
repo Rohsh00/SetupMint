@@ -4,12 +4,18 @@ import type {
   IAutoExecutionSimulationInput,
   IEdgeDecayCheckItem,
   IEdgeDecayReport,
+  IPortfolioLiveSimResult,
+  IRiskLabResult,
   IShadowManualTrade,
   IShadowTestConfig,
   IShadowTestScorecard,
 } from '@tradevault/shared';
 import { DEFAULT_LIVE_WATCHER_SETTINGS } from '@tradevault/shared';
-import { simulateAutoExecutionRules, type SimulationHistoricalTrade } from '@tradevault/financial-engine';
+import {
+  runQuantRiskLab,
+  simulateAutoExecutionRules,
+  type SimulationHistoricalTrade,
+} from '@tradevault/financial-engine';
 import { Trade, TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
 import { OhlcVaultService } from './market-data/ohlc-vault.service.js';
@@ -357,6 +363,8 @@ export class AutoExecutionIntelligenceService {
         tradesEvaluated: sim.tradesEvaluated,
         manualTradesCount: manualTradesForCfg.length,
         includedTradesCount: (cfg.includedTradeIds || []).length,
+        skippedNoRiskCount: sim.skippedNoRiskCount,
+        skippedNoCandleCount: Math.max(0, combinedTrades.length - sim.skippedNoRiskCount - sim.tradesEvaluated),
         candleReplayedCount: sim.candleReplayedCount,
         actualTotalR: sim.actualTotalR,
         shadowTotalR: sim.simulatedTotalR,
@@ -1018,6 +1026,252 @@ export class AutoExecutionIntelligenceService {
       items,
       coolingCount: coolingItems.length,
       telegramSent,
+    };
+  }
+
+  /**
+   * Quant Risk & Stop-Loss Sensitivity Lab (0.75x - 2.0x SL + Daily Tilt Lock & Loss-Streak Sizing)
+   */
+  static async runQuantRiskLabForUser(
+    userId: string,
+    input: IAutoExecutionSimulationInput
+  ): Promise<IRiskLabResult> {
+    const trades = await AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
+      accountId: input.accountId,
+      symbol: input.symbol,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      allowPostExitCandles: true,
+    });
+    return runQuantRiskLab(trades, {
+      ...input,
+      allowPostExitCandles: true,
+    });
+  }
+
+  /**
+   * Combined Multi-Symbol Live Portfolio Simulator:
+   * Resolves each symbol's actual armed 3-tier rule (Symbol -> Account -> Global) and replays
+   * the entire account on one combined equity & drawdown curve.
+   */
+  static async simulateLivePortfolioForUser(
+    userId: string,
+    input: {
+      accountId?: string;
+      startDate?: string;
+      endDate?: string;
+      allowPostExitCandles?: boolean;
+      onlyCandleReplayed?: boolean;
+    } = {}
+  ): Promise<IPortfolioLiveSimResult> {
+    const uId = new mongoose.Types.ObjectId(userId);
+    const [user, accounts, trades] = await Promise.all([
+      User.findById(userId).select('liveWatcherSettings').lean(),
+      TradingAccount.find({ userId: uId }).select('_id name autoExecutionProfile').lean(),
+      AutoExecutionAuditService.loadHistoricalTradesForUser(userId, {
+        accountId: input.accountId,
+        startDate: input.startDate,
+        endDate: input.endDate,
+        allowPostExitCandles: Boolean(input.allowPostExitCandles),
+      }),
+    ]);
+
+    const globalSettings: any = {
+      ...DEFAULT_LIVE_WATCHER_SETTINGS,
+      ...((user?.liveWatcherSettings as any) || {}),
+    };
+    const selectedAccount: any =
+      input.accountId && input.accountId !== 'ALL'
+        ? accounts.find((a: any) => a._id.toString() === input.accountId)
+        : null;
+    const accProfile: any = selectedAccount?.autoExecutionProfile?.enabled
+      ? selectedAccount.autoExecutionProfile
+      : null;
+
+    const tradesBySym = new Map<string, SimulationHistoricalTrade[]>();
+    for (const tr of trades) {
+      const sym = (tr.symbol || 'UNKNOWN').toUpperCase();
+      const arr = tradesBySym.get(sym) || [];
+      arr.push(tr);
+      tradesBySym.set(sym, arr);
+    }
+
+    const bySymbol: IPortfolioLiveSimResult['bySymbol'] = [];
+    const allTradeRows: Array<{
+      date: string;
+      symbol: string;
+      currency: string;
+      actualR: number;
+      simulatedR: number;
+      actualPnL: number;
+      simulatedPnL: number;
+      candleReplayed: boolean;
+    }> = [];
+
+    for (const [sym, symTrades] of tradesBySym.entries()) {
+      const accSymProf = accProfile?.symbolProfiles?.[sym]?.enabled ? accProfile.symbolProfiles[sym] : null;
+      const globalSymProf = globalSettings?.symbolProfiles?.[sym]?.enabled ? globalSettings.symbolProfiles[sym] : null;
+      const symProf = accSymProf || globalSymProf;
+
+      const ruleSource: 'SYMBOL' | 'ACCOUNT' | 'GLOBAL' = symProf
+        ? 'SYMBOL'
+        : accProfile
+          ? 'ACCOUNT'
+          : 'GLOBAL';
+      const effectiveProf = symProf
+        ? { ...globalSettings, ...(accProfile || {}), ...symProf }
+        : accProfile
+          ? { ...globalSettings, ...accProfile }
+          : globalSettings;
+
+      const simRules = liveProfileToSimRules(effectiveProf);
+      const sim = simulateAutoExecutionRules(symTrades, {
+        ...simRules,
+        allowPostExitCandles: Boolean(input.allowPostExitCandles),
+        onlyCandleReplayed: Boolean(input.onlyCandleReplayed),
+      });
+
+      if (sim.tradesEvaluated === 0) continue;
+
+      bySymbol.push({
+        symbol: sym,
+        ruleSource,
+        ruleName: effectiveProf.appliedScenarioName || `${ruleSource} Live Rule`,
+        ruleSummary: summarizeProfileShort(effectiveProf),
+        tradesCount: sim.tradesEvaluated,
+        actualTotalR: sim.actualTotalR,
+        simulatedTotalR: sim.simulatedTotalR,
+        deltaR: sim.deltaR,
+        byCurrency: sim.byCurrency,
+      });
+
+      for (const r of sim.topImpactedTrades) {
+        allTradeRows.push({
+          date: r.date,
+          symbol: r.symbol,
+          currency: r.currency,
+          actualR: r.actualR,
+          simulatedR: r.simulatedR,
+          actualPnL: r.actualPnL,
+          simulatedPnL: r.simulatedPnL,
+          candleReplayed: r.replayMethod === 'CANDLE_REPLAY',
+        });
+      }
+    }
+
+    // Chronological portfolio equity curve
+    allTradeRows.sort((a, b) => a.date.localeCompare(b.date));
+    let cumActual = 0;
+    let cumSim = 0;
+    let peakActual = 0;
+    let peakSim = 0;
+    let maxDdActual = 0;
+    let maxDdSim = 0;
+    let candleReplayedCount = 0;
+    const currMap = new Map<
+      string,
+      { tradesCount: number; candleReplayedCount: number; actualPnL: number; simPnL: number; actualR: number; simR: number }
+    >();
+    const equityCurve: IPortfolioLiveSimResult['equityCurve'] = [];
+
+    for (let i = 0; i < allTradeRows.length; i++) {
+      const r = allTradeRows[i];
+      cumActual += r.actualR;
+      cumSim += r.simulatedR;
+      if (cumActual > peakActual) peakActual = cumActual;
+      if (cumSim > peakSim) peakSim = cumSim;
+      if (peakActual - cumActual > maxDdActual) maxDdActual = peakActual - cumActual;
+      if (peakSim - cumSim > maxDdSim) maxDdSim = peakSim - cumSim;
+      if (r.candleReplayed) candleReplayedCount += 1;
+
+      const c = (r.currency || 'USD').toUpperCase();
+      const b = currMap.get(c) || { tradesCount: 0, candleReplayedCount: 0, actualPnL: 0, simPnL: 0, actualR: 0, simR: 0 };
+      b.tradesCount += 1;
+      if (r.candleReplayed) b.candleReplayedCount += 1;
+      b.actualPnL += r.actualPnL;
+      b.simPnL += r.simulatedPnL;
+      b.actualR += r.actualR;
+      b.simR += r.simulatedR;
+      currMap.set(c, b);
+
+      equityCurve.push({
+        index: i + 1,
+        date: r.date,
+        symbol: r.symbol,
+        actualCumR: Number(cumActual.toFixed(2)),
+        simulatedCumR: Number(cumSim.toFixed(2)),
+        deltaCumR: Number((cumSim - cumActual).toFixed(2)),
+      });
+    }
+
+    const byCurrency = Array.from(currMap.entries()).map(([currency, b]) => ({
+      currency,
+      tradesCount: b.tradesCount,
+      candleReplayedCount: b.candleReplayedCount,
+      actualNetPnL: Number(b.actualPnL.toFixed(2)),
+      simulatedNetPnL: Number(b.simPnL.toFixed(2)),
+      deltaPnL: Number((b.simPnL - b.actualPnL).toFixed(2)),
+      actualTotalR: Number(b.actualR.toFixed(2)),
+      simulatedTotalR: Number(b.simR.toFixed(2)),
+      deltaR: Number((b.simR - b.actualR).toFixed(2)),
+    }));
+
+    bySymbol.sort((a, b) => b.deltaR - a.deltaR);
+
+    return {
+      tradesEvaluated: allTradeRows.length,
+      candleReplayedCount,
+      actualTotalR: Number(cumActual.toFixed(2)),
+      simulatedTotalR: Number(cumSim.toFixed(2)),
+      deltaR: Number((cumSim - cumActual).toFixed(2)),
+      actualMaxDrawdownR: Number(maxDdActual.toFixed(2)),
+      simulatedMaxDrawdownR: Number(maxDdSim.toFixed(2)),
+      byCurrency,
+      bySymbol,
+      equityCurve,
+    };
+  }
+
+  /**
+   * Returns stored 1m/5m OHLC candles for a single trade so Drill-Down Proof can render
+   * an interactive Candlestick Replay Chart with Entry, SL, Manual Exit, and Shadow fills.
+   */
+  static async getTradeReplayCandles(userId: string, tradeId: string, handsOffMode = true) {
+    const uId = new mongoose.Types.ObjectId(userId);
+    if (!mongoose.Types.ObjectId.isValid(tradeId)) {
+      throw new Error('Invalid trade ID for candle replay.');
+    }
+    const trade: any = await Trade.findOne({ _id: new mongoose.Types.ObjectId(tradeId), userId: uId })
+      .select('symbol direction tradeDate entryTime exitTime simpleExecution risk calculated')
+      .lean();
+    if (!trade) {
+      throw new Error('Trade not found.');
+    }
+    const { bestSnapshotByTrade } = await OhlcVaultService.loadCandlesForTrades(
+      uId,
+      [trade],
+      handsOffMode
+    );
+    const snap = bestSnapshotByTrade.get(trade._id.toString());
+    const candles = (snap?.candles || []).slice(0, 300).map((c: any) => ({
+      t: c.t < 1e11 ? c.t * 1000 : c.t,
+      o: Number(c.o),
+      h: Number(c.h),
+      l: Number(c.l),
+      c: Number(c.c),
+    }));
+
+    return {
+      tradeId: trade._id.toString(),
+      symbol: trade.symbol,
+      direction: trade.direction === 'SHORT' ? 'SHORT' : 'LONG',
+      resolution: snap?.resolution || '1',
+      entryPrice: Number(trade.calculated?.averageEntryPrice ?? trade.simpleExecution?.entryPrice ?? 0),
+      exitPrice: Number(trade.calculated?.averageExitPrice ?? trade.simpleExecution?.exitPrice ?? 0),
+      initialStopLoss: trade.risk?.initialStopLoss ?? null,
+      entryTime: trade.entryTime ? new Date(trade.entryTime).toISOString() : null,
+      exitTime: trade.exitTime ? new Date(trade.exitTime).toISOString() : null,
+      candles,
     };
   }
 }

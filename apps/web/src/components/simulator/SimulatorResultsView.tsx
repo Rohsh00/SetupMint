@@ -41,6 +41,7 @@ import {
   ReferenceLine,
 } from 'recharts';
 import type { IAutoExecutionSimulationResult, IAutoExecutionSimulationTradeRow } from '@tradevault/shared';
+import { TradeReplayChartDialog } from './TradeReplayChartDialog.js';
 
 function MetricHelp({ text }: { text: string }) {
   return (
@@ -61,6 +62,7 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
   const [filterMode, setFilterMode] = useState<'ALL' | 'IMPROVED' | 'HURT' | 'CANDLES' | 'MFE'>('ALL');
   const [symbolSearch, setSymbolSearch] = useState('');
   const [expandedTradeId, setExpandedTradeId] = useState<string | null>(null);
+  const [replayChartTrade, setReplayChartTrade] = useState<IAutoExecutionSimulationTradeRow | null>(null);
   const [drillTab, setDrillTab] = useState<'SYMBOL' | 'DIRECTION' | 'DATE'>('SYMBOL');
   const [activeDrill, setActiveDrill] = useState<{ type: 'SYMBOL' | 'DIRECTION' | 'DATE'; key: string } | null>(null);
 
@@ -599,18 +601,43 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
                           )}
                         </TableCell>
                         <TableCell>
-                          <Chip
-                            size="small"
-                            icon={row.replayMethod === 'CANDLE_REPLAY' ? <CandlestickChartRounded sx={{ fontSize: '13px !important' }} /> : undefined}
-                            label={
-                              row.replayMethod === 'CANDLE_REPLAY'
-                                ? `${row.candleResolution || '1'}m (${row.candleCount || 0} bars)`
-                                : 'MFE Est.'
-                            }
-                            color={row.replayMethod === 'CANDLE_REPLAY' ? 'primary' : 'default'}
-                            variant={row.replayMethod === 'CANDLE_REPLAY' ? 'filled' : 'outlined'}
-                            sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }}
-                          />
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                            <Tooltip
+                              title={
+                                row.replayMethod === 'CANDLE_REPLAY'
+                                  ? 'Click to open interactive OHLC Trade Replay Chart (Entry, SL, Manual Exit & Shadow fills)'
+                                  : 'MFE estimate fallback (no stored OHLC candles yet)'
+                              }
+                              arrow
+                            >
+                              <Chip
+                                size="small"
+                                clickable={row.replayMethod === 'CANDLE_REPLAY'}
+                                onClick={(e) => {
+                                  if (row.replayMethod !== 'CANDLE_REPLAY') return;
+                                  e.stopPropagation();
+                                  setReplayChartTrade(row);
+                                }}
+                                icon={row.replayMethod === 'CANDLE_REPLAY' ? <CandlestickChartRounded sx={{ fontSize: '13px !important' }} /> : undefined}
+                                label={
+                                  row.replayMethod === 'CANDLE_REPLAY'
+                                    ? `${row.candleResolution || '1'}m (${row.candleCount || 0}) · Chart`
+                                    : 'MFE Est.'
+                                }
+                                color={row.replayMethod === 'CANDLE_REPLAY' ? 'primary' : 'default'}
+                                variant={row.replayMethod === 'CANDLE_REPLAY' ? 'filled' : 'outlined'}
+                                sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }}
+                              />
+                            </Tooltip>
+                            {row.marketRegime && (
+                              <Chip
+                                size="small"
+                                variant="outlined"
+                                label={row.marketRegime.replace('_', ' ')}
+                                sx={{ height: 18, fontSize: '0.58rem', fontWeight: 700 }}
+                              />
+                            )}
+                          </Box>
                         </TableCell>
                         <TableCell align="right" sx={{ fontSize: '0.74rem' }}>+{row.peakMfeR}R</TableCell>
                         <TableCell align="right" sx={{ fontSize: '0.74rem', whiteSpace: 'nowrap' }}>
@@ -738,6 +765,12 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
           </TableContainer>
         </CardContent>
       </Card>
+
+      <TradeReplayChartDialog
+        open={Boolean(replayChartTrade)}
+        onClose={() => setReplayChartTrade(null)}
+        trade={replayChartTrade}
+      />
     </Box>
   );
 }

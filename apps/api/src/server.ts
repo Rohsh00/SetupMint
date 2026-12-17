@@ -48,6 +48,7 @@ import { TelegramCockpitTickerWorker } from './services/telegram-cockpit-ticker.
 import { GoldNewsAlertWorker } from './services/gold-news-alert.service.js';
 import { AiSchedulerWorker } from './services/ai-scheduler.service.js';
 import { ExcursionReconciliationWorker } from './services/excursion-reconciliation.service.js';
+import { ShadowAndDecaySchedulerWorker } from './services/shadow-decay-scheduler.service.js';
 
 export async function buildApp() {
   // Fail-fast on critical configuration (e.g. weak/missing SESSION_SECRET in production)
@@ -337,6 +338,7 @@ if (
       GoldNewsAlertWorker.start();
       AiSchedulerWorker.start();
       ExcursionReconciliationWorker.start();
+      ShadowAndDecaySchedulerWorker.start();
 
       await app.listen({ port: config.port, host: config.host });
       console.log(`\n======================================================`);
@@ -353,6 +355,7 @@ if (
         GoldNewsAlertWorker.stop();
         AiSchedulerWorker.stop();
         ExcursionReconciliationWorker.stop();
+        ShadowAndDecaySchedulerWorker.stop();
         await app.close();
         await disconnectDatabase();
         process.exit(0);

@@ -752,12 +752,14 @@ export class LiveExecutionWorker {
         ? 1
         : 0;
 
-      TelegramAlertService.dispatchRiskAlert(user, trade, {
-        type: 'GIVEBACK',
-        severity: gbSeverity,
-        metricValue: metric.giveback.givebackPercent,
-        ltp: metric.currentLtp,
-      }).catch(() => {});
+      if (user.liveWatcherSettings?.telegramAlertEvents?.givebackLeaking !== false) {
+        TelegramAlertService.dispatchRiskAlert(user, trade, {
+          type: 'GIVEBACK',
+          severity: gbSeverity,
+          metricValue: metric.giveback.givebackPercent,
+          ltp: metric.currentLtp,
+        }).catch(() => {});
+      }
 
       // If auto-exit is enabled on giveback leak
       if (effectiveAutoExecute && rules.givebackAutoExit?.enabled) {

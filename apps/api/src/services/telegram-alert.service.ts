@@ -1199,6 +1199,15 @@ export class TelegramAlertService {
     const settings = user.liveWatcherSettings;
     if (!settings?.telegramAlertsEnabled) return false;
 
+    // Respect per-event notification toggles in Settings -> Telegram & Mobile
+    const evt = settings.telegramAlertEvents;
+    if (evt) {
+      if (alertInput.type === 'GIVEBACK' && evt.givebackLeaking === false) return false;
+      if (alertInput.type === 'STOP_THREAT' && evt.stopThreatCritical === false) return false;
+      if (alertInput.type === 'NAKED_POSITION' && evt.nakedPositionWarning === false) return false;
+      if (alertInput.type === 'LADDER' && evt.ladderMilestoneReached === false) return false;
+    }
+
     const rawToken = settings.telegramBotToken;
     const botToken = safeDecryptSecret(rawToken) || (rawToken?.startsWith('enc:') ? null : rawToken);
     const chatId = settings.telegramChatId;

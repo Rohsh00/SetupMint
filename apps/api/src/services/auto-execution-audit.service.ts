@@ -691,6 +691,23 @@ export class AutoExecutionAuditService {
       const exitPrice = Number(
         t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
       );
+      const sl = t.risk?.initialStopLoss;
+      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
+      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
+      const validSl =
+        sl && sl > 0 && entryPrice > 0 &&
+        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
+      const derivedRiskAmt =
+        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
+          ? t.risk.initialRiskAmount
+          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
+            ? t.risk.plannedRiskAmount
+            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
+              ? t.risk.estimatedRiskAmount
+              : validSl && qty > 0
+                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
+                : undefined;
+
       return {
         id: tid,
         symbol: t.symbol || 'UNKNOWN',
@@ -699,7 +716,7 @@ export class AutoExecutionAuditService {
         currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
         netPnL: Number(t.calculated?.netPnL ?? 0),
         realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-        initialRiskAmount: t.risk?.initialRiskAmount,
+        initialRiskAmount: derivedRiskAmt,
         entryPrice: entryPrice > 0 ? entryPrice : undefined,
         exitPrice: exitPrice > 0 ? exitPrice : undefined,
         initialStopLoss: t.risk?.initialStopLoss,
@@ -808,6 +825,23 @@ export class AutoExecutionAuditService {
       const exitPrice = Number(
         t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
       );
+      const sl = t.risk?.initialStopLoss;
+      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
+      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
+      const validSl =
+        sl && sl > 0 && entryPrice > 0 &&
+        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
+      const derivedRiskAmt =
+        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
+          ? t.risk.initialRiskAmount
+          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
+            ? t.risk.plannedRiskAmount
+            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
+              ? t.risk.estimatedRiskAmount
+              : validSl && qty > 0
+                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
+                : undefined;
+
       return {
         id: tid,
         symbol: t.symbol || 'UNKNOWN',
@@ -816,7 +850,7 @@ export class AutoExecutionAuditService {
         currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
         netPnL: Number(t.calculated?.netPnL ?? 0),
         realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-        initialRiskAmount: t.risk?.initialRiskAmount,
+        initialRiskAmount: derivedRiskAmt,
         entryPrice: entryPrice > 0 ? entryPrice : undefined,
         exitPrice: exitPrice > 0 ? exitPrice : undefined,
         initialStopLoss: t.risk?.initialStopLoss,
@@ -911,6 +945,23 @@ export class AutoExecutionAuditService {
       const exitPrice = Number(
         t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
       );
+      const sl = t.risk?.initialStopLoss;
+      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
+      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
+      const validSl =
+        sl && sl > 0 && entryPrice > 0 &&
+        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
+      const derivedRiskAmt =
+        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
+          ? t.risk.initialRiskAmount
+          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
+            ? t.risk.plannedRiskAmount
+            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
+              ? t.risk.estimatedRiskAmount
+              : validSl && qty > 0
+                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
+                : undefined;
+
       return {
         id: tid,
         symbol: t.symbol || 'UNKNOWN',
@@ -919,7 +970,7 @@ export class AutoExecutionAuditService {
         currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
         netPnL: Number(t.calculated?.netPnL ?? 0),
         realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-        initialRiskAmount: t.risk?.initialRiskAmount,
+        initialRiskAmount: derivedRiskAmt,
         entryPrice: entryPrice > 0 ? entryPrice : undefined,
         exitPrice: exitPrice > 0 ? exitPrice : undefined,
         initialStopLoss: t.risk?.initialStopLoss,

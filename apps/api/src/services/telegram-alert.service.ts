@@ -1718,6 +1718,62 @@ export class TelegramAlertService {
     // Phase 4: Clean any pending ephemeral alerts upon user interaction
     await this.cleanPendingEphemeralMessages(chatId);
 
+    // Delete ONLY the most recently attached voice note (within 24h) via inline button (vn_del:<id>)
+    if (data.startsWith('vn_del:')) {
+      const voiceNoteId = data.slice('vn_del:'.length).trim();
+      try {
+        const latest = await Attachment.findOne({
+          userId: user._id,
+          category: 'VOICE_NOTE',
+        })
+          .sort({ createdAt: -1 })
+          .select('_id tradeId createdAt voiceMeta')
+          .lean();
+
+        const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+        const createdMs = latest?.createdAt ? new Date(latest.createdAt).getTime() : 0;
+
+        if (!latest || latest._id.toString() !== voiceNoteId || createdMs < cutoffMs) {
+          await this.answerCallbackQuery(
+            botToken,
+            cq.id,
+            '⚠️ Only your most recently attached voice note (within 24h) can be deleted from Telegram.',
+            true
+          );
+          return;
+        }
+
+        const deleted = await VoiceNoteService.deleteVoiceNote({
+          userId: user._id,
+          id: voiceNoteId,
+        });
+
+        if (!deleted) {
+          await this.answerCallbackQuery(botToken, cq.id, 'ℹ️ Voice note was already deleted.', true);
+          return;
+        }
+
+        await this.answerCallbackQuery(botToken, cq.id, '🗑️ Recent voice note deleted.', false);
+        if (messageId) {
+          await this.editMessageText(
+            botToken,
+            chatId,
+            messageId,
+            '🗑️ <b>Recent Voice Note Deleted</b>\n<i>Removed from Voice Vault &amp; unlinked from trade.</i>',
+            []
+          );
+        }
+      } catch (err: any) {
+        await this.answerCallbackQuery(
+          botToken,
+          cq.id,
+          `❌ Failed to delete: ${err?.message || 'Unknown error'}`,
+          true
+        );
+      }
+      return;
+    }
+
     // Feature #7: Semi-Auto Approval / Countdown-Abort inline button callbacks (sae:exec:<id> | sae:skip:<id> | sae:cancel:<id>)
     if (data.startsWith('sae:')) {
       const [, saeAction, approvalId] = data.split(':');
@@ -3606,6 +3662,55 @@ export class TelegramAlertService {
         await this.sendHelpMessage(user, botToken, chatId);
         break;
 
+      case '/deletevoice':
+      case '/delvoice':
+      case '/undovoice': {
+        const latest: any = await Attachment.findOne({
+          userId: user._id,
+          category: 'VOICE_NOTE',
+        })
+          .sort({ createdAt: -1 })
+          .select('_id tradeId createdAt voiceMeta')
+          .lean();
+
+        const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+        const createdMs = latest?.createdAt ? new Date(latest.createdAt).getTime() : 0;
+
+        if (!latest || createdMs < cutoffMs) {
+          await this.sendMessage(
+            botToken,
+            chatId,
+            'ℹ️ <b>No recent voice note found (within 24h).</b>\n<i>Only your most recently attached voice note can be deleted from Telegram. Manage older voice notes in SetupMint → Voice Vault.</i>'
+          );
+          break;
+        }
+
+        const minsAgo = Math.max(0, Math.round((Date.now() - createdMs) / 60_000));
+        const ageStr = minsAgo < 60 ? `${minsAgo}m ago` : `${Math.round(minsAgo / 60)}h ago`;
+        const phase = latest.voiceMeta?.recordedPhase || 'VOICE';
+        const linkedTrade = latest.tradeId
+          ? await Trade.findById(latest.tradeId).select('symbol direction').lean()
+          : null;
+        const targetLabel = linkedTrade
+          ? `${linkedTrade.symbol} (${linkedTrade.direction})`
+          : latest.voiceMeta?.preTradeSymbol || 'Daily Voice Vault';
+
+        await VoiceNoteService.deleteVoiceNote({
+          userId: user._id,
+          id: latest._id.toString(),
+        });
+
+        await this.sendMessage(
+          botToken,
+          chatId,
+          `🗑️ <b>Deleted Most Recent Voice Note</b>\n` +
+            `📌 <b>Scope:</b> ${targetLabel} · <code>${phase}</code>\n` +
+            `⏱️ <b>Recorded:</b> ${ageStr}\n` +
+            `<i>Removed from Voice Vault &amp; trade successfully.</i>`
+        );
+        break;
+      }
+
       case '/checklist':
       case '/checkrules':
       case 'checklist':
@@ -4426,6 +4531,9 @@ export class TelegramAlertService {
             { text: '🌙 Open EOD Briefs', url: `${config.webAppUrl}/voice-notes?eodOnly=true` },
             { text: '📅 Open Journal', url: `${config.webAppUrl}/journal` },
           ],
+          [
+            { text: '🗑️ Delete This Voice Note', callback_data: `vn_del:${createdVoiceNote.id}` },
+          ],
         ];
 
         await this.sendMessage(botToken, chatId, replyHtml, buttons);
@@ -4452,6 +4560,7 @@ export class TelegramAlertService {
 
         await this.sendMessage(botToken, chatId, replyHtml, [
           [{ text: '🎙️ Open Pre-Trade Notes', url: `${config.webAppUrl}/voice-notes?phase=PRE_TRADE` }],
+          [{ text: '🗑️ Delete This Voice Note', callback_data: `vn_del:${createdVoiceNote.id}` }],
         ]);
       } else if (targetTrade) {
         const refreshedTrade = await Trade.findById(targetTrade._id).lean();
@@ -4494,6 +4603,9 @@ export class TelegramAlertService {
             { text: '📊 Live /pnl', callback_data: 'cmd_pnl' },
             { text: '📅 Daily Summary', callback_data: 'cmd_summary' },
           ],
+          [
+            { text: '🗑️ Delete This Voice Note', callback_data: `vn_del:${createdVoiceNote.id}` },
+          ],
         ];
 
         await this.sendMessage(botToken, chatId, replyHtml, buttons);
@@ -4517,6 +4629,9 @@ export class TelegramAlertService {
           [
             { text: '🎙️ Open Voice Vault', url: `${config.webAppUrl}/voice-notes` },
             { text: '📅 Daily Summary', callback_data: 'cmd_summary' },
+          ],
+          [
+            { text: '🗑️ Delete This Voice Note', callback_data: `vn_del:${createdVoiceNote.id}` },
           ],
         ];
 

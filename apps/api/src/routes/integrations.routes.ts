@@ -202,11 +202,31 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
         tickSize: 0.01,
       };
     }
-    if (['NAS100', 'USTEC', 'US30', 'DJ30', 'SPX500', 'US500', 'GER40', 'DAX'].includes(upper)) {
+    if (['DJIUSD', 'NDXUSD', 'SPXUSD'].includes(upper)) {
+      return {
+        symbol: upper,
+        multiplier: 10,
+        lotSize: 0.01,
+        displayName: `${upper} US Index CFD`,
+        assetClass: 'FUTURES' as const,
+        exchange: 'FOREX' as const,
+        marketSegment: 'FOREX' as const,
+        tickSize: 0.01,
+      };
+    }
+    if (
+      [
+        'NAS100', 'USTEC', 'US100', 'NDX100', 'NDX',
+        'US30', 'DJ30', 'DJI',
+        'SPX500', 'US500', 'SPX',
+        'GER40', 'DE40', 'DAX',
+        'UK100', 'FTSE100', 'JP225', 'NIKKEI', 'HK50', 'AUS200', 'FR40', 'EU50', 'RUS2000', 'US2000',
+      ].includes(upper)
+    ) {
       return {
         symbol: upper,
         multiplier: 1,
-        lotSize: 0.1,
+        lotSize: 0.01,
         displayName: `${upper} Index CFD`,
         assetClass: 'FUTURES' as const,
         exchange: 'FOREX' as const,
@@ -236,6 +256,36 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
       marketSegment: 'FOREX' as const,
       tickSize: upper.includes('JPY') ? 0.001 : 0.00001,
     };
+  }
+
+  /**
+   * Auto-calibrate contract multiplier directly from MT5's authoritative profit when available.
+   * Prevents any broker-specific CFD ticker (e.g. DJIUSD, NDXUSD, US2000) from falling back to 100,000.
+   */
+  function calibrateMt5MultiplierFromProfit(
+    profit: number,
+    entryPrice: number,
+    refPrice: number | undefined,
+    volume: number,
+    fallbackMultiplier: number
+  ): number {
+    if (!profit || !Number.isFinite(profit) || Math.abs(profit) < 0.05) return fallbackMultiplier;
+    if (!entryPrice || !refPrice || !volume || volume <= 0) return fallbackMultiplier;
+    const priceDiff = Math.abs(refPrice - entryPrice);
+    if (priceDiff <= 0) return fallbackMultiplier;
+    const rawImplied = Math.abs(profit) / (priceDiff * volume);
+    if (!Number.isFinite(rawImplied) || rawImplied <= 0) return fallbackMultiplier;
+    const standardSizes = [0.1, 1, 2, 5, 10, 20, 25, 50, 100, 500, 1000, 10000, 100000];
+    let best = fallbackMultiplier;
+    let bestRelErr = Infinity;
+    for (const s of standardSizes) {
+      const relErr = Math.abs(rawImplied - s) / s;
+      if (relErr < bestRelErr) {
+        bestRelErr = relErr;
+        best = s;
+      }
+    }
+    return bestRelErr <= 0.12 ? best : fallbackMultiplier;
   }
 
   function computeMt5LiveExcursion(params: {
@@ -806,6 +856,13 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
       const bid = parseFloat(item.bid ?? 0) || 0;
       const ask = parseFloat(item.ask ?? 0) || 0;
 
+      // Auto-calibrate multiplier from MT5's authoritative profit when available
+      const refPriceForCalib = closePrice && closePrice > 0 ? closePrice : (curPrice > 0 ? curPrice : undefined);
+      const calibratedMult = calibrateMt5MultiplierFromProfit(profit, entryPrice, refPriceForCalib, volume, spec.multiplier);
+      if (calibratedMult !== spec.multiplier) {
+        spec.multiplier = calibratedMult;
+      }
+
       if (ticketStr && curPrice > 0) {
         Mt5CommandService.recordPositionQuote(ticketStr, {
           curPrice,
@@ -1133,7 +1190,10 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
                 : rawDupExc && typeof rawDupExc === 'object'
                 ? { ...rawDupExc }
                 : undefined;
-            const recalced = InstrumentService.computeTradeCalculations({
+            if (trade.simpleExecution && profit !== 0 && calibratedMult > 0 && trade.simpleExecution.contractMultiplier !== calibratedMult) {
+            trade.simpleExecution.contractMultiplier = calibratedMult;
+          }
+          const recalced = InstrumentService.computeTradeCalculations({
               ...trade.toObject(),
               broker: account.broker,
               _accountProfile: account.profile,
@@ -1263,6 +1323,9 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
               : rawPrevExcursion && typeof rawPrevExcursion === 'object'
               ? { ...rawPrevExcursion }
               : undefined;
+          if (trade.simpleExecution && profit !== 0 && calibratedMult > 0 && trade.simpleExecution.contractMultiplier !== calibratedMult) {
+            trade.simpleExecution.contractMultiplier = calibratedMult;
+          }
           const recalced = InstrumentService.computeTradeCalculations({
             ...trade.toObject(),
             broker: account.broker,

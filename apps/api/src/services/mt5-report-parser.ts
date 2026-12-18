@@ -537,11 +537,23 @@ export function getMt5ContractSpec(sym: string) {
       tickSize: 0.01,
     };
   }
-  if (['NAS100', 'USTEC', 'US30', 'DJ30', 'SPX500', 'US500', 'GER40', 'DAX'].includes(upper)) {
+  if (['DJIUSD', 'NDXUSD', 'SPXUSD'].includes(upper)) {
+    return {
+      symbol: upper,
+      multiplier: 10,
+      lotSize: 0.01,
+      displayName: `${upper} US Index CFD`,
+      assetClass: 'FUTURES' as const,
+      exchange: 'FOREX' as const,
+      marketSegment: 'FOREX' as const,
+      tickSize: 0.01,
+    };
+  }
+  if (['NAS100', 'USTEC', 'US100', 'NDX100', 'NDX', 'US30', 'DJ30', 'DJI', 'SPX500', 'US500', 'SPX', 'GER40', 'DE40', 'DAX', 'UK100', 'JP225', 'US2000'].includes(upper)) {
     return {
       symbol: upper,
       multiplier: 1,
-      lotSize: 0.1,
+      lotSize: 0.01,
       displayName: `${upper} Index CFD`,
       assetClass: 'FUTURES' as const,
       exchange: 'FOREX' as const,

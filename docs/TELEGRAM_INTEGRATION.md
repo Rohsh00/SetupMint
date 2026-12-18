@@ -259,4 +259,17 @@ SetupMint's Telegram bot connects directly to the centralized **Voice Vault (`/v
 3. **Unified Voice Vault Recognition:**
    - EOD briefs appear with dedicated `🌙 EOD Brief` badges and filters in **Voice Vault (`/voice-notes`)**, **Journal Calendar (`/journal`)**, and **Weekly Review (`/review/weekly`)** with custom `VoiceAudioPlayer` playback and 1-click retry transcription.
 
+### 9.3 Deleting the Most Recently Attached Voice Note from Telegram
+- **1-Tap Inline Button (`vn_del:<id>`):** Every Telegram voice confirmation reply (Trade-attached, Pre-Trade, EOD Brief, or Daily Voice) includes a **`🗑️ Delete This Voice Note`** button.
+- **Quick Command:** Send **`/deletevoice`** (or `/delvoice`, `/undovoice`) in Telegram.
+- **Strict Safety Guard:** Only the user's **single most recently saved voice note (within 24 hours)** can be deleted from Telegram — removing the audio from Cloudflare R2, deleting the `Attachment`, unlinking from `Trade.screenshotIds`, and decrementing `Trade.voiceNoteCount`. Older voice notes are protected and managed exclusively inside SetupMint → Voice Vault.
+
+---
+
+## 10. Automated Shadow-Test Graduation, Edge-Decay & Per-Event Toggle Enforcement
+- **Per-Event Notification Guards (`telegramAlertEvents`):** `TelegramAlertService.dispatchRiskAlert` and `LiveExecutionWorker` strictly enforce all per-event toggles in **Settings → Telegram & Mobile** (`givebackLeaking`, `stopThreatCritical`, `nakedPositionWarning`, `ladderMilestoneReached`, `dailyLossBreached`, `tradeOpened`, `tradeClosed`, `eodSummaryDigest`, `goldNewsReminder`, `sessionTransition`).
+- **Automated Background Alerts (`ShadowAndDecaySchedulerWorker`):**
+  - **Shadow-Test Graduation Alert:** Sends a one-time Telegram notification when an active Shadow-Test reaches Day 7 (`daysRemaining === 0`) or proves forward edge across 5+ live trades (`graduatedNotifiedAt` prevents duplicates).
+  - **Weekly Edge-Decay Audit:** Audits armed Global / Account / Symbol rules every 7 days and alerts on Telegram only when at least one armed rule has shifted to `COOLING`, including the #1 fresh replacement rule.
+
 

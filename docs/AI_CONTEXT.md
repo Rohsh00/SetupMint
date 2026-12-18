@@ -86,6 +86,7 @@ Trading Vault/
 - `/review/weekly` — Synthesized Weekly Review, Focus Rule Adherence, AI 1-Click Autofill & Weekly Voice Reel (`WeeklyReviewPage`)
 - `/challenge` — **Customizable Multi-Account Discipline Challenge & Analytics** (single-account or multi-account selection across FYERS/Elefin/The5ers, dynamic custom rules & prep checklists with 10 parametric auto-evaluators + manual self-audit rules, trade pinning/exclusion, Actual vs. 100%-Disciplined R curve, per-account breakdown, rule leak attribution, fatigue trend, emotion/symbol/strategy/session analytics, & cycle progression) (`DisciplineChallengePage`)
 - `/analytics` — Psychology, Session Analytics, Execution Quality MAE/MFE, Pyramiding, Sizing, Killzones, News Impact, What-If Simulation & AI Quantitative Advisor (`AnalyticsPage`)
+- `/rule-simulator` — **Auto-Execution Rule Simulator Lab** (`RuleSimulatorPage`): Exhaustive 1:1→1:15 Auto-Edge Scanner (200+ scenarios across 8 strategy families, 70/30 walk-forward, Consistency Score, Multi-Period Freshness & Regime Map, Best-By-Symbol / Direction / Session / Market Phase matrices, Side-by-Side Scenario Comparator), Custom Rule Simulator with interactive OHLC Trade Replay Charts, **Live Shadow-Test Forward Mode** (Hands-Off Post-Exit Replay vs. Manual-Assist toggle, instrument-grouped collapsible cards, Pick Existing Closed Trade + Custom Paper Trade, Drill-Down Proof, 1-Click Promote to Live), **Automatic Edge-Decay Health Monitor**, and **SL Distance Optimizer (`0.75×`→`2.0×`) · Daily Tilt-Lock Sizing · Combined Multi-Symbol Live Portfolio Lab**
 - `/strategies` — Strategy Playbooks, Setup Templates & Statistical Scores (`StrategyPlaybookPage`)
 - `/strategies/:id/analytics` — Strategy Setup Variant Analytics & Performance Buckets (`StrategyVariantAnalyticsPage`)
 - `/risk-calculator` — Position Sizing with Prop Rule Capping & Form Transfer (`RiskCalculatorPage`)
@@ -98,17 +99,18 @@ Trading Vault/
 
 ## 6. Database Entities & Consistency Invariants
 
-### Entities (29 Mongoose Models):
-- `User` (with `role: 'USER' | 'ADMIN'`, `aiSettings`, `riskSettings`, `liveWatcherSettings`, `patternDetectionSettings`), `Session` (SHA-256 tokenHash, sliding idle + absolute TTL), `PasswordResetToken` (keyed HMAC-SHA256 OTP hash, 10m TTL, 5-attempt lockout), `TradingAccount` (`Decimal128`, `profile`, `propFirm`, per-account `mt5WebhookSecretHash`), `AccountTransaction`, `Trade` (with `setup` variant metadata, `risk.initialStopLoss` entry anchor, `risk.currentStopLoss`, `risk.plannedRiskAmount`, `review`, `calculated.excursion`, `calculated.liveMfeSummary`, `aiAnalysis`, and `auditLog`), `DisciplineChallenge`, `Instrument`, `CommodityMaster`, `HolidayCalendar`, `Strategy` (with `variants` array), `TradeTemplate`, `DailyJournal` (scoped by `{ userId, date, scopeKey }` + `aiDebrief`), `WeeklyReview`, `Attachment` (chart snapshots `AUTO_CHART` + voice recordings `VOICE_NOTE` with `voiceMeta` supporting `EOD_BRIEF`), `BrokerIntegration`, `BrokerImportMapping`, `BrokerFundsSnapshot`, `TradeCandleSnapshot`, `MarketDataIntegration` (Angel One SmartAPI fallback), `AngelOneInstrument`, `Mt5Command`, `PriceAlert`, `AlertState`, `AlertEvent`, `TelegramUpdateAudit`, `TelegramCallbackLock`, `AiUsageDaily`, `AuditLog`.
+### Entities (30 Mongoose Models):
+- `User` (with `role: 'USER' | 'ADMIN'`, `aiSettings`, `riskSettings`, `liveWatcherSettings` including `shadowTests`, `symbolProfiles`, `edgeDecayAlertsEnabled`, `telegramAlertEvents`, `patternDetectionSettings`), `Session` (SHA-256 tokenHash, sliding idle + absolute TTL), `PasswordResetToken` (keyed HMAC-SHA256 OTP hash, 10m TTL, 5-attempt lockout), `TradingAccount` (`Decimal128`, `profile`, `autoExecutionProfile` with per-symbol overrides, `propFirm`, per-account `mt5WebhookSecretHash`), `AccountTransaction`, `Trade` (with `setup` variant metadata, `risk.initialStopLoss` entry anchor, `risk.currentStopLoss`, `risk.plannedRiskAmount`, `review`, `calculated.excursion`, `calculated.liveMfeSummary`, `aiAnalysis`, and `auditLog`), `DisciplineChallenge`, `Instrument`, `CommodityMaster`, `HolidayCalendar`, `Strategy` (with `variants` array), `TradeTemplate`, `DailyJournal` (scoped by `{ userId, date, scopeKey }` + `aiDebrief`), `WeeklyReview`, `Attachment` (chart snapshots `AUTO_CHART` + voice recordings `VOICE_NOTE` with `voiceMeta` supporting `PRE_TRADE`, `IN_TRADE`, `POST_TRADE`, `EOD_BRIEF`), `BrokerIntegration`, `BrokerImportMapping`, `BrokerFundsSnapshot`, `TradeCandleSnapshot`, `MarketCandleDay` (shared gzip-compressed `GZIP_TUPLE_V1` daily 1m/5m OHLC vault deduplicated across trades), `MarketDataIntegration` (Angel One SmartAPI fallback), `AngelOneInstrument`, `Mt5Command`, `PriceAlert`, `AlertState`, `AlertEvent`, `TelegramUpdateAudit`, `TelegramCallbackLock`, `AiUsageDaily`, `AuditLog`.
 
 ### Server Background Workers (Started in `apps/api/src/server.ts`):
-- `LiveExecutionWorker` — Live open trade monitoring, stop-threat/giveback evaluation, armed price alert triggers, dynamic step-trailing ratchet, and R-milestone alerts.
+- `LiveExecutionWorker` — Live open trade monitoring, 3-tier (`Global → Account → Symbol`) auto-execution, stop-threat/giveback evaluation (strictly honoring `telegramAlertEvents` toggles), armed price alert triggers, dynamic step-trailing ratchet, and R-milestone alerts.
 - `BrokerAutoSyncWorker` — Periodic broker synchronization for connected accounts.
 - `TelegramPollingService` — Long-polling receiver fallback for Telegram bot commands when webhook mode is inactive.
 - `TelegramCockpitTickerWorker` — Live refresh loop for pinned Telegram `/cockpit` cards.
 - `GoldNewsAlertWorker` — 24/7 XAUUSD macro catalyst calendar scanner & multi-stage reminder dispatcher.
 - `AiSchedulerWorker` — Scheduled daily morning briefings, EOD debriefs, and **Daily EOD Closing Voice Brief** reminders.
-- `ExcursionReconciliationWorker` — Asynchronous post-exit MFE/MAE & R-left-on-table reconciliation worker.
+- `ExcursionReconciliationWorker` — Asynchronous post-exit MFE/MAE & R-left-on-table reconciliation worker (with 30-minute per-trade retry cooldown and 15-minute backoff on upstream `429` rate limits).
+- `ShadowAndDecaySchedulerWorker` — Automated 6-hour background daemon sending one-time Telegram **Shadow-Test Graduation Alerts** (Day 7 or 5+ live trades beating manual) and **Weekly Edge-Decay Audits** on armed rules.
 
 ### Invariants:
 1. **Tenant Isolation:** Every document includes `userId: ObjectId`. All queries must filter by `{ userId: req.user.id }`.
@@ -172,6 +174,11 @@ All monetary calculations reside in `@tradevault/financial-engine`:
 - **Live Profit Giveback Meter & Threat Radar:** Evaluates real-time profit retention and giveback from peak MFE in `live-watcher.ts`, detecting threat states (`SAFE`, `WATCH`, `LEAKING`, `CRITICAL_REVERSAL`) to prevent round-trip surrendered profits.
 - **MFE Reach Funnel & Round-Trip Loss Quantifier:** Excursion analytics funnel in `excursion-analytics.ts` evaluating progression across 0.5R, 1.0R, 1.5R, 2.0R, 2.5R, 3.0R milestones, win conversion percentages, and quantifying round-trip loss rates and surrendered R/₹ for trades reaching $\ge +1.0R$ that closed at a loss.
 - **Initial Stop Loss Entry Anchoring:** When trailing a stop loss (`POST /trades/:id/broker-sl` or ladder step), `risk.currentStopLoss` updates, but `risk.initialStopLoss` remains anchored at entry to preserve the true 1R risk budget denominator ($|P_{\text{entry}} - P_{\text{initialStopLoss}}| \times Q \times M$) across all realized and unrealized R calculations.
+- **Auto-Execution Rule Simulator, Shared OHLC Vault & Quant Risk Lab (`auto-execution-engine.ts`, `auto-execution-optimizer.ts`):**
+  - **Shared Compressed OHLC Vault (`MarketCandleDay`):** Dual-read vault (`OhlcVaultService`) compressing daily 1m/5m OHLC bars (`GZIP_TUPLE_V1`) once per symbol/day and slicing exact trade windows in memory.
+  - **5 Forensic Mathematical Integrity Guards:** Entry-Bar Basis Calibration (clamping broker-vs-feed basis offset, rejecting snapshots >2.5% off without corrupt MFE fallback), Conservative Bar-0 Guard, Protective SL Validation, Derived 1R Risk Fallback (`initialRiskAmount → plannedRiskAmount → estimatedRiskAmount → |entry − SL| × Q × M`), and Conservative Intrabar Stop-Before-Target Ordering.
+  - **True Hands-Off Post-Exit Replay:** Continues replaying past early manual exits for **all** rule families (Auto-BE, Partials, Step/Points Trail, Giveback Shield, Stagnation Stop, Fixed Targets, and Initial `-1R` SL).
+  - **Market Regime Classifier & SL/Sizing Risk Lab:** Classifies every trade's OHLC structure (`BULLISH_TREND`, `BEARISH_TREND`, `CONSOLIDATION`, `VOLATILE_BREAKOUT`), computes constant-dollar-risk SL sensitivity (`0.75×`→`2.0×`), simulates Daily Tilt Locks (`-2R`/`-3R`) & `0.5×` Loss-Streak step-downs (`runQuantRiskLab`), and replays combined 3-tier armed live portfolio rules (`simulateLivePortfolioForUser`).
 
 ---
 
@@ -195,10 +202,10 @@ npm run dev
 # Run all test suites across the monorepo
 npm run test
 
-# Run financial engine unit tests (515 verified unit tests across 44 test suites)
+# Run financial engine unit tests (543+ verified unit tests across 47 test suites)
 npm run test:engine
 
-# Run backend API integration and regression tests (64 test suites)
+# Run backend API integration and regression tests (66 test suites)
 npm run test:api
 
 # Backfill and normalize instruments for existing trades

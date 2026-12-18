@@ -1429,5 +1429,43 @@ Hands-free spoken briefings and trade actions authenticated via per-user CarPlay
 - **Extended Analytics (`/api/v1/analytics`):** `GET /pyramiding`, `GET /sizing`, `GET /killzones`, `GET /news-impact`, `GET /summary`.
 - **Settings, Quotas & Account Deletion (`/api/v1/settings`):** `POST /test-gold-news-result-alert`, `POST /test-session-alert`, `POST /sample-alert`, `POST /run-backup` *(Admin only — `requireAdmin`)*, `DELETE /account` *(Self-service permanent deletion requiring password + `"DELETE MY ACCOUNT"` confirmation)*. `GET /system-status` includes per-user `quota` usage and restricts global `backup` status to `ADMIN`.
 
+---
+
+## 21. Auto-Execution Rule Simulator, OHLC Vault, Shadow-Tests & Quant Risk Lab (`/api/v1/auto-execution`)
+
+All endpoints require authentication and enforce strict tenant isolation (`userId`).
+
+### 3-Tier Live Rule Profiles (`Global → Account → Symbol`)
+- `GET / PUT /api/v1/auto-execution/account-profile/:accountId` — Read or save per-account Auto-Execution overrides.
+- `GET /api/v1/auto-execution/symbol-profiles?accountId=` — List symbol-wise Auto-Execution overrides (Global or Account-scoped).
+- `PUT / DELETE /api/v1/auto-execution/symbol-profiles/:symbol` — Save or remove a symbol-specific live rule override.
+
+### Shared OHLC Vault & Coverage
+- `GET /api/v1/auto-execution/symbols` — List traded symbols and trade counts in the selected scope.
+- `GET /api/v1/auto-execution/ohlc-coverage` — Return exact 1m/5m OHLC coverage stats (`coveredCount`, `missingCount`, `coveragePercent`, `vaultDaysCount`).
+- `POST /api/v1/auto-execution/ohlc-backfill` — Backfill missing OHLC candles newest-first with a 25s wall-clock budget and immediate break on upstream `429 RATE_LIMITED`.
+
+### Simulator, Auto-Edge Optimizer & AI Quant Advisor
+- `POST /api/v1/auto-execution/simulate` — Run an immediate bar-by-bar Decimal.js simulation (supports `symbol`, `direction`, `session`, `marketRegime`, `stopLossMultiplier`, `allowPostExitCandles`, `onlyCandleReplayed`).
+- `POST /api/v1/auto-execution/simulate/start` & `GET /api/v1/auto-execution/simulate/jobs/:jobId` — Live progress-tracked simulation job.
+- `POST /api/v1/auto-execution/optimize/start` & `GET /api/v1/auto-execution/optimize/jobs/:jobId` — Exhaustive 1:1→1:15 Auto-Edge Scanner (200+ scenarios, 70/30 walk-forward, Consistency Score, Best-By-Symbol / Direction / Session / Market Phase / Period matrices).
+- `POST /api/v1/auto-execution/ai-advisor` — AI Quant Execution Strategist grounded in exact Decimal.js optimizer metrics.
+
+### Live Shadow-Test Forward Mode (Zero-Risk Proof)
+- `GET /api/v1/auto-execution/shadow-tests?handsOff=true|false` — Evaluate all active Shadow-Tests (batched OHLC load once per unique `(account, symbol, startDate)` bucket; defaults to True Hands-Off Post-Exit Replay, includes `skippedNoRiskCount` / `skippedNoCandleCount`).
+- `POST /api/v1/auto-execution/shadow-tests` — Start a 7D/14D Shadow-Test (enforces `409 DUPLICATE_SHADOW_TEST` per scope + 25/symbol & 100 total cap using atomic `$push`).
+- `GET /api/v1/auto-execution/shadow-tests/:id/drilldown?handsOff=true|false` — Full trade-by-trade simulation proof & equity curve for a Shadow-Test.
+- `POST /api/v1/auto-execution/shadow-tests/:id/promote` — Promote a verified Shadow-Test directly to Live Auto-Execution.
+- `DELETE /api/v1/auto-execution/shadow-tests/:id` — Stop/remove a Shadow-Test.
+- `GET /api/v1/auto-execution/shadow-tests/candidate-trades` — List existing closed trades eligible to attach to a Shadow-Test.
+- `POST /api/v1/auto-execution/shadow-tests/attach-trades` & `DELETE /api/v1/auto-execution/shadow-tests/attach-trades/:tradeId` — Pin or detach existing closed trades into Shadow-Tests.
+- `POST /api/v1/auto-execution/shadow-tests/manual-trades` & `DELETE /api/v1/auto-execution/shadow-tests/manual-trades/:manualTradeId` — Add or remove isolated custom paper trades inside Shadow-Tests (auto-hydrated from `MarketCandleDay`).
+
+### Edge-Decay Monitor, Quant Risk Lab, Portfolio Blend & Trade Replay Charts
+- `POST /api/v1/auto-execution/edge-decay/check` — Audit armed Global / Account / Symbol rules over the last 30 days, identify `COOLING` rules + fresh replacements, and optionally send a Telegram alert.
+- `POST /api/v1/auto-execution/risk-lab` — Run constant-dollar-risk Stop-Loss Sensitivity (`0.75×`→`2.0×`) + Daily Tilt-Lock (`-2R`/`-3R`) & Loss-Streak Half-Sizing guards.
+- `POST /api/v1/auto-execution/simulate-portfolio` — Replay the user's entire account using all armed 3-tier rules (`Symbol → Account → Global`) combined on one portfolio equity curve.
+- `GET /api/v1/auto-execution/trade-replay/:tradeId?handsOff=true|false` — Return stored 1m/5m OHLC bars for interactive Candlestick Replay Charts inside Drill-Down Proof.
+
 
 

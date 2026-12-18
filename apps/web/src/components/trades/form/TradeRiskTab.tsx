@@ -9,7 +9,8 @@ interface TradeRiskTabProps {
 }
 
 export function TradeRiskTab({ register, watch }: TradeRiskTabProps) {
-  const plannedEntry = watch('risk.plannedEntryPrice') || watch('simpleExecution.entryPrice') || 0;
+  const actualEntry = watch('simpleExecution.entryPrice') || 0;
+  const plannedEntry = actualEntry || watch('risk.plannedEntryPrice') || 0;
   const stopLoss = watch('risk.initialStopLoss') || 0;
   const target = watch('risk.plannedTarget') || 0;
   const riskBudget = watch('risk.riskBudgetAmount') || 0;

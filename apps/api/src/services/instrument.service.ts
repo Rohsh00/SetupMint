@@ -573,8 +573,9 @@ export class InstrumentService {
     }
 
     // Authoritative 1R Planned Risk & Realized R calculation:
-    // Physical risk at initial stop loss takes precedence over stale cached estimates
-    const entryForRisk = body.risk?.plannedEntryPrice || avgEntry || body.simpleExecution?.entryPrice;
+    // Physical risk at initial stop loss is measured from actual fill entry price
+    // (falling back to plannedEntryPrice only when no fill entry exists yet).
+    const entryForRisk = avgEntry || body.simpleExecution?.entryPrice || body.risk?.plannedEntryPrice;
     const slForRisk = body.risk?.initialStopLoss;
     const qtyForRisk = body.simpleExecution?.quantity || closedQty || openQty || 1;
     const multForRisk = resolvedMult;

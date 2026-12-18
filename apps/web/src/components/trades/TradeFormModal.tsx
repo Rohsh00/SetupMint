@@ -987,12 +987,10 @@ function TradeFormModalContent({
     }
   }
 
-  // Calculate live planned risk
+  // Calculate live 1R risk from actual fill entry price (falling back to plannedEntryPrice if unexecuted)
   let plannedRiskAmount = Number(watchedRisk?.riskBudgetAmount) || 0;
   const pEntry = Number(
-    workflowMode === 'QUICK'
-      ? (watchedSimple?.entryPrice || watchedRisk?.plannedEntryPrice)
-      : (watchedRisk?.plannedEntryPrice || watchedSimple?.entryPrice)
+    watchedSimple?.entryPrice || watchedRisk?.plannedEntryPrice
   ) || 0;
   const pStop = Number(watchedRisk?.initialStopLoss) || 0;
   const pTarget = Number(watchedRisk?.plannedTarget) || 0;

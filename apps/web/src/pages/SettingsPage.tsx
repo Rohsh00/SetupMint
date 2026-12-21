@@ -229,6 +229,7 @@ export function SettingsPage() {
     tradeClosed: true,
     eodSummaryDigest: true,
     goldNewsReminder: true,
+    energyNewsReminder: true,
     goldNewsResultAlert: true,
     sessionTransition: true,
     ...(initialWatcher.telegramAlertEvents || {}),
@@ -450,6 +451,7 @@ export function SettingsPage() {
           eodSummaryDigest: true,
           ...s.telegramAlertEvents,
           goldNewsReminder: s.telegramAlertEvents?.goldNewsReminder ?? true,
+          energyNewsReminder: s.telegramAlertEvents?.energyNewsReminder ?? true,
           goldNewsResultAlert: s.telegramAlertEvents?.goldNewsResultAlert ?? true,
           sessionTransition: s.telegramAlertEvents?.sessionTransition ?? true,
         });
@@ -628,6 +630,7 @@ export function SettingsPage() {
       eodSummaryDigest: true,
       ...(d.telegramAlertEvents || {}),
       goldNewsReminder: d.telegramAlertEvents?.goldNewsReminder ?? true,
+      energyNewsReminder: d.telegramAlertEvents?.energyNewsReminder ?? true,
       goldNewsResultAlert: d.telegramAlertEvents?.goldNewsResultAlert ?? true,
       sessionTransition: d.telegramAlertEvents?.sessionTransition ?? true,
     });

@@ -3,7 +3,10 @@ export interface IEconomicCalendarEvent {
   title: string;
   country: string;
   impact: 'HIGH' | 'MEDIUM';
+  category?: 'GOLD' | 'CRUDE_OIL' | 'NATURAL_GAS';
   isGoldMover: boolean;
+  isCrudeOilMover?: boolean;
+  isNaturalGasMover?: boolean;
   timestamp: string;
   istTimeStr: string;
   countdownStr: string;
@@ -87,12 +90,70 @@ export const GOLD_MOVER_KEYWORDS = [
   'election',
 ];
 
+export const CRUDE_OIL_MOVER_KEYWORDS = [
+  'crude oil inventories',
+  'crude oil',
+  'cushing crude',
+  'api weekly crude',
+  'api crude',
+  'opec',
+  'opec-jmmc',
+  'oil rig count',
+  'baker hughes',
+  'petroleum',
+  'gasoline inventories',
+  'distillate',
+];
+
+export const NATURAL_GAS_MOVER_KEYWORDS = [
+  'natural gas storage',
+  'natural gas',
+  'eia natural gas',
+  'natgas',
+];
+
+export function isCrudeOilMoverEvent(title: string, country: string): boolean {
+  const c = String(country || '').toUpperCase();
+  if (c !== 'USD' && c !== 'ALL') return false;
+  const t = String(title || '').toLowerCase();
+  return CRUDE_OIL_MOVER_KEYWORDS.some((kw) => t.includes(kw));
+}
+
+export function isNaturalGasMoverEvent(title: string, country: string): boolean {
+  const c = String(country || '').toUpperCase();
+  if (c !== 'USD' && c !== 'ALL') return false;
+  const t = String(title || '').toLowerCase();
+  return NATURAL_GAS_MOVER_KEYWORDS.some((kw) => t.includes(kw));
+}
+
 export function getGoldImpactAnalysis(title: string, impact: string): {
   goldImpactNote: string;
   goldBias: 'BULLISH_IF_LOW' | 'BEARISH_IF_HIGH' | 'HIGH_VOLATILITY' | 'NEUTRAL';
   recommendedAction: string;
 } {
   const t = title.toLowerCase();
+
+  if (NATURAL_GAS_MOVER_KEYWORDS.some((kw) => t.includes(kw))) {
+    return {
+      goldImpactNote:
+        'Primary weekly EIA Natural Gas Storage catalyst for MCX NATURALGAS / NATGASMINI & Henry Hub. A lower-than-expected injection (or larger storage withdrawal) signals tighter supply and sparks sharp upside rallies; a larger build pressures Natural Gas lower.',
+      goldBias: 'BULLISH_IF_LOW',
+      recommendedAction:
+        'Extreme spike & slippage risk on MCX Natural Gas / NATGAS at release. Tighten stops, lock Breakeven (BE), or wait 1–2 minutes for initial wicks to settle.',
+    };
+  }
+
+  if (CRUDE_OIL_MOVER_KEYWORDS.some((kw) => t.includes(kw))) {
+    const isOpec = t.includes('opec');
+    return {
+      goldImpactNote: isOpec
+        ? 'High-impact OPEC / OPEC-JMMC policy catalyst for MCX CRUDEOIL / CRUDEOILMINI & WTI (USOIL). Production cut headlines spark aggressive upside breakouts; output increases trigger sharp sell-offs.'
+        : 'Primary weekly EIA / API Crude Oil supply catalyst for MCX CRUDEOIL / CRUDEOILMINI & WTI (USOIL). A larger inventory draw (lower than forecast) is bullish for Crude Oil; an inventory build (higher than forecast) is bearish.',
+      goldBias: isOpec ? 'HIGH_VOLATILITY' : 'BULLISH_IF_LOW',
+      recommendedAction:
+        'Sharp 2-way volatility expected on MCX Crude Oil / USOIL ±5m around release. Lock Breakeven (BE) or reduce lot size before the print.',
+    };
+  }
 
   if (t.includes('cpi') || t.includes('inflation') || t.includes('pce') || t.includes('ppi')) {
     return {
@@ -252,6 +313,56 @@ export function evaluateActualGoldImpact(
     } else {
       deviationDirection = 'MISS';
     }
+  }
+
+  // 0. Energy Inventory & Storage Metrics (EIA Crude Oil Inventories & EIA Natural Gas Storage):
+  // Lower actual than forecast (bigger draw / smaller build) -> tighter supply -> BULLISH!
+  if (NATURAL_GAS_MOVER_KEYWORDS.some((kw) => t.includes(kw))) {
+    if (deviationDirection === 'MISS') {
+      return {
+        deviation,
+        deviationDirection,
+        goldBias: 'BULLISH',
+        summaryNote: `Tighter Natural Gas storage (${actual} vs exp ${benchmark}) signals stronger demand/drawdown — BULLISH for MCX Natural Gas / NATGAS.`,
+      };
+    } else if (deviationDirection === 'BEAT') {
+      return {
+        deviation,
+        deviationDirection,
+        goldBias: 'BEARISH',
+        summaryNote: `Higher Natural Gas storage (${actual} vs exp ${benchmark}) signals supply surplus — BEARISH for MCX Natural Gas / NATGAS.`,
+      };
+    }
+    return {
+      deviation,
+      deviationDirection,
+      goldBias: 'NEUTRAL',
+      summaryNote: `Natural Gas storage matched consensus (${actual}). Watch post-release MCX/Henry Hub order flow.`,
+    };
+  }
+
+  if (CRUDE_OIL_MOVER_KEYWORDS.some((kw) => t.includes(kw))) {
+    if (deviationDirection === 'MISS') {
+      return {
+        deviation,
+        deviationDirection,
+        goldBias: 'BULLISH',
+        summaryNote: `Lower Crude Oil inventory (${actual} vs exp ${benchmark}) signals a supply draw — BULLISH for MCX Crude Oil / USOIL.`,
+      };
+    } else if (deviationDirection === 'BEAT') {
+      return {
+        deviation,
+        deviationDirection,
+        goldBias: 'BEARISH',
+        summaryNote: `Higher Crude Oil inventory (${actual} vs exp ${benchmark}) signals a supply build — BEARISH for MCX Crude Oil / USOIL.`,
+      };
+    }
+    return {
+      deviation,
+      deviationDirection,
+      goldBias: 'NEUTRAL',
+      summaryNote: `Crude Oil inventories matched consensus (${actual}). Watch post-release WTI / MCX Crude structure.`,
+    };
   }
 
   // 1. Unemployment Rate / Jobless Claims: Higher numbers mean WEAKER labor -> BULLISH for Gold!
@@ -528,11 +639,21 @@ export class EconomicCalendarService {
     for (let i = 0; i < rawEvents.length; i++) {
       const ev = rawEvents[i];
       if (!ev || !ev.date || !ev.title) continue;
-      if (ev.country !== 'USD') continue;
-      if (ev.impact !== 'High' && ev.impact !== 'Medium') continue;
 
-      const goldMover = isGoldMoverEvent(ev.title, ev.country, ev.impact);
-      if (ev.impact === 'Medium' && !goldMover) continue;
+      const crudeMover = isCrudeOilMoverEvent(ev.title, ev.country);
+      const natGasMover = isNaturalGasMoverEvent(ev.title, ev.country);
+      const isEnergyMover = crudeMover || natGasMover;
+
+      if (ev.country !== 'USD' && !(ev.country === 'ALL' && isEnergyMover)) continue;
+      if (!isEnergyMover && ev.impact !== 'High' && ev.impact !== 'Medium') continue;
+
+      const goldMover = !isEnergyMover && isGoldMoverEvent(ev.title, ev.country, ev.impact);
+      if (!isEnergyMover && ev.impact === 'Medium' && !goldMover) continue;
+      const category: 'GOLD' | 'CRUDE_OIL' | 'NATURAL_GAS' = natGasMover
+        ? 'NATURAL_GAS'
+        : crudeMover
+        ? 'CRUDE_OIL'
+        : 'GOLD';
 
       const evDate = new Date(ev.date);
       if (Number.isNaN(evDate.getTime())) continue;
@@ -611,8 +732,11 @@ export class EconomicCalendarService {
         id: `${ev.country}_${evDate.getTime()}_${titleSlug}`,
         title: ev.title,
         country: ev.country,
-        impact: ev.impact === 'High' || goldMover ? 'HIGH' : 'MEDIUM',
+        impact: ev.impact === 'High' || goldMover || isEnergyMover ? 'HIGH' : 'MEDIUM',
+        category,
         isGoldMover: goldMover,
+        isCrudeOilMover: crudeMover,
+        isNaturalGasMover: natGasMover,
         timestamp: evDate.toISOString(),
         istTimeStr,
         countdownStr: formatCountdown(minutesUntil),
@@ -634,7 +758,7 @@ export class EconomicCalendarService {
     }
 
     relevant.sort((a, b) => a.minutesUntil - b.minutesUntil);
-    const upcomingEvents = relevant.slice(0, 10);
+    const upcomingEvents = relevant.slice(0, 15);
 
     const blackoutEv = upcomingEvents.find((e) => e.status === 'BLACKOUT_NOW');
     const imminentEv = upcomingEvents.find((e) => e.status === 'IMMINENT');
@@ -720,6 +844,18 @@ export class EconomicCalendarService {
   }
 
   /**
+   * Retrieves all upcoming Crude Oil & Natural Gas energy catalyst events (EIA Inventories,
+   * Natural Gas Storage, OPEC-JMMC, Baker Hughes) sorted chronologically.
+   */
+  static async getUpcomingEnergyNews(now: Date = new Date(), hoursAhead: number = 72): Promise<IEconomicCalendarEvent[]> {
+    const overview = await this.getCalendarOverview(now);
+    const maxMinutes = hoursAhead * 60;
+    return overview.upcomingEvents.filter(
+      (e) => (e.isCrudeOilMover || e.isNaturalGasMover) && e.minutesUntil >= -60 && e.minutesUntil <= maxMinutes
+    );
+  }
+
+  /**
    * Formats a Telegram alert card for a Gold (XAUUSD) catalyst reminder.
    * When multiple catalysts release at the exact same timestamp (e.g. CPI m/m + y/y + Core CPI,
    * or FOMC Rate + Projections + Statement), bundles them cleanly into ONE consolidated alert.
@@ -756,27 +892,52 @@ export class EconomicCalendarService {
         `📈 <b>Forecast:</b> <code>${primary.forecast}</code> | <b>Previous:</b> <code>${primary.previous}</code>\n\n`;
     }
 
+    const category = primary.category || (primary.isNaturalGasMover ? 'NATURAL_GAS' : primary.isCrudeOilMover ? 'CRUDE_OIL' : 'GOLD');
+    const headerLabel =
+      category === 'CRUDE_OIL'
+        ? '🛢️ <b>CRUDE OIL (MCX / USOIL) CATALYST ALERT</b>'
+        : category === 'NATURAL_GAS'
+        ? '🔥 <b>NATURAL GAS (MCX / NATGAS) CATALYST ALERT</b>'
+        : `${urgencyEmoji} <b>GOLD (XAUUSD) CATALYST ALERT</b>`;
+    const impactHeading =
+      category === 'CRUDE_OIL'
+        ? 'Crude Oil Market Impact'
+        : category === 'NATURAL_GAS'
+        ? 'Natural Gas Market Impact'
+        : 'XAUUSD Market Impact';
+
     const text =
-      `${urgencyEmoji} <b>GOLD (XAUUSD) CATALYST ALERT</b>\n` +
+      `${headerLabel}\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `⏰ ${timeTitle}\n\n` +
       eventBlock +
-      `💡 <b>XAUUSD Market Impact:</b>\n` +
-      `${primary.goldImpactNote || 'High volatility expected on Gold (XAUUSD). Watch USD reactions.'}\n\n` +
+      `💡 <b>${impactHeading}:</b>\n` +
+      `${primary.goldImpactNote || 'High volatility expected around release.'}\n\n` +
       `🛡️ <b>Trading Safety Guidance:</b>\n` +
       `${primary.recommendedAction || 'Consider locking Breakeven (BE) or tightening stops on open positions.'}\n` +
-      `<i>Prop Challenge rule guard: Observe ±5m news blackout.</i>`;
+      (category === 'GOLD'
+        ? `<i>Prop Challenge rule guard: Observe ±5m news blackout.</i>`
+        : `<i>MCX / Commodity guard: Watch for instant spread & spike sweeps at release.</i>`);
 
-    const buttons = [
-      [
-        { text: '📈 Live XAUUSD Chart', callback_data: 'chart_xauusd' },
-        { text: '📋 Open Trades', callback_data: 'show_trades' },
-      ],
-      [
-        { text: '🔕 Mute News (1h)', callback_data: 'snooze_news_60' },
-        { text: '✅ Acknowledged', callback_data: 'ack_news' },
-      ],
-    ];
+    const buttons =
+      category === 'GOLD'
+        ? [
+            [
+              { text: '📈 Live XAUUSD Chart', callback_data: 'chart_xauusd' },
+              { text: '📋 Open Trades', callback_data: 'show_trades' },
+            ],
+            [
+              { text: '🔕 Mute News (1h)', callback_data: 'snooze_news_60' },
+              { text: '✅ Acknowledged', callback_data: 'ack_news' },
+            ],
+          ]
+        : [
+            [
+              { text: '📋 Open Trades', callback_data: 'show_trades' },
+              { text: '🔕 Mute News (1h)', callback_data: 'snooze_news_60' },
+            ],
+            [{ text: '✅ Acknowledged', callback_data: 'ack_news' }],
+          ];
 
     return { text, buttons };
   }
@@ -789,13 +950,33 @@ export class EconomicCalendarService {
     liveGoldPrice?: number | string,
     openTrades?: any[]
   ): { text: string; buttons: any[][] } {
+    const category = event.category || (event.isNaturalGasMover ? 'NATURAL_GAS' : event.isCrudeOilMover ? 'CRUDE_OIL' : 'GOLD');
+    const assetName =
+      category === 'CRUDE_OIL'
+        ? 'CRUDE OIL'
+        : category === 'NATURAL_GAS'
+        ? 'NATURAL GAS'
+        : 'GOLD';
+    const assetDisplay =
+      category === 'CRUDE_OIL'
+        ? 'Crude Oil (MCX / USOIL)'
+        : category === 'NATURAL_GAS'
+        ? 'Natural Gas (MCX / NATGAS)'
+        : 'Gold (XAUUSD)';
+    const flashHeader =
+      category === 'CRUDE_OIL'
+        ? `🛢️ <b>CRUDE OIL DATA FLASH: ${event.title}</b>`
+        : category === 'NATURAL_GAS'
+        ? `🔥 <b>NATURAL GAS DATA FLASH: ${event.title}</b>`
+        : `⚡ <b>US ECONOMIC DATA FLASH: ${event.title}</b>`;
+
     const biasEmoji =
       event.actualBiasOutcome === 'BULLISH' ? '🟢' : event.actualBiasOutcome === 'BEARISH' ? '🔴' : '⚪';
     const biasTitle =
       event.actualBiasOutcome === 'BULLISH'
-        ? 'BULLISH FOR GOLD'
+        ? `BULLISH FOR ${assetName}`
         : event.actualBiasOutcome === 'BEARISH'
-        ? 'BEARISH FOR GOLD'
+        ? `BEARISH FOR ${assetName}`
         : 'NEUTRAL / IN-LINE';
     const usdTitle =
       event.actualBiasOutcome === 'BULLISH'
@@ -805,7 +986,7 @@ export class EconomicCalendarService {
         : 'NEUTRAL';
 
     let text =
-      `⚡ <b>US ECONOMIC DATA FLASH: ${event.title}</b>\n` +
+      `${flashHeader}\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `⏰ <b>Released:</b> ${event.istTimeStr}\n\n` +
       `📊 <b>FIGURES BREAKDOWN:</b>\n` +
@@ -826,12 +1007,12 @@ export class EconomicCalendarService {
     }
 
     text +=
-      `${biasEmoji} <b>Gold (XAUUSD) Bias:</b> <b>${biasTitle}</b>\n` +
-      `💵 <b>USD Impact:</b> <b>${usdTitle}</b>\n` +
+      `${biasEmoji} <b>${assetDisplay} Bias:</b> <b>${biasTitle}</b>\n` +
+      (category === 'GOLD' ? `💵 <b>USD Impact:</b> <b>${usdTitle}</b>\n` : '') +
       `💡 <i>${event.actualSummaryNote || event.goldImpactNote || 'Monitor live reaction.'}</i>\n\n`;
 
     const numericGoldPrice = typeof liveGoldPrice === 'string' ? parseFloat(liveGoldPrice) : liveGoldPrice;
-    if (Number.isFinite(numericGoldPrice) && numericGoldPrice! > 0) {
+    if (category === 'GOLD' && Number.isFinite(numericGoldPrice) && numericGoldPrice! > 0) {
       text += `📈 <b>XAUUSD Live LTP:</b> <code>$${numericGoldPrice!.toFixed(2)}</code>\n\n`;
     }
 
@@ -841,9 +1022,10 @@ export class EconomicCalendarService {
       const qty = primaryTrade.calculated?.openQuantity || primaryTrade.simpleExecution?.quantity || 0.01;
       const netPnl = primaryTrade.calculated?.netPnL || 0;
       const pnlSign = netPnl >= 0 ? '+' : '';
+      const currSym = primaryTrade.currency === 'INR' ? '₹' : '$';
       text +=
         `⚠️ <b>YOUR OPEN EXPOSURE:</b>\n` +
-        `• <b>XAUUSD ${dir}</b> (${qty} lot) | Net MTM: <b>${pnlSign}$${netPnl.toFixed(2)}</b>\n\n`;
+        `• <b>${primaryTrade.symbol || assetName} ${dir}</b> (${qty} qty) | Net MTM: <b>${pnlSign}${currSym}${netPnl.toFixed(2)}</b>\n\n`;
     }
 
     text +=

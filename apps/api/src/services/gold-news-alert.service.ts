@@ -94,34 +94,49 @@ export class GoldNewsAlertWorker {
       console.error('[GoldNewsAlertWorker] Error evaluating market session transitions:', err?.message || err);
     }
 
-    // 3. Fetch upcoming Gold catalysts for next 24 hours (safely wrapped)
-    let goldEvents: IEconomicCalendarEvent[] = [];
+    // 3. Fetch upcoming Gold + Energy (Crude Oil & Natural Gas) catalysts for next 24 hours
+    let allCatalystEvents: IEconomicCalendarEvent[] = [];
     try {
-      goldEvents = await EconomicCalendarService.getUpcomingGoldNews(now, 24);
+      const [goldEvents, energyEvents] = await Promise.all([
+        EconomicCalendarService.getUpcomingGoldNews(now, 24),
+        EconomicCalendarService.getUpcomingEnergyNews(now, 24),
+      ]);
+      const byId = new Map<string, IEconomicCalendarEvent>();
+      for (const ev of [...goldEvents, ...energyEvents]) {
+        byId.set(ev.id, ev);
+      }
+      allCatalystEvents = Array.from(byId.values());
     } catch (err: any) {
-      console.error('[GoldNewsAlertWorker] Error fetching upcoming gold news:', err?.message || err);
+      console.error('[GoldNewsAlertWorker] Error fetching upcoming catalyst news:', err?.message || err);
     }
 
-    if (!goldEvents || goldEvents.length === 0) {
+    if (!allCatalystEvents || allCatalystEvents.length === 0) {
       return { checkedUsers: activeUsers.length, alertsDispatched };
     }
 
-    // Group simultaneous releases (same minute timestamp) so a 4-release CPI or 3-release FOMC cluster
-    // sends ONE consolidated alert per lead-time instead of 3-4 duplicate messages back-to-back.
-    const eventsBySlot = new Map<number, IEconomicCalendarEvent[]>();
-    for (const event of goldEvents) {
+    // Group simultaneous releases by (category, minute slot) so Crude Oil / Natural Gas / Gold
+    // never mix into each other's headers and each release cluster sends ONE consolidated alert per lead-time.
+    const eventsByBucket = new Map<string, { category: 'GOLD' | 'CRUDE_OIL' | 'NATURAL_GAS'; slotMs: number; events: IEconomicCalendarEvent[] }>();
+    for (const event of allCatalystEvents) {
       const evMs = new Date(event.timestamp).getTime();
       if (!Number.isFinite(evMs)) continue;
       const slotMs = Math.floor(evMs / 60000) * 60000;
-      const list = eventsBySlot.get(slotMs) || [];
-      list.push(event);
-      eventsBySlot.set(slotMs, list);
+      const category: 'GOLD' | 'CRUDE_OIL' | 'NATURAL_GAS' =
+        event.category || (event.isNaturalGasMover ? 'NATURAL_GAS' : event.isCrudeOilMover ? 'CRUDE_OIL' : 'GOLD');
+      const bucketKey = `${category}:${slotMs}`;
+      const existing = eventsByBucket.get(bucketKey);
+      if (existing) {
+        existing.events.push(event);
+      } else {
+        eventsByBucket.set(bucketKey, { category, slotMs, events: [event] });
+      }
     }
 
     for (const user of activeUsers) {
       const watcherSettings = user.liveWatcherSettings;
-      // Skip if user explicitly disabled gold news reminders
-      if (watcherSettings?.telegramAlertEvents?.goldNewsReminder === false) {
+      const goldEnabled = watcherSettings?.telegramAlertEvents?.goldNewsReminder !== false;
+      const energyEnabled = watcherSettings?.telegramAlertEvents?.energyNewsReminder !== false;
+      if (!goldEnabled && !energyEnabled) {
         continue;
       }
 
@@ -136,7 +151,11 @@ export class GoldNewsAlertWorker {
       ).sort((a, b) => b - a);
       const hasImminentLeadConfigured = leadTimes.some((n) => n <= 5);
 
-      for (const [slotMs, slotEvents] of eventsBySlot.entries()) {
+      for (const { category, slotMs, events: slotEvents } of eventsByBucket.values()) {
+        const isEnergy = category === 'CRUDE_OIL' || category === 'NATURAL_GAS';
+        if (isEnergy && !energyEnabled) continue;
+        if (!isEnergy && !goldEnabled) continue;
+
         const eligibleSlotEvents =
           watcherSettings?.goldNewsImpactFilter === 'HIGH_IMPACT_ONLY'
             ? slotEvents.filter((e) => e.impact === 'HIGH')
@@ -151,12 +170,12 @@ export class GoldNewsAlertWorker {
         for (const targetLead of leadTimes) {
           // Trigger when release slot is within [targetLead - 2, targetLead] minutes away
           if (minutesUntil <= targetLead && minutesUntil >= Math.max(targetLead - 2, 0)) {
-            const alertKey = `gold_lead:${user._id}:${slotMs}:${targetLead}`;
+            const alertKey = `news_lead:${category}:${user._id}:${slotMs}:${targetLead}`;
             if (!this.sentAlertKeys.has(alertKey)) {
               this.sentAlertKeys.set(alertKey, nowMs);
               // Prevent the dedicated 5m blackout alert from double-firing if this lead time is already <= 5m
               if (targetLead <= 5) {
-                this.sentAlertKeys.set(`gold_blackout:${user._id}:${slotMs}`, nowMs);
+                this.sentAlertKeys.set(`news_blackout:${category}:${user._id}:${slotMs}`, nowMs);
               }
               const sent = await TelegramAlertService.sendGoldNewsReminder(
                 user,
@@ -171,7 +190,7 @@ export class GoldNewsAlertWorker {
 
         // Dedicated Blackout Warning (at 5 minutes before release) — ONLY if user did not already configure a <=5m lead time
         if (!hasImminentLeadConfigured && minutesUntil <= 5 && minutesUntil >= 0) {
-          const blackoutKey = `gold_blackout:${user._id}:${slotMs}`;
+          const blackoutKey = `news_blackout:${category}:${user._id}:${slotMs}`;
           if (!this.sentAlertKeys.has(blackoutKey)) {
             this.sentAlertKeys.set(blackoutKey, nowMs);
             const sent = await TelegramAlertService.sendGoldNewsReminder(
@@ -187,7 +206,7 @@ export class GoldNewsAlertWorker {
         // Dedicated 2-Minute Emergency Shield Warning (1 consolidated alert per High Impact release slot)
         const highImpactSlotEvents = eligibleSlotEvents.filter((e) => e.impact === 'HIGH');
         if (minutesUntil <= 2 && minutesUntil >= 0 && highImpactSlotEvents.length > 0) {
-          const urgentKey = `gold_urgent_2m:${user._id}:${slotMs}`;
+          const urgentKey = `news_urgent_2m:${category}:${user._id}:${slotMs}`;
           if (!this.sentAlertKeys.has(urgentKey)) {
             this.sentAlertKeys.set(urgentKey, nowMs);
             const sent = await TelegramAlertService.sendGoldNewsUrgentShield(
@@ -208,7 +227,7 @@ export class GoldNewsAlertWorker {
             event.actual !== '—' &&
             watcherSettings?.telegramAlertEvents?.goldNewsResultAlert !== false
           ) {
-            const resultKey = `gold_result:${user._id}:${event.id}`;
+            const resultKey = `news_result:${user._id}:${event.id}`;
             if (!this.sentAlertKeys.has(resultKey)) {
               this.sentAlertKeys.set(resultKey, nowMs);
               const sent = await TelegramAlertService.sendGoldNewsResultAlert(user, event);

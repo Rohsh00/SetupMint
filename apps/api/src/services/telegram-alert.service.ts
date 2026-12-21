@@ -11709,7 +11709,15 @@ export class TelegramAlertService {
     if (!settings?.telegramAlertsEnabled || !settings.telegramBotToken || !settings.telegramChatId) {
       return false;
     }
-    if (settings.telegramAlertEvents && settings.telegramAlertEvents.goldNewsReminder === false) {
+    const isEnergyEvent =
+      event.category === 'CRUDE_OIL' ||
+      event.category === 'NATURAL_GAS' ||
+      Boolean(event.isCrudeOilMover || event.isNaturalGasMover);
+    if (isEnergyEvent) {
+      if (settings.telegramAlertEvents && settings.telegramAlertEvents.energyNewsReminder === false) {
+        return false;
+      }
+    } else if (settings.telegramAlertEvents && settings.telegramAlertEvents.goldNewsReminder === false) {
       return false;
     }
 
@@ -11747,20 +11755,36 @@ export class TelegramAlertService {
       eligibleEvents
     );
 
-    // Check if user has open Gold positions exposed to this news release
+    // Check if user has open positions exposed to this catalyst (Gold, Crude Oil, or Natural Gas)
+    const eventCategory =
+      eligibleEvents[0].category ||
+      (eligibleEvents[0].isNaturalGasMover ? 'NATURAL_GAS' : eligibleEvents[0].isCrudeOilMover ? 'CRUDE_OIL' : 'GOLD');
+    const exposureRegex =
+      eventCategory === 'CRUDE_OIL'
+        ? /CRUDE|USOIL|WTI|BRENT/i
+        : eventCategory === 'NATURAL_GAS'
+        ? /NATURALGAS|NATGAS|\bNG\b/i
+        : /XAU|GOLD/i;
+    const exposureLabel =
+      eventCategory === 'CRUDE_OIL'
+        ? 'CRUDE OIL'
+        : eventCategory === 'NATURAL_GAS'
+        ? 'NATURAL GAS'
+        : 'GOLD';
+
     const allActiveAccountIds = await AccountScopeService.resolveAccountScope(user._id, { mode: 'ALL' });
     const openGoldTrades = await Trade.find({
       userId: user._id,
       accountId: { $in: allActiveAccountIds },
       status: 'OPEN',
-      symbol: { $regex: /XAU|GOLD/i },
+      symbol: { $regex: exposureRegex },
     }).lean();
 
     let finalText = text;
     const finalButtons: ITelegramInlineButton[][] = [...buttons];
 
     if (openGoldTrades && openGoldTrades.length > 0) {
-      finalText += `\n\n🚨 <b>ACTIVE GOLD EXPOSURE UNDER NEWS RISK:</b>\n`;
+      finalText += `\n\n🚨 <b>ACTIVE ${exposureLabel} EXPOSURE UNDER NEWS RISK:</b>\n`;
       for (const t of openGoldTrades as any[]) {
         const sym = TelegramAlertService.getTradeCurrencySymbol(t);
         const entry = Number(t.simpleExecution?.entryPrice ?? t.calculated?.averageEntryPrice ?? t.entryPrice ?? 0);
@@ -11805,12 +11829,20 @@ export class TelegramAlertService {
     const chatId = settings.telegramChatId;
     if (!botToken || !chatId) return false;
 
+    const shieldCategory =
+      event.category || (event.isNaturalGasMover ? 'NATURAL_GAS' : event.isCrudeOilMover ? 'CRUDE_OIL' : 'GOLD');
+    const shieldRegex =
+      shieldCategory === 'CRUDE_OIL'
+        ? /CRUDE|USOIL|WTI|BRENT/i
+        : shieldCategory === 'NATURAL_GAS'
+        ? /NATURALGAS|NATGAS|\bNG\b/i
+        : /XAU|GOLD/i;
     const allActiveAccountIds = await AccountScopeService.resolveAccountScope(user._id, { mode: 'ALL' });
     const openGoldTrades = await Trade.find({
       userId: user._id,
       accountId: { $in: allActiveAccountIds },
       status: 'OPEN',
-      symbol: { $regex: /XAU|GOLD/i },
+      symbol: { $regex: shieldRegex },
     }).lean();
 
     if (!openGoldTrades || openGoldTrades.length === 0) return false;
@@ -11891,13 +11923,21 @@ export class TelegramAlertService {
       }
     }
 
-    // Check if user has open Gold positions exposed to this news release
+    // Check if user has open positions exposed to this catalyst (Gold, Crude Oil, or Natural Gas)
+    const resCategory =
+      event.category || (event.isNaturalGasMover ? 'NATURAL_GAS' : event.isCrudeOilMover ? 'CRUDE_OIL' : 'GOLD');
+    const resExposureRegex =
+      resCategory === 'CRUDE_OIL'
+        ? /CRUDE|USOIL|WTI|BRENT/i
+        : resCategory === 'NATURAL_GAS'
+        ? /NATURALGAS|NATGAS|\bNG\b/i
+        : /XAU|GOLD/i;
     const allActiveAccountIds = await AccountScopeService.resolveAccountScope(user._id, { mode: 'ALL' });
     const openGoldTrades = await Trade.find({
       userId: user._id,
       accountId: { $in: allActiveAccountIds },
       status: 'OPEN',
-      symbol: { $regex: /XAU|GOLD/i },
+      symbol: { $regex: resExposureRegex },
     }).lean();
 
     let ltp = liveGoldPrice;

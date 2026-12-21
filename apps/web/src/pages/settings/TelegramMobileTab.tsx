@@ -708,6 +708,25 @@ export function TelegramMobileTab({
                 control={
                   <Checkbox
                     size="small"
+                    checked={telegramAlertEvents.energyNewsReminder !== false}
+                    onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, energyNewsReminder: e.target.checked })}
+                  />
+                }
+                label={
+                  <Tooltip title="EIA Weekly Crude Oil Inventories, EIA Natural Gas Storage, OPEC / OPEC-JMMC Meetings, API Crude & Baker Hughes Rig Count" arrow>
+                    <Typography variant="caption" sx={{ fontWeight: 600, color: '#F97316' }}>
+                      🛢️ Crude Oil &amp; Natural Gas News
+                    </Typography>
+                  </Tooltip>
+                }
+              />
+            </Grid>
+
+            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
                     checked={telegramAlertEvents.goldNewsResultAlert !== false}
                     onChange={(e) => setTelegramAlertEvents({ ...telegramAlertEvents, goldNewsResultAlert: e.target.checked })}
                   />

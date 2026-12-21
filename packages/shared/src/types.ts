@@ -3055,6 +3055,7 @@ export interface ILiveWatcherSettings {
     tradeClosed?: boolean;
     eodSummaryDigest?: boolean;
     goldNewsReminder?: boolean;
+    energyNewsReminder?: boolean;
     goldNewsResultAlert?: boolean;
     sessionTransition?: boolean;
   };
@@ -3262,6 +3263,7 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
     tradeClosed: true,
     eodSummaryDigest: true,
     goldNewsReminder: true,
+    energyNewsReminder: true,
     goldNewsResultAlert: true,
     sessionTransition: true,
   },

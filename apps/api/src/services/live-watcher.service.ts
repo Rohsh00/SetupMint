@@ -187,9 +187,14 @@ export class LiveWatcherService {
       null;
 
     const stopRef = originalInitialStop ?? stopLoss;
+    const isRiskSideStop =
+      stopRef !== null &&
+      stopRef !== undefined &&
+      entryPrice > 0 &&
+      (trade.direction === 'SHORT' ? stopRef > entryPrice : stopRef < entryPrice);
     const stopDistanceRisk =
-      stopRef && entryPrice > 0
-        ? Math.abs(entryPrice - stopRef) * quantity * contractMultiplier
+      isRiskSideStop
+        ? Math.abs(entryPrice - stopRef!) * quantity * contractMultiplier
         : null;
 
     const plannedRiskAmount =

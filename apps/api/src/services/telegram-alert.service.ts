@@ -3060,10 +3060,9 @@ export class TelegramAlertService {
         }
         trueBePrice = Number(Number(trueBePrice).toFixed(2));
 
-        // Preserve risk.initialStopLoss anchoring! Update only currentStopLoss.
+        // Preserve risk.initialStopLoss anchoring! Never seed initialStopLoss with a breakeven/profit-lock stop.
         trade.risk = {
           ...(trade.risk || {}),
-          initialStopLoss: trade.risk?.initialStopLoss || trueBePrice,
           currentStopLoss: trueBePrice,
         };
 
@@ -3145,9 +3144,9 @@ export class TelegramAlertService {
           return;
         }
 
+        // Trailing into profit must only update currentStopLoss, never initialStopLoss.
         trade.risk = {
           ...(trade.risk || {}),
-          initialStopLoss: trade.risk?.initialStopLoss || targetSl,
           currentStopLoss: targetSl,
         };
 
@@ -3344,7 +3343,6 @@ export class TelegramAlertService {
         if (newStopLoss && newStopLoss > 0) {
           trade.risk = {
             ...(trade.risk || {}),
-            initialStopLoss: trade.risk?.initialStopLoss || entryPrice,
             currentStopLoss: Number(newStopLoss.toFixed(2)),
           };
           if (isMt5 && ticket) {
@@ -7112,9 +7110,13 @@ export class TelegramAlertService {
     }
 
     const oldSl = trade.risk?.currentStopLoss || trade.risk?.initialStopLoss;
+    const entryForSlCheck = Number(trade.simpleExecution?.entryPrice ?? trade.calculated?.averageEntryPrice ?? (trade as any).entryPrice ?? 0);
+    const isRiskSideManualSl =
+      entryForSlCheck > 0 &&
+      (isLong ? targetPrice < entryForSlCheck : targetPrice > entryForSlCheck);
     trade.risk = {
       ...(trade.risk || {}),
-      initialStopLoss: trade.risk?.initialStopLoss || targetPrice,
+      ...(trade.risk?.initialStopLoss ? {} : isRiskSideManualSl ? { initialStopLoss: targetPrice } : {}),
       currentStopLoss: targetPrice,
     };
 

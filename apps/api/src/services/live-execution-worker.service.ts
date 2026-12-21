@@ -1062,9 +1062,12 @@ export class LiveExecutionWorker {
       }
     }
 
-    // 4B. Real-time RR Milestone Alerts for every RR (1:1, 1:2, 1:3, 1:4...) whether auto-execution is armed or not
+    // 4B. Real-time RR Milestone Alerts for every RR (1:1, 1:2, 1:3, 1:4...) whether auto-execution is armed or not.
+    // If price jumps across multiple R levels in a single tick, claim all crossed milestones atomically
+    // and dispatch only ONE Telegram alert for the highest newly-reached milestone (no burst spam).
     if (effectiveR >= 1.0) {
       const maxRR = Math.min(20, Math.floor(effectiveR));
+      let highestNewMilestoneR: number | null = null;
       for (let r = 1; r <= maxRR; r++) {
         const rrKey = `rr:${r}`;
         const rrTriggerKey = `ladder:${tradeId}:${rrKey}`;
@@ -1102,26 +1105,29 @@ export class LiveExecutionWorker {
 
         this.executedMilestones.add(rrTriggerKey);
         for (const k of claimKeys) tradeExecutedSteps.add(k);
+        highestNewMilestoneR = r;
+      }
 
-        // Dispatch RR Milestone notification to Telegram
-        if (
-          watcherSettings?.telegramAlertsEnabled &&
-          watcherSettings?.telegramBotToken &&
-          watcherSettings?.telegramChatId &&
-          watcherSettings?.telegramAlertEvents?.ladderMilestoneReached !== false
-        ) {
-          TelegramAlertService.notifyRRMilestone(user, trade, {
-            multipleR: r,
-            rrLabel: `1:${r}`,
-            currentLtp: metric.currentLtp,
-            floatingNetPnL: metric.floatingNetPnL,
-            currentR: metric.unrealizedR ?? r,
-            entryPrice: metric.entryPrice,
-            stopLoss: metric.stopLoss ?? undefined,
-            initialStopLoss: metric.initialStopLoss ?? undefined,
-            autoExecuteArmed: effectiveAutoExecute,
-          }).catch((err: any) => console.warn(`[LiveExecutionWorker] Failed to dispatch ${r}R milestone alert:`, err.message));
-        }
+      // Dispatch a single RR Milestone notification for the highest newly-reached level
+      if (
+        highestNewMilestoneR !== null &&
+        watcherSettings?.telegramAlertsEnabled &&
+        watcherSettings?.telegramBotToken &&
+        watcherSettings?.telegramChatId &&
+        watcherSettings?.telegramAlertEvents?.ladderMilestoneReached !== false
+      ) {
+        const r = highestNewMilestoneR;
+        TelegramAlertService.notifyRRMilestone(user, trade, {
+          multipleR: r,
+          rrLabel: `1:${r}`,
+          currentLtp: metric.currentLtp,
+          floatingNetPnL: metric.floatingNetPnL,
+          currentR: metric.unrealizedR ?? r,
+          entryPrice: metric.entryPrice,
+          stopLoss: metric.stopLoss ?? undefined,
+          initialStopLoss: metric.initialStopLoss ?? undefined,
+          autoExecuteArmed: effectiveAutoExecute,
+        }).catch((err: any) => console.warn(`[LiveExecutionWorker] Failed to dispatch ${r}R milestone alert:`, err.message));
       }
     }
 

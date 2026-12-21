@@ -824,12 +824,17 @@ export function calculateLiveOpenTradeMetric(
     ? params.target
     : params.plannedTarget;
 
+  const isRiskSideStop = (dStop: Decimal): boolean =>
+    params.direction === 'LONG' ? dStop.lessThan(dEntry) : dStop.greaterThan(dEntry);
+
   let initialRiskAmount: Decimal | null = null;
   if (params.initialStopLoss !== undefined && params.initialStopLoss !== null) {
     const dStop = new Decimal(params.initialStopLoss);
-    const stopDistance = dEntry.minus(dStop).abs();
-    if (!stopDistance.isZero()) {
-      initialRiskAmount = stopDistance.times(dQty).times(dMultiplier);
+    if (isRiskSideStop(dStop)) {
+      const stopDistance = dEntry.minus(dStop).abs();
+      if (!stopDistance.isZero()) {
+        initialRiskAmount = stopDistance.times(dQty).times(dMultiplier);
+      }
     }
   }
 
@@ -837,9 +842,11 @@ export function calculateLiveOpenTradeMetric(
     initialRiskAmount = new Decimal(params.plannedRiskAmount);
   } else if (!initialRiskAmount && effectiveStopLoss !== undefined && effectiveStopLoss !== null) {
     const dStop = new Decimal(effectiveStopLoss);
-    const stopDistance = dEntry.minus(dStop).abs();
-    if (!stopDistance.isZero()) {
-      initialRiskAmount = stopDistance.times(dQty).times(dMultiplier);
+    if (isRiskSideStop(dStop)) {
+      const stopDistance = dEntry.minus(dStop).abs();
+      if (!stopDistance.isZero()) {
+        initialRiskAmount = stopDistance.times(dQty).times(dMultiplier);
+      }
     }
   }
 

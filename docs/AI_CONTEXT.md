@@ -267,9 +267,13 @@ npm run db:reconcile
    - Live broker execution routes (`/broker-sl`, `/broker-exit`, `/broker-ladder-step`) require explicit `executeBroker: true` flag and enforce IPv4 DNS resolution and alphanumeric order tags.
 6. **Maintain Documentation Consistency:**
    - Whenever you add a new route, database model, or calculation parameter, update the relevant file in `docs/` and summarize the change.
-7. **Verify Before Reporting Completion:**
-   - Run `npm run typecheck` and `npm run test` after making meaningful code edits.
-   - Report actual verified test output honestly. Never state a task is complete without running verification.
+7. **MANDATORY TEST CASE WRITING & VERIFICATION (NON-NEGOTIABLE):**
+   - **Always Write Tests:** Every new feature, bug fix, financial calculation, REST endpoint, background worker behavior, or persistence change **MUST** ship with dedicated automated test cases:
+     - **Financial Engine (`packages/financial-engine/test/*.test.ts`):** Pure unit tests covering happy paths, boundary/edge cases, fallback chains, and 30-digit Decimal.js precision.
+     - **Backend API & Services (`apps/api/test/*.test.ts`):** Fastify `app.inject()` + service integration tests covering auth/tenant isolation, schema validation, 3-tier settings resolution, and worker side effects (strictly using ephemeral `@test.local` users with `afterAll` cleanup).
+     - **Bug Fixes:** Must include a regression test proving the bug is fixed and cannot recur.
+   - **Verify Before Reporting Completion:** Run `npm run typecheck`, `npm run build`, `npm run test:engine`, and the relevant (or full) `apps/api` test suites after every meaningful code edit.
+   - Report actual verified test counts and output honestly. Never state a task is complete without writing tests and running verification.
 8. **CRITICAL DATA SAFETY INVARIANT — NEVER DELETE REAL USER ACCOUNTS OR DATA:**
    - The primary database on MongoDB Atlas contains real user trading data (including `komal@gmail.com` with real trade histories, journals, attachments, and accounts: FYERS, The5ers, Elefin).
    - **ZERO BLANKET DELETES:** Never execute `User.deleteMany({})`, `TradingAccount.deleteMany({})`, `Trade.deleteMany({})`, or blanket collection drops anywhere in tests, seeders, or scripts.

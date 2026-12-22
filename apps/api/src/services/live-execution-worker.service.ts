@@ -757,7 +757,7 @@ export class LiveExecutionWorker {
               summary: `Auto-SL (${rescueEval.sourceUsed || autoSlMode}) on ${metric.symbol} -> SL ${rescueEval.rescueStopLoss}`,
               reason: rescueEval.reason || 'Automatic Stop-Loss attached on open trade',
               dedupKey: rescueKey,
-              payload: { stopPrice: rescueEval.rescueStopLoss, direction: metric.direction },
+              payload: { stopPrice: rescueEval.rescueStopLoss, direction: metric.direction, isAutoInitialSl: true },
               mode: confirmMode,
               ltp: metric.currentLtp,
               newStopLoss: rescueEval.rescueStopLoss,

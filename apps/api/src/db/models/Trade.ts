@@ -91,7 +91,7 @@ export interface ITradeDoc extends Document {
     plannedEntryPrice?: number;
     initialStopLoss?: number;
     currentStopLoss?: number;
-    initialStopSource?: 'MANUAL' | 'TEMPLATE' | 'BROKER_ORDERBOOK';
+    initialStopSource?: 'MANUAL' | 'TEMPLATE' | 'BROKER_ORDERBOOK' | 'AUTO_SL';
     slReviewReason?: string;
     slReviewCandidates?: any[];
     plannedTarget?: number;
@@ -436,7 +436,7 @@ const TradeSchema = new Schema<ITradeDoc>(
       plannedEntryPrice: { type: Number },
       initialStopLoss: { type: Number },
       currentStopLoss: { type: Number },
-      initialStopSource: { type: String, enum: ['MANUAL', 'TEMPLATE', 'BROKER_ORDERBOOK'] },
+      initialStopSource: { type: String, enum: ['MANUAL', 'TEMPLATE', 'BROKER_ORDERBOOK', 'AUTO_SL'] },
       slReviewReason: { type: String },
       slReviewCandidates: [{ type: Schema.Types.Mixed }],
       plannedTarget: { type: Number },

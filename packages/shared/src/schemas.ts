@@ -568,7 +568,7 @@ export const createTradeSchema = z.object({
       initialStopLoss: z.preprocess(optionalNumber, z.number().optional()),
       initialStopSource: z.preprocess(
         emptyStringToUndefined,
-        z.enum(['MANUAL', 'TEMPLATE', 'BROKER_ORDERBOOK']).optional()
+        z.enum(['MANUAL', 'TEMPLATE', 'BROKER_ORDERBOOK', 'AUTO_SL']).optional()
       ),
       slReviewReason: z.preprocess(emptyStringToUndefined, z.string().optional()),
       slReviewCandidates: z.array(z.any()).optional(),

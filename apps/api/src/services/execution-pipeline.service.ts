@@ -58,6 +58,7 @@ export interface ExecutionPipelineRequest {
     plannedRiskAmount?: number;
     contractMultiplier?: number;
     lotCap?: number;
+    isAutoInitialSl?: boolean;
   };
 }
 
@@ -365,8 +366,12 @@ export class ExecutionPipelineService {
           if (!trade.risk) trade.risk = {};
           if (!trade.risk.initialStopLoss) {
             trade.risk.initialStopLoss = req.payload.stopPrice;
+            trade.risk.initialStopSource = req.payload.isAutoInitialSl
+              ? 'AUTO_SL'
+              : trade.risk.initialStopSource || 'MANUAL';
           }
           trade.risk.currentStopLoss = req.payload.stopPrice;
+          trade.markModified?.('risk');
         }
 
         if (req.action === 'EXIT_POSITION') {

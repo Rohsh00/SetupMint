@@ -12,6 +12,7 @@ import {
   calculatePositionGreeks,
   evaluateTradeStagnation,
   evaluateDataHealth,
+  shouldReanchorAutoInitialStop,
   ILiveOpenTradeMetric,
   ILiveWatcherSummary,
   LiveQuoteProvider,
@@ -975,70 +976,116 @@ export class LiveWatcherService {
             // Also persist active currentStopLoss and record stop move event in trade document in DB
             const activeSlPrice = slCheck.slPrice;
             if (prevStop && prevStop !== activeSlPrice) {
-              const isTrailed = isLong ? activeSlPrice > prevStop : activeSlPrice < prevStop;
-              const moveType: 'TRAILED_FAVORABLY' | 'WIDENED_RISK' = isTrailed ? 'TRAILED_FAVORABLY' : 'WIDENED_RISK';
-              const changePts = Math.abs(activeSlPrice - prevStop);
-              const changePct = prevStop > 0 ? (changePts / prevStop) * 100 : 0;
-              const initialStop = trade.risk?.initialStopLoss || prevStop;
+              const ageMins = trade.entryTime ? Math.max(0, (Date.now() - new Date(trade.entryTime).getTime()) / 60_000) : 0;
+              const hasLadder = Array.isArray(trade.executedLadderSteps) && trade.executedLadderSteps.length > 0;
+              const reanchorEval = shouldReanchorAutoInitialStop({
+                initialStopSource: trade.risk?.initialStopSource,
+                direction: metric.direction,
+                entryPrice: metric.entryPrice,
+                newStopLoss: activeSlPrice,
+                existingInitialStopLoss: trade.risk?.initialStopLoss,
+                quantity: metric.quantity,
+                contractMultiplier: metric.contractMultiplier,
+                tradeAgeMinutes: ageMins,
+                hasExecutedLadderOrBe: hasLadder,
+              });
 
-              const newEvent = {
-                previousStop: prevStop,
-                newStop: activeSlPrice,
-                changePoints: Number(changePts.toFixed(4)),
-                changePercent: Number(changePct.toFixed(2)),
-                moveType,
-                movedAt: new Date(),
-                orderId: slCheck.orderId,
-                reason: `FYERS Resting SL Order #${slCheck.orderId || ''}`,
-              };
-
-              Trade.findById(trade._id)
-                .then(async (t) => {
-                  if (!t) return;
-                  t.risk = t.risk || {};
-                  t.risk.currentStopLoss = activeSlPrice;
-                  t.psychology = t.psychology || ({} as any);
-                  t.psychology.stopLossMoved = true;
-                  if (moveType === 'WIDENED_RISK') {
-                    t.psychology.mistakes = t.psychology.mistakes || [];
-                    if (!t.psychology.mistakes.includes('STOP_MOVED')) {
-                      t.psychology.mistakes.push('STOP_MOVED');
+              if (reanchorEval.shouldReanchor && reanchorEval.newInitialStopLoss) {
+                metric.initialStopLoss = reanchorEval.newInitialStopLoss;
+                Trade.findById(trade._id)
+                  .then(async (t) => {
+                    if (!t) return;
+                    t.risk = t.risk || {};
+                    const prevAutoSl = t.risk.initialStopLoss;
+                    t.risk.initialStopLoss = reanchorEval.newInitialStopLoss;
+                    t.risk.currentStopLoss = activeSlPrice;
+                    t.risk.initialStopSource = 'BROKER_ORDERBOOK';
+                    if (reanchorEval.recalculatedRiskAmount !== undefined) {
+                      t.risk.plannedRiskAmount = reanchorEval.recalculatedRiskAmount;
                     }
-                  }
-                  t.stopLossMoveEvents = t.stopLossMoveEvents || [];
-                  t.stopLossMoveEvents.push(newEvent);
+                    t.markModified('risk');
+                    t.auditLog = t.auditLog || [];
+                    t.auditLog.push({
+                      action: 'AUTO_SL_REANCHORED',
+                      timestamp: new Date(),
+                      changedBy: 'live-watcher',
+                      details: {
+                        previousAutoSl: prevAutoSl,
+                        newInitialStopLoss: reanchorEval.newInitialStopLoss,
+                        recalculatedRiskAmount: reanchorEval.recalculatedRiskAmount,
+                        orderId: slCheck.orderId,
+                        source: 'FYERS_RESTING_SL',
+                      },
+                    } as any);
+                    await t.save();
+                  })
+                  .catch(() => {});
+              } else {
+                const isTrailed = isLong ? activeSlPrice > prevStop : activeSlPrice < prevStop;
+                const moveType: 'TRAILED_FAVORABLY' | 'WIDENED_RISK' = isTrailed ? 'TRAILED_FAVORABLY' : 'WIDENED_RISK';
+                const changePts = Math.abs(activeSlPrice - prevStop);
+                const changePct = prevStop > 0 ? (changePts / prevStop) * 100 : 0;
+                const initialStop = trade.risk?.initialStopLoss || prevStop;
 
-                  const trCount = t.stopLossMoveEvents.filter((e: any) => e.moveType === 'TRAILED_FAVORABLY').length;
-                  const widCount = t.stopLossMoveEvents.filter((e: any) => e.moveType === 'WIDENED_RISK').length;
-                  const netRiskPts = isLong
-                    ? Number((initialStop - activeSlPrice).toFixed(4))
-                    : Number((activeSlPrice - initialStop).toFixed(4));
+                const newEvent = {
+                  previousStop: prevStop,
+                  newStop: activeSlPrice,
+                  changePoints: Number(changePts.toFixed(4)),
+                  changePercent: Number(changePct.toFixed(2)),
+                  moveType,
+                  movedAt: new Date(),
+                  orderId: slCheck.orderId,
+                  reason: `FYERS Resting SL Order #${slCheck.orderId || ''}`,
+                };
 
-                  t.calculated = t.calculated || ({} as any);
-                  t.calculated.stopMoveSummary = {
-                    totalMoves: t.stopLossMoveEvents.length,
-                    widenedCount: widCount,
-                    trailedCount: trCount,
-                    initialStop,
-                    finalStop: activeSlPrice,
-                    netRiskChangePoints: netRiskPts,
-                    hasWidenedRisk: widCount > 0,
-                    detectedAt: new Date(),
-                  };
-                  t.auditLog = t.auditLog || [];
-                  t.auditLog.push({
-                    action: 'STOP_MOVED_DETECTED',
-                    timestamp: new Date(),
-                    changedBy: 'live-watcher',
-                    details: {
-                      previousStop: prevStop,
-                      newStop: activeSlPrice,
-                      moveType,
-                    },
-                  });
-                  await t.save();
-                })
-                .catch(() => {});
+                Trade.findById(trade._id)
+                  .then(async (t) => {
+                    if (!t) return;
+                    t.risk = t.risk || {};
+                    t.risk.currentStopLoss = activeSlPrice;
+                    t.psychology = t.psychology || ({} as any);
+                    t.psychology.stopLossMoved = true;
+                    if (moveType === 'WIDENED_RISK') {
+                      t.psychology.mistakes = t.psychology.mistakes || [];
+                      if (!t.psychology.mistakes.includes('STOP_MOVED')) {
+                        t.psychology.mistakes.push('STOP_MOVED');
+                      }
+                    }
+                    t.stopLossMoveEvents = t.stopLossMoveEvents || [];
+                    t.stopLossMoveEvents.push(newEvent);
+
+                    const trCount = t.stopLossMoveEvents.filter((e: any) => e.moveType === 'TRAILED_FAVORABLY').length;
+                    const widCount = t.stopLossMoveEvents.filter((e: any) => e.moveType === 'WIDENED_RISK').length;
+                    const netRiskPts = isLong
+                      ? Number((initialStop - activeSlPrice).toFixed(4))
+                      : Number((activeSlPrice - initialStop).toFixed(4));
+
+                    t.calculated = t.calculated || ({} as any);
+                    t.calculated.stopMoveSummary = {
+                      totalMoves: t.stopLossMoveEvents.length,
+                      widenedCount: widCount,
+                      trailedCount: trCount,
+                      initialStop,
+                      finalStop: activeSlPrice,
+                      netRiskChangePoints: netRiskPts,
+                      hasWidenedRisk: widCount > 0,
+                      detectedAt: new Date(),
+                    };
+                    t.auditLog = t.auditLog || [];
+                    t.auditLog.push({
+                      action: 'STOP_MOVED_DETECTED',
+                      timestamp: new Date(),
+                      changedBy: 'live-watcher',
+                      details: {
+                        previousStop: prevStop,
+                        newStop: activeSlPrice,
+                        moveType,
+                      },
+                    });
+                    await t.save();
+                  })
+                  .catch(() => {});
+              }
             } else {
               Trade.updateOne(
                 { _id: trade._id },

@@ -549,6 +549,87 @@ export function evaluateNakedPositionRescueSL(input: NakedSlRescueInput): NakedS
   };
 }
 
+export interface AutoSlReanchorInput {
+  initialStopSource?: string | null;
+  direction: 'LONG' | 'SHORT';
+  entryPrice: number;
+  newStopLoss: number;
+  existingInitialStopLoss?: number | null;
+  quantity?: number;
+  contractMultiplier?: number;
+  tradeAgeMinutes?: number;
+  calibrationWindowMinutes?: number; // Default 15 mins
+  hasExecutedLadderOrBe?: boolean;
+}
+
+export interface AutoSlReanchorEvaluation {
+  shouldReanchor: boolean;
+  newInitialStopLoss?: number;
+  recalculatedRiskAmount?: number;
+  reason: string;
+}
+
+/**
+ * Determines whether a broker-terminal SL modification should re-anchor `risk.initialStopLoss`
+ * when the original SL was placed automatically (`initialStopSource === 'AUTO_SL'`).
+ *
+ * Guardrails:
+ * 1. Only applies once while `initialStopSource === 'AUTO_SL'` (caller flips source to 'BROKER_ORDERBOOK' after re-anchor).
+ * 2. Only applies if the new SL is strictly on the risk side of entry (never overwrites initial SL with BE/profit locks).
+ * 3. Never applies after any ladder target or Auto-BE has executed.
+ * 4. Only applies within the setup calibration window (default 15 minutes from entry).
+ */
+export function shouldReanchorAutoInitialStop(input: AutoSlReanchorInput): AutoSlReanchorEvaluation {
+  if (input.initialStopSource !== 'AUTO_SL') {
+    return { shouldReanchor: false, reason: 'Initial SL was not auto-attached.' };
+  }
+  if (!Number.isFinite(input.entryPrice) || input.entryPrice <= 0 || !Number.isFinite(input.newStopLoss) || input.newStopLoss <= 0) {
+    return { shouldReanchor: false, reason: 'Invalid entry or stop price.' };
+  }
+  if (input.existingInitialStopLoss && Math.abs(input.newStopLoss - input.existingInitialStopLoss) < 1e-8) {
+    return { shouldReanchor: false, reason: 'Stop price unchanged.' };
+  }
+  if (input.hasExecutedLadderOrBe) {
+    return { shouldReanchor: false, reason: 'Trade already executed ladder/breakeven step.' };
+  }
+
+  const windowMin = input.calibrationWindowMinutes ?? 15;
+  if (typeof input.tradeAgeMinutes === 'number' && Number.isFinite(input.tradeAgeMinutes) && input.tradeAgeMinutes > windowMin) {
+    return {
+      shouldReanchor: false,
+      reason: `Trade age (${input.tradeAgeMinutes.toFixed(1)}m) exceeded ${windowMin}m setup calibration window.`,
+    };
+  }
+
+  const isRiskSide =
+    input.direction === 'LONG'
+      ? input.newStopLoss < input.entryPrice
+      : input.newStopLoss > input.entryPrice;
+
+  if (!isRiskSide) {
+    return {
+      shouldReanchor: false,
+      reason: 'New SL is at breakeven or in profit — preserving initialStopLoss anchor.',
+    };
+  }
+
+  let recalculatedRiskAmount: number | undefined;
+  const qty = Number(input.quantity || 0);
+  const mult = Number(input.contractMultiplier || 1);
+  if (qty > 0 && mult > 0) {
+    recalculatedRiskAmount = Number(
+      new Decimal(input.entryPrice).minus(input.newStopLoss).abs().times(qty).times(mult).toFixed(2)
+    );
+  }
+
+  return {
+    shouldReanchor: true,
+    newInitialStopLoss: input.newStopLoss,
+    recalculatedRiskAmount,
+    reason: `Re-anchored Auto-SL (${input.existingInitialStopLoss ?? 'none'}) to broker setup SL (${input.newStopLoss}).`,
+  };
+}
+
 export interface RiskFreeScaleInInput {
   direction: 'LONG' | 'SHORT';
   entryPrice: number;

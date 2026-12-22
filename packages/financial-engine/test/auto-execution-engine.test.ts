@@ -8,6 +8,7 @@ import {
   evaluateRiskFreeScaleIn,
   evaluateStagnationTimeStop,
   evaluateWeekendGapShield,
+  shouldReanchorAutoInitialStop,
   simulateAutoExecutionRules,
 } from '../src/auto-execution-engine.js';
 
@@ -205,6 +206,68 @@ describe('Auto-Execution Financial Engine', () => {
     expect(fixed.shouldAttachSl).toBe(true);
     expect(fixed.sourceUsed).toBe('FIXED_POINTS');
     expect(fixed.rescueStopLoss).toBe(24482);
+  });
+
+  it('3c. Auto-SL Setup Calibration Re-Anchoring re-anchors once on risk-side setup SL and blocks BE/profit/late overwrites', () => {
+    // 1. Valid first calibration on LONG (Auto-SL 2642 -> Setup SL 2638 within 3m)
+    const ok = shouldReanchorAutoInitialStop({
+      initialStopSource: 'AUTO_SL',
+      direction: 'LONG',
+      entryPrice: 2650,
+      newStopLoss: 2638,
+      existingInitialStopLoss: 2642,
+      quantity: 1,
+      contractMultiplier: 100,
+      tradeAgeMinutes: 3,
+      hasExecutedLadderOrBe: false,
+    });
+    expect(ok.shouldReanchor).toBe(true);
+    expect(ok.newInitialStopLoss).toBe(2638);
+    expect(ok.recalculatedRiskAmount).toBe(1200);
+
+    // 2. Blocked once source flipped to BROKER_ORDERBOOK
+    const secondMove = shouldReanchorAutoInitialStop({
+      initialStopSource: 'BROKER_ORDERBOOK',
+      direction: 'LONG',
+      entryPrice: 2650,
+      newStopLoss: 2630,
+      existingInitialStopLoss: 2638,
+      tradeAgeMinutes: 4,
+    });
+    expect(secondMove.shouldReanchor).toBe(false);
+
+    // 3. Blocked if dragged to breakeven or profit (>= entryPrice for LONG)
+    const beMove = shouldReanchorAutoInitialStop({
+      initialStopSource: 'AUTO_SL',
+      direction: 'LONG',
+      entryPrice: 2650,
+      newStopLoss: 2652,
+      existingInitialStopLoss: 2642,
+      tradeAgeMinutes: 2,
+    });
+    expect(beMove.shouldReanchor).toBe(false);
+
+    // 4. Blocked after 15m setup window or after ladder step executed
+    const lateMove = shouldReanchorAutoInitialStop({
+      initialStopSource: 'AUTO_SL',
+      direction: 'SHORT',
+      entryPrice: 2650,
+      newStopLoss: 2662,
+      existingInitialStopLoss: 2658,
+      tradeAgeMinutes: 20,
+    });
+    expect(lateMove.shouldReanchor).toBe(false);
+
+    const postLadder = shouldReanchorAutoInitialStop({
+      initialStopSource: 'AUTO_SL',
+      direction: 'SHORT',
+      entryPrice: 2650,
+      newStopLoss: 2662,
+      existingInitialStopLoss: 2658,
+      tradeAgeMinutes: 2,
+      hasExecutedLadderOrBe: true,
+    });
+    expect(postLadder.shouldReanchor).toBe(false);
   });
 
   it('4. Risk-Free Scale-In requires SL >= Entry and computes risk-free combined SL', () => {

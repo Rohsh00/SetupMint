@@ -9,7 +9,7 @@ import { TelegramAlertService } from '../services/telegram-alert.service.js';
 import { Mt5CommandService } from '../services/mt5-command.service.js';
 import { decryptSecret, encryptSecret, hashOAuthState } from '../services/crypto.service.js';
 import { excursionBackfillSchema } from '@tradevault/shared';
-import { sanitizeTradeFills, deriveSessionFromTime } from '@tradevault/financial-engine';
+import { sanitizeTradeFills, deriveSessionFromTime, shouldReanchorAutoInitialStop } from '@tradevault/financial-engine';
 import { InstrumentService } from '../services/instrument.service.js';
 import { AccountService } from '../services/account.service.js';
 import { TradeAutoJournalService } from '../services/trade-auto-journal.service.js';
@@ -1385,6 +1385,49 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
         if (trade && trade.status === 'OPEN') {
           if (stopLoss && trade.risk?.currentStopLoss !== stopLoss) {
             trade.risk = trade.risk || {};
+            const entryPx = Number(
+              trade.simpleExecution?.entryPrice ||
+                trade.calculated?.averageEntryPrice ||
+                (Array.isArray(trade.fills) && trade.fills.length > 0 ? trade.fills[0].price : 0) ||
+                0
+            );
+            const qtyForRisk = Number(trade.simpleExecution?.quantity || trade.calculated?.openQuantity || volume || 0);
+            const multForRisk = Number(trade.simpleExecution?.contractMultiplier || spec.multiplier || 1);
+            const ageMins = trade.entryTime ? Math.max(0, (Date.now() - new Date(trade.entryTime).getTime()) / 60_000) : 0;
+            const hasLadder = Array.isArray(trade.executedLadderSteps) && trade.executedLadderSteps.length > 0;
+
+            const reanchor = shouldReanchorAutoInitialStop({
+              initialStopSource: trade.risk.initialStopSource,
+              direction: trade.direction,
+              entryPrice: entryPx,
+              newStopLoss: stopLoss,
+              existingInitialStopLoss: trade.risk.initialStopLoss,
+              quantity: qtyForRisk,
+              contractMultiplier: multForRisk,
+              tradeAgeMinutes: ageMins,
+              hasExecutedLadderOrBe: hasLadder,
+            });
+
+            if (reanchor.shouldReanchor && reanchor.newInitialStopLoss) {
+              const prevAutoSl = trade.risk.initialStopLoss;
+              trade.risk.initialStopLoss = reanchor.newInitialStopLoss;
+              trade.risk.initialStopSource = 'BROKER_ORDERBOOK';
+              if (reanchor.recalculatedRiskAmount !== undefined) {
+                trade.risk.plannedRiskAmount = reanchor.recalculatedRiskAmount;
+              }
+              if (!Array.isArray(trade.auditLog)) trade.auditLog = [];
+              trade.auditLog.push({
+                action: 'AUTO_SL_REANCHORED',
+                timestamp: new Date(),
+                details: {
+                  previousAutoSl: prevAutoSl,
+                  newInitialStopLoss: reanchor.newInitialStopLoss,
+                  recalculatedRiskAmount: reanchor.recalculatedRiskAmount,
+                  source: 'MT5_MODIFY',
+                },
+              } as any);
+            }
+
             trade.risk.currentStopLoss = stopLoss;
             trade.markModified('risk');
           }
@@ -1456,7 +1499,50 @@ export const integrationsRoutes: FastifyPluginAsync = async (app: FastifyInstanc
             trade.risk = trade.risk || {};
             if (!trade.risk.initialStopLoss || trade.risk.initialStopLoss === 0) {
               trade.risk.initialStopLoss = stopLoss;
+              trade.risk.initialStopSource = 'BROKER_ORDERBOOK';
               updated = true;
+            } else if (trade.risk.currentStopLoss !== stopLoss && trade.risk.initialStopSource === 'AUTO_SL') {
+              const entryPx = Number(
+                trade.simpleExecution?.entryPrice ||
+                  trade.calculated?.averageEntryPrice ||
+                  (Array.isArray(trade.fills) && trade.fills.length > 0 ? trade.fills[0].price : 0) ||
+                  0
+              );
+              const qtyForRisk = Number(trade.simpleExecution?.quantity || trade.calculated?.openQuantity || volume || 0);
+              const multForRisk = Number(trade.simpleExecution?.contractMultiplier || spec.multiplier || 1);
+              const ageMins = trade.entryTime ? Math.max(0, (Date.now() - new Date(trade.entryTime).getTime()) / 60_000) : 0;
+              const hasLadder = Array.isArray(trade.executedLadderSteps) && trade.executedLadderSteps.length > 0;
+              const reanchor = shouldReanchorAutoInitialStop({
+                initialStopSource: trade.risk.initialStopSource,
+                direction: trade.direction,
+                entryPrice: entryPx,
+                newStopLoss: stopLoss,
+                existingInitialStopLoss: trade.risk.initialStopLoss,
+                quantity: qtyForRisk,
+                contractMultiplier: multForRisk,
+                tradeAgeMinutes: ageMins,
+                hasExecutedLadderOrBe: hasLadder,
+              });
+              if (reanchor.shouldReanchor && reanchor.newInitialStopLoss) {
+                const prevAutoSl = trade.risk.initialStopLoss;
+                trade.risk.initialStopLoss = reanchor.newInitialStopLoss;
+                trade.risk.initialStopSource = 'BROKER_ORDERBOOK';
+                if (reanchor.recalculatedRiskAmount !== undefined) {
+                  trade.risk.plannedRiskAmount = reanchor.recalculatedRiskAmount;
+                }
+                if (!Array.isArray(trade.auditLog)) trade.auditLog = [];
+                trade.auditLog.push({
+                  action: 'AUTO_SL_REANCHORED',
+                  timestamp: new Date(),
+                  details: {
+                    previousAutoSl: prevAutoSl,
+                    newInitialStopLoss: reanchor.newInitialStopLoss,
+                    recalculatedRiskAmount: reanchor.recalculatedRiskAmount,
+                    source: 'MT5_SYNC',
+                  },
+                } as any);
+                updated = true;
+              }
             }
             if (trade.risk.currentStopLoss !== stopLoss) {
               trade.risk.currentStopLoss = stopLoss;

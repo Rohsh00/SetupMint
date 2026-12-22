@@ -16,6 +16,8 @@ import { MarketDataService } from '../src/services/market-data/market-data.servi
 import { LiveWatcherService } from '../src/services/live-watcher.service.js';
 import { LiveExecutionWorker } from '../src/services/live-execution-worker.service.js';
 import { SemiAutoApprovalService } from '../src/services/semi-auto-approval.service.js';
+import { ExecutionPipelineService } from '../src/services/execution-pipeline.service.js';
+import crypto from 'crypto';
 
 describe('Instrument-Wise & Data-Adaptive Auto-SL Integration', () => {
   let app: any;
@@ -374,6 +376,98 @@ describe('Instrument-Wise & Data-Adaptive Auto-SL Integration', () => {
 
     await LiveExecutionWorker.runCycle(userId);
     expect(execSpy).not.toHaveBeenCalled();
+
+    await Trade.deleteOne({ _id: openTrade._id });
+  });
+
+  it('4. Tags Auto-SL with initialStopSource=AUTO_SL and re-anchors initialStopLoss once on first broker-terminal setup SL adjustment', async () => {
+    const rawSecret = `mt5-reanchor-secret-${Date.now()}`;
+    const secretHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
+    await TradingAccount.findByIdAndUpdate(accountId, {
+      $set: { mt5WebhookSecretHash: secretHash },
+    });
+
+    const ticket = String(Math.floor(1000000 + Math.random() * 9000000));
+    const openTrade = await Trade.create({
+      userId,
+      accountId,
+      symbol: 'XAUUSD',
+      underlying: 'XAUUSD',
+      assetClass: 'COMMODITY',
+      exchange: 'OANDA',
+      marketSegment: 'FOREX',
+      direction: 'LONG',
+      status: 'OPEN',
+      currency: 'USD',
+      brokerOrderId: `MT5_${ticket}`,
+      tags: [`MT5_TICKET_${ticket}`],
+      tradeDate: new Date(),
+      entryTime: new Date(),
+      simpleExecution: { entryPrice: 2650, quantity: 1, contractMultiplier: 100 },
+      risk: {},
+      calculated: { openQuantity: 1, averageEntryPrice: 2650 },
+    });
+
+    // Step 1: ExecutionPipeline attaches Auto-SL at 2642 (executeBroker: false for test isolation)
+    await ExecutionPipelineService.execute({
+      userId,
+      accountId,
+      tradeId: openTrade._id,
+      action: 'MODIFY_STOP_LOSS',
+      executeBroker: false,
+      isAutomated: true,
+      payload: { stopPrice: 2642, direction: 'LONG', isAutoInitialSl: true },
+    });
+
+    const afterAuto = await Trade.findById(openTrade._id).lean();
+    expect(afterAuto?.risk?.initialStopLoss).toBe(2642);
+    expect(afterAuto?.risk?.currentStopLoss).toBe(2642);
+    expect(afterAuto?.risk?.initialStopSource).toBe('AUTO_SL');
+
+    // Step 2: Trader adjusts SL on MT5 terminal to actual setup level 2638 -> re-anchors initialStopLoss!
+    const mod1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/mt5/webhook',
+      headers: { 'x-mt5-secret': rawSecret },
+      payload: {
+        ticket,
+        symbol: 'XAUUSD',
+        type: 'BUY',
+        volume: 1,
+        price: 2650,
+        sl: 2638,
+        action: 'MODIFY',
+      },
+    });
+    expect(mod1.statusCode).toBe(200);
+
+    const afterSetupCal = await Trade.findById(openTrade._id).lean();
+    expect(afterSetupCal?.risk?.initialStopLoss).toBe(2638);
+    expect(afterSetupCal?.risk?.currentStopLoss).toBe(2638);
+    expect(afterSetupCal?.risk?.initialStopSource).toBe('BROKER_ORDERBOOK');
+    expect(afterSetupCal?.risk?.plannedRiskAmount).toBe(1200);
+    expect((afterSetupCal?.auditLog || []).some((e: any) => e.action === 'AUTO_SL_REANCHORED')).toBe(true);
+
+    // Step 3: Any SECOND widening on MT5 (2638 -> 2630) must NOT overwrite initialStopLoss (anchor locked!)
+    const mod2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/mt5/webhook',
+      headers: { 'x-mt5-secret': rawSecret },
+      payload: {
+        ticket,
+        symbol: 'XAUUSD',
+        type: 'BUY',
+        volume: 1,
+        price: 2650,
+        sl: 2630,
+        action: 'MODIFY',
+      },
+    });
+    expect(mod2.statusCode).toBe(200);
+
+    const afterSecondMove = await Trade.findById(openTrade._id).lean();
+    expect(afterSecondMove?.risk?.initialStopLoss).toBe(2638); // Preserved!
+    expect(afterSecondMove?.risk?.currentStopLoss).toBe(2630); // Updated!
 
     await Trade.deleteOne({ _id: openTrade._id });
   });

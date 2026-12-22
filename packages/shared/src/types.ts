@@ -777,7 +777,7 @@ export interface ISimpleExecution {
   spreadCost?: number;
 }
 
-export type InitialStopSource = 'MANUAL' | 'TEMPLATE' | 'BROKER_ORDERBOOK';
+export type InitialStopSource = 'MANUAL' | 'TEMPLATE' | 'BROKER_ORDERBOOK' | 'AUTO_SL';
 
 export interface IRiskDetails {
   plannedEntryPrice?: number;

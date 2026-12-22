@@ -1076,7 +1076,7 @@ export type AttachmentCategory =
   | 'AUTO_CHART'
   | 'VOICE_NOTE';
 
-export type VoiceNoteSource = 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD';
+export type VoiceNoteSource = 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD' | 'TEXT_NOTE' | 'TEXT_TO_VOICE';
 export type VoiceNotePhase = 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY' | 'EOD_BRIEF';
 export type VoiceTranscriptionStatus = 'COMPLETED' | 'FAILED' | 'PENDING';
 

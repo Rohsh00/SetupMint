@@ -14,7 +14,7 @@ export interface IAttachmentChartMetaDoc {
 
 export interface IAttachmentVoiceMetaDoc {
   durationSeconds?: number;
-  source?: 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD';
+  source?: 'TELEGRAM' | 'WEB_MIC' | 'UPLOAD' | 'TEXT_NOTE' | 'TEXT_TO_VOICE';
   recordedPhase?: 'PRE_TRADE' | 'IN_TRADE' | 'POST_TRADE' | 'DAILY' | 'EOD_BRIEF';
   transcript?: string;
   transcriptionStatus?: 'COMPLETED' | 'FAILED' | 'PENDING';
@@ -94,7 +94,7 @@ const AttachmentSchema = new Schema<IAttachmentDoc>(
     },
     voiceMeta: {
       durationSeconds: { type: Number, default: 0 },
-      source: { type: String, enum: ['TELEGRAM', 'WEB_MIC', 'UPLOAD'], default: 'TELEGRAM' },
+      source: { type: String, enum: ['TELEGRAM', 'WEB_MIC', 'UPLOAD', 'TEXT_NOTE', 'TEXT_TO_VOICE'], default: 'TELEGRAM' },
       recordedPhase: { type: String, enum: ['PRE_TRADE', 'IN_TRADE', 'POST_TRADE', 'DAILY', 'EOD_BRIEF'], default: 'POST_TRADE' },
       transcript: { type: String },
       transcriptionStatus: { type: String, enum: ['COMPLETED', 'FAILED', 'PENDING'], default: 'PENDING' },

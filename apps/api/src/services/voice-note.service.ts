@@ -23,6 +23,7 @@ import { Attachment, Trade, TradingAccount, IAttachmentDoc } from '../db/models/
 import { getStorage } from '../storage/index.js';
 import { AiVoiceJournalService } from './ai-voice-journal.service.js';
 import { AiVoiceSynthesisService } from './ai-voice-synthesis.service.js';
+import { TextToSpeechService } from './text-to-speech.service.js';
 import { QuotaService } from './quota.service.js';
 
 const PLACEHOLDER_TRANSCRIPT = 'Voice reflection recorded.';
@@ -688,7 +689,15 @@ export class VoiceNoteService {
     const durationSeconds = Math.max(0, Math.round(Number(params.durationSeconds) || 0));
     const durationText = durationSeconds > 0 ? `${durationSeconds}s` : 'Audio';
     const sourceLabel =
-      params.source === 'TELEGRAM' ? 'Telegram' : params.source === 'UPLOAD' ? 'Upload' : 'Web Mic';
+      params.source === 'TELEGRAM'
+        ? 'Telegram'
+        : params.source === 'UPLOAD'
+        ? 'Upload'
+        : params.source === 'TEXT_TO_VOICE'
+        ? 'Text-to-Voice'
+        : params.source === 'TEXT_NOTE'
+        ? 'Written Note'
+        : 'Web Mic';
 
     const recordedPhase: VoiceNotePhase =
       params.recordedPhase || (linkedTrade ? (linkedTrade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY');
@@ -823,6 +832,241 @@ export class VoiceNoteService {
     }
 
     const hydrated = await this.hydrateVoiceNotes(uId, [attachment.toObject()]);
+    return hydrated[0];
+  }
+
+  /**
+   * Creates a Pre-Trade / In-Trade / Post-Trade / EOD / Daily reflection directly from written text,
+   * optionally converting the written text into playable MP3 voice audio (Text-to-Voice),
+   * and running AI psychology/lesson extraction on the written transcript.
+   */
+  static async createTextReflection(params: {
+    userId: string | mongoose.Types.ObjectId;
+    textContent: string;
+    convertToVoice?: boolean;
+    recordedPhase?: VoiceNotePhase;
+    tradeId?: string | mongoose.Types.ObjectId;
+    accountId?: string | mongoose.Types.ObjectId;
+    journalDate?: string;
+    title?: string;
+    tags?: string[];
+  }): Promise<IVoiceNote> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const cleanText = String(params.textContent || '').trim();
+    if (!cleanText) {
+      throw new Error('Reflection text cannot be empty.');
+    }
+
+    const wantVoice = params.convertToVoice !== false;
+    let fileBuffer: Buffer = Buffer.from(cleanText, 'utf-8');
+    let mimeType = 'text/plain';
+    let ext = '.txt';
+    let durationSeconds = 0;
+    let source: VoiceNoteSource = 'TEXT_NOTE';
+
+    if (wantVoice) {
+      try {
+        const tts = await TextToSpeechService.synthesizeToMp3(cleanText);
+        fileBuffer = tts.buffer;
+        mimeType = tts.mimeType;
+        ext = '.mp3';
+        durationSeconds = tts.durationSeconds;
+        source = 'TEXT_TO_VOICE';
+      } catch (ttsErr: any) {
+        console.warn('[VoiceNoteService] TTS synthesis failed, saving as written text note:', ttsErr?.message || ttsErr);
+      }
+    }
+
+    await QuotaService.assertStorageQuota(uId, fileBuffer.length);
+    await QuotaService.assertVoiceNoteDailyQuota(uId);
+
+    const isEodBrief = params.recordedPhase === 'EOD_BRIEF';
+    let linkedTrade: any = null;
+    if (!isEodBrief && params.tradeId && mongoose.Types.ObjectId.isValid(params.tradeId)) {
+      linkedTrade = await Trade.findOne({ _id: params.tradeId, userId: uId });
+    }
+
+    const resolvedAccountId =
+      linkedTrade?.accountId ||
+      (params.accountId && mongoose.Types.ObjectId.isValid(params.accountId)
+        ? new mongoose.Types.ObjectId(params.accountId)
+        : undefined);
+
+    const prefix = isEodBrief ? 'eod_brief' : source === 'TEXT_TO_VOICE' ? 'tts_voice' : 'text_reflection';
+    const safeFilename = `${prefix}_${linkedTrade ? linkedTrade._id.toString() : uId.toString()}_${Date.now()}_${crypto
+      .randomBytes(4)
+      .toString('hex')}${ext}`;
+
+    const storage = getStorage();
+    await storage.save(safeFilename, fileBuffer, mimeType);
+
+    const recordedPhase: VoiceNotePhase =
+      params.recordedPhase || (linkedTrade ? (linkedTrade.status === 'OPEN' ? 'IN_TRADE' : 'POST_TRADE') : 'DAILY');
+
+    const journalDate =
+      (params.journalDate && /^\d{4}-\d{2}-\d{2}$/.test(params.journalDate) ? params.journalDate : undefined) ||
+      (linkedTrade?.tradeDate ? new Date(linkedTrade.tradeDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
+
+    const phaseDisplay =
+      recordedPhase === 'EOD_BRIEF'
+        ? '🌙 EOD Closing Brief'
+        : recordedPhase === 'PRE_TRADE'
+        ? '🎯 Pre-Trade Reflection'
+        : recordedPhase === 'IN_TRADE'
+        ? '⚡ In-Trade Reflection'
+        : recordedPhase === 'POST_TRADE'
+        ? '✅ Post-Trade Reflection'
+        : '✍️ Session Reflection';
+    const sourceLabel = source === 'TEXT_TO_VOICE' ? 'Text-to-Voice' : 'Written Note';
+    const durationText = durationSeconds > 0 ? `${durationSeconds}s` : 'Text';
+
+    let attachment: IAttachmentDoc;
+    try {
+      attachment = await Attachment.create({
+        userId: uId,
+        accountId: resolvedAccountId,
+        tradeId: linkedTrade?._id,
+        originalName: `${isEodBrief ? 'eod-brief' : 'reflection'}-${Date.now()}${ext}`,
+        storedFilename: safeFilename,
+        mimeType,
+        sizeBytes: fileBuffer.length,
+        category: 'VOICE_NOTE',
+        description: `${phaseDisplay} (${durationText}) created via ${sourceLabel}`,
+        voiceMeta: {
+          durationSeconds,
+          source,
+          recordedPhase,
+          transcript: cleanText,
+          transcriptionStatus: 'COMPLETED',
+          title: params.title?.trim() || (isEodBrief ? `EOD Closing Brief — ${journalDate}` : undefined),
+          tags: Array.isArray(params.tags) ? params.tags : isEodBrief ? ['EOD_BRIEF'] : [],
+          journalDate,
+          isPinned: false,
+        },
+      });
+    } catch (dbErr) {
+      await storage.delete(safeFilename).catch(() => {});
+      throw dbErr;
+    }
+
+    // Run AI lesson/plan enrichment on the written transcript (non-fatal if AI unavailable)
+    try {
+      const rephrase = await AiVoiceJournalService.rephraseTranscript({
+        userId: uId,
+        transcript: cleanText,
+        recordedPhase,
+        symbol: linkedTrade?.symbol,
+      });
+
+      attachment.voiceMeta = {
+        ...(attachment.voiceMeta || {}),
+        // Preserve the user's exact written words as transcript while enriching with AI insights
+        transcript: cleanText,
+        transcriptionStatus: 'COMPLETED',
+        lessonsLearned: rephrase.lessonsLearned || attachment.voiceMeta?.lessonsLearned,
+        nextDayPlan: rephrase.nextDayPlan || attachment.voiceMeta?.nextDayPlan,
+        modelUsed: rephrase.modelUsed || attachment.voiceMeta?.modelUsed,
+      };
+      attachment.markModified('voiceMeta');
+      await attachment.save();
+    } catch {
+      // Keep the saved written reflection cleanly even if AI quota/key is unavailable
+    }
+
+    if (linkedTrade) {
+      if (!linkedTrade.screenshotIds.some((id: any) => id.toString() === attachment._id.toString())) {
+        linkedTrade.screenshotIds.push(attachment._id as any);
+      }
+      const timeIST = new Date().toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const notePrefix =
+        recordedPhase === 'PRE_TRADE'
+          ? '🎯 Pre-Trade'
+          : recordedPhase === 'IN_TRADE'
+          ? '⚡ In-Trade'
+          : recordedPhase === 'POST_TRADE'
+          ? '✅ Post-Trade'
+          : '✍️';
+      const noteText = `[${timeIST} IST] ${notePrefix} Reflection (${sourceLabel}): ${cleanText.slice(0, 220)}`;
+      if (!linkedTrade.psychology) linkedTrade.psychology = {} as any;
+      const existingNotes = linkedTrade.psychology.notes || '';
+      linkedTrade.psychology.notes = existingNotes ? `${existingNotes}\n${noteText}` : noteText;
+      if (attachment.voiceMeta?.lessonsLearned && !linkedTrade.psychology.lessonsLearned) {
+        linkedTrade.psychology.lessonsLearned = attachment.voiceMeta.lessonsLearned;
+      }
+      if (attachment.voiceMeta?.emotionalState && !linkedTrade.psychology.emotionAfter) {
+        linkedTrade.psychology.emotionAfter = attachment.voiceMeta.emotionalState;
+      }
+
+      linkedTrade.auditLog.push({
+        action: 'VOICE_REFLECTION_ATTACHED',
+        timestamp: new Date(),
+        details: {
+          attachmentId: attachment._id.toString(),
+          recordedPhase,
+          duration: durationSeconds,
+          sizeBytes: fileBuffer.length,
+          source,
+        },
+        changedBy: 'user',
+      });
+      await linkedTrade.save();
+      await this.syncTradeVoiceNoteCount(linkedTrade._id);
+    }
+
+    const hydrated = await this.hydrateVoiceNotes(uId, [attachment.toObject()]);
+    return hydrated[0];
+  }
+
+  /**
+   * Converts an existing written reflection (or updated transcript) into playable MP3 voice audio
+   * and attaches it to the Attachment record in storage.
+   */
+  static async convertTextNoteToVoice(params: {
+    userId: string | mongoose.Types.ObjectId;
+    id: string;
+  }): Promise<IVoiceNote | null> {
+    const uId = typeof params.userId === 'string' ? new mongoose.Types.ObjectId(params.userId) : params.userId;
+    const att = await Attachment.findOne({ _id: params.id, userId: uId });
+    if (!att) return null;
+
+    const textToSpeak = String(att.voiceMeta?.transcript || '').trim();
+    if (!textToSpeak || textToSpeak === PLACEHOLDER_TRANSCRIPT) {
+      throw new Error('No written transcript available to convert to voice.');
+    }
+
+    const tts = await TextToSpeechService.synthesizeToMp3(textToSpeak);
+    await QuotaService.assertStorageQuota(uId, tts.buffer.length);
+
+    const storage = getStorage();
+    const oldFilename = att.storedFilename;
+    const newFilename = `tts_voice_${att.tradeId ? att.tradeId.toString() : uId.toString()}_${Date.now()}_${crypto
+      .randomBytes(4)
+      .toString('hex')}.mp3`;
+
+    await storage.save(newFilename, tts.buffer, tts.mimeType);
+
+    att.storedFilename = newFilename;
+    att.originalName = `${(att.voiceMeta?.title || 'voice-reflection').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'voice-reflection'}.mp3`;
+    att.mimeType = tts.mimeType;
+    att.sizeBytes = tts.buffer.length;
+    att.category = 'VOICE_NOTE';
+    att.voiceMeta = {
+      ...(att.voiceMeta || {}),
+      durationSeconds: tts.durationSeconds,
+      source: 'TEXT_TO_VOICE',
+    };
+    att.markModified('voiceMeta');
+    await att.save();
+
+    if (oldFilename && oldFilename !== newFilename) {
+      await storage.delete(oldFilename).catch(() => {});
+    }
+
+    const hydrated = await this.hydrateVoiceNotes(uId, [att.toObject()]);
     return hydrated[0];
   }
 

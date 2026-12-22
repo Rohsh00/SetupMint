@@ -19,6 +19,10 @@ import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
 import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import StarRounded from '@mui/icons-material/StarRounded';
 import StarBorderRounded from '@mui/icons-material/StarBorderRounded';
+import VolumeUpRounded from '@mui/icons-material/VolumeUpRounded';
+import EditNoteRounded from '@mui/icons-material/EditNoteRounded';
+import { api } from '../../lib/api.js';
+import { toast } from '../../context/ToastContext.js';
 import EditRounded from '@mui/icons-material/EditRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
 import CloseRounded from '@mui/icons-material/CloseRounded';
@@ -129,6 +133,30 @@ export function VoiceNoteCard({
   const [editPhase, setEditPhase] = useState<VoiceNotePhase>(voiceNote.recordedPhase || 'POST_TRADE');
   const [autoRephraseOnSave, setAutoRephraseOnSave] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
+  const [isSynthesizingVoice, setIsSynthesizingVoice] = useState(false);
+  const [synthesizedAudioReady, setSynthesizedAudioReady] = useState(false);
+  const hasPlayableAudio =
+    synthesizedAudioReady ||
+    !voiceNote.mimeType ||
+    voiceNote.mimeType.toLowerCase().startsWith('audio/') ||
+    voiceNote.mimeType.toLowerCase() === 'video/webm';
+
+  const handleSynthesizeVoice = async () => {
+    if (isSynthesizingVoice) return;
+    setIsSynthesizingVoice(true);
+    try {
+      const updated = await api.voiceNotes.synthesizeVoice(voiceNote.id);
+      setSynthesizedAudioReady(true);
+      toast.success('🔊 Converted written note to playable voice audio!');
+      if (onUpdate) {
+        await onUpdate(voiceNote.id, { transcript: updated.transcript });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to convert text to voice.');
+    } finally {
+      setIsSynthesizingVoice(false);
+    }
+  };
   const [isPolishing, setIsPolishing] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
 
@@ -353,6 +381,10 @@ export function VoiceNoteCard({
                   <TelegramIcon sx={{ fontSize: '13px !important' }} />
                 ) : voiceNote.source === 'UPLOAD' ? (
                   <UploadFileRounded sx={{ fontSize: '13px !important' }} />
+                ) : voiceNote.source === 'TEXT_NOTE' ? (
+                  <EditNoteRounded sx={{ fontSize: '14px !important' }} />
+                ) : voiceNote.source === 'TEXT_TO_VOICE' ? (
+                  <VolumeUpRounded sx={{ fontSize: '13px !important' }} />
                 ) : (
                   <MicRounded sx={{ fontSize: '13px !important' }} />
                 )
@@ -472,14 +504,44 @@ export function VoiceNoteCard({
           </Typography>
         )}
 
-        {/* Inline Audio Player */}
-        <VoiceAudioPlayer
-          attachmentId={voiceNote.id}
-          durationSeconds={voiceNote.durationSeconds}
-          compact={compact}
-          autoPlay={isActiveReel}
-          onEnded={onReelEnded}
-        />
+        {/* Inline Audio Player OR 1-Click Convert Written Note to Voice */}
+        {hasPlayableAudio ? (
+          <VoiceAudioPlayer
+            attachmentId={voiceNote.id}
+            durationSeconds={voiceNote.durationSeconds}
+            compact={compact}
+            autoPlay={isActiveReel}
+            onEnded={onReelEnded}
+          />
+        ) : (
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1,
+              px: 1.5,
+              py: 0.75,
+              borderRadius: 2,
+              backgroundColor: isDark ? alpha('#a855f7', 0.08) : alpha('#9333ea', 0.05),
+              border: `1px dashed ${alpha('#a855f7', 0.3)}`,
+            }}
+          >
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+              ✍️ Written reflection (no audio yet)
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={isSynthesizingVoice ? <CircularProgress size={12} color="inherit" /> : <VolumeUpRounded sx={{ fontSize: 15 }} />}
+              disabled={isSynthesizingVoice}
+              onClick={handleSynthesizeVoice}
+              sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.72rem', py: 0.25, borderRadius: 1.5 }}
+            >
+              {isSynthesizingVoice ? 'Converting...' : 'Convert to Voice'}
+            </Button>
+          </Box>
+        )}
 
         {/* Transcript & AI Insights OR Edit Form */}
         {isEditing ? (

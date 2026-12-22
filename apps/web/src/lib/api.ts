@@ -1488,6 +1488,24 @@ export const api = {
         body: formData,
       });
     },
+    createFromText: (input: {
+      textContent: string;
+      convertToVoice?: boolean;
+      tradeId?: string;
+      accountId?: string;
+      journalDate?: string;
+      recordedPhase?: import('@tradevault/shared').VoiceNotePhase;
+      title?: string;
+      tags?: string[];
+    }) =>
+      request<import('@tradevault/shared').IVoiceNote>('/voice-notes/text', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    synthesizeVoice: (id: string) =>
+      request<import('@tradevault/shared').IVoiceNote>(`/voice-notes/${id}/synthesize-voice`, {
+        method: 'POST',
+      }),
     update: (
       id: string,
       patch: {

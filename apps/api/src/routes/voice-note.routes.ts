@@ -205,6 +205,49 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     });
   });
 
+  // POST /api/v1/voice-notes/text — Create a Pre/In/Post-Trade or Daily reflection from written text (optionally synthesized to MP3 voice)
+  app.post('/text', async (req: any, reply) => {
+    const body = req.body || {};
+    const textContent = String(body.textContent || body.transcript || '').trim();
+    if (!textContent) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'EMPTY_TEXT', message: 'Reflection text is required.' },
+      });
+    }
+    if (textContent.length > 5000) {
+      return reply.status(400).send({
+        success: false,
+        error: { code: 'TEXT_TOO_LONG', message: 'Reflection text must be 5,000 characters or fewer.' },
+      });
+    }
+
+    try {
+      const created = await VoiceNoteService.createTextReflection({
+        userId: req.user!.id,
+        textContent,
+        convertToVoice: body.convertToVoice !== false,
+        recordedPhase: body.recordedPhase || undefined,
+        tradeId: body.tradeId || undefined,
+        accountId: body.accountId || undefined,
+        journalDate: body.journalDate || undefined,
+        title: body.title || undefined,
+        tags: Array.isArray(body.tags) ? body.tags : undefined,
+      });
+
+      return reply.status(201).send({
+        success: true,
+        data: created,
+      });
+    } catch (err: any) {
+      req.log.error(err, '[VoiceNoteRoutes] Failed to create text reflection');
+      return reply.status(500).send({
+        success: false,
+        error: { code: 'TEXT_REFLECTION_FAILED', message: err?.message || 'Failed to save written reflection.' },
+      });
+    }
+  });
+
   // POST /api/v1/voice-notes/summarize — AI synthesis across Daily Journal, Voice Vault Digest, or 3-Stage Trade Story
   app.post('/summarize', async (req: any, reply) => {
     const body = req.body || {};
@@ -369,6 +412,32 @@ export const voiceNoteRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       return reply.status(500).send({
         success: false,
         error: { code: 'TRANSCRIBE_FAILED', message: err?.message || 'Failed to retry transcription.' },
+      });
+    }
+  });
+
+  // POST /api/v1/voice-notes/:id/synthesize-voice — Convert an existing written reflection to playable MP3 voice audio
+  app.post('/:id/synthesize-voice', { preHandler: [validateObjectIdParam('id')] }, async (req: any, reply) => {
+    try {
+      const updated = await VoiceNoteService.convertTextNoteToVoice({
+        userId: req.user!.id,
+        id: req.params.id,
+      });
+      if (!updated) {
+        return reply.status(404).send({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Reflection not found.' },
+        });
+      }
+      return reply.send({
+        success: true,
+        data: updated,
+      });
+    } catch (err: any) {
+      req.log.error(err, '[VoiceNoteRoutes] Text-to-Voice synthesis failed');
+      return reply.status(500).send({
+        success: false,
+        error: { code: 'TTS_FAILED', message: err?.message || 'Failed to synthesize voice audio.' },
       });
     }
   });

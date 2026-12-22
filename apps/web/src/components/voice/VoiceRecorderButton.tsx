@@ -16,6 +16,10 @@ import Tooltip from '@mui/material/Tooltip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Alert from '@mui/material/Alert';
 import Chip from '@mui/material/Chip';
+import Switch from '@mui/material/Switch';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import { useTheme as useMuiTheme, alpha } from '@mui/material/styles';
 import MicRounded from '@mui/icons-material/MicRounded';
 import StopRounded from '@mui/icons-material/StopRounded';
@@ -23,6 +27,8 @@ import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
 import UploadFileRounded from '@mui/icons-material/UploadFileRounded';
 import AutoAwesomeRounded from '@mui/icons-material/AutoAwesomeRounded';
 import GraphicEqRounded from '@mui/icons-material/GraphicEqRounded';
+import EditNoteRounded from '@mui/icons-material/EditNoteRounded';
+import VolumeUpRounded from '@mui/icons-material/VolumeUpRounded';
 import type { IVoiceNote, VoiceNotePhase } from '@tradevault/shared';
 import { api } from '../../lib/api.js';
 import { toast } from '../../context/ToastContext.js';
@@ -107,6 +113,10 @@ export function VoiceRecorderButton({
   const palette = TONE_PALETTE[tone] || TONE_PALETTE.purple;
 
   const [open, setOpen] = useState(false);
+  const [inputMode, setInputMode] = useState<'VOICE' | 'TEXT'>('VOICE');
+  const [textContent, setTextContent] = useState('');
+  const [convertToVoice, setConvertToVoice] = useState(true);
+  const [isPreviewSpeaking, setIsPreviewSpeaking] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
@@ -170,9 +180,39 @@ export function VoiceRecorderButton({
     setMicError(null);
   };
 
+  const stopSpeechPreview = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsPreviewSpeaking(false);
+  };
+
+  const toggleSpeechPreview = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      toast.info('Voice preview will be generated on save.');
+      return;
+    }
+    if (isPreviewSpeaking) {
+      stopSpeechPreview();
+      return;
+    }
+    const clean = textContent.trim();
+    if (!clean) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = /[\u0900-\u097F]/.test(clean) ? 'hi-IN' : 'en-US';
+    utter.rate = 1.0;
+    utter.onend = () => setIsPreviewSpeaking(false);
+    utter.onerror = () => setIsPreviewSpeaking(false);
+    setIsPreviewSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  };
+
   const handleClose = () => {
     if (isSaving) return;
+    stopSpeechPreview();
     resetRecording();
+    setTextContent('');
     setTitle('');
     setOpen(false);
   };
@@ -262,7 +302,44 @@ export function VoiceRecorderButton({
   };
 
   const handleSave = async () => {
-    if (!recordedBlob || isSaving) return;
+    if (isSaving) return;
+    if (inputMode === 'TEXT') {
+      const cleanText = textContent.trim();
+      if (!cleanText) return;
+      stopSpeechPreview();
+      setIsSaving(true);
+      try {
+        const created = await api.voiceNotes.createFromText({
+          textContent: cleanText,
+          convertToVoice,
+          tradeId: phase === 'EOD_BRIEF' ? undefined : selectedTradeId || tradeId || undefined,
+          accountId: accountId || undefined,
+          journalDate: journalDate || undefined,
+          recordedPhase: phase,
+          title: title.trim() || undefined,
+          tags: tags && tags.length > 0 ? tags : undefined,
+        });
+        toast.success(
+          created.source === 'TEXT_TO_VOICE'
+            ? '🔊 Written reflection saved & converted to playable voice!'
+            : '✍️ Written reflection saved & analyzed by AI!'
+        );
+        if (created.mindsetWarning) {
+          toast.warning(`⚠️ ${created.mindsetWarning}`);
+        }
+        onCreated?.(created);
+        setTextContent('');
+        setTitle('');
+        setOpen(false);
+      } catch (err: any) {
+        toast.error(err?.message || 'Failed to save written reflection.');
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    if (!recordedBlob) return;
     setIsSaving(true);
     try {
       const ext = recordedBlob.type.includes('ogg')
@@ -395,13 +472,122 @@ export function VoiceRecorderButton({
         </DialogTitle>
 
         <DialogContent dividers>
-          {micError && (
+          {micError && inputMode === 'VOICE' && (
             <Alert severity="warning" sx={{ mb: 2 }}>
               {micError}
             </Alert>
           )}
 
-          {/* Recording Stage */}
+          {/* Input Mode Switcher: Record Voice OR Write Text (with Text-to-Voice conversion) */}
+          <Box sx={{ display: 'flex', justifyContent: 'center', mb: 2 }}>
+            <ToggleButtonGroup
+              value={inputMode}
+              exclusive
+              size="small"
+              disabled={isRecording || isSaving}
+              onChange={(_, val) => {
+                if (!val) return;
+                stopSpeechPreview();
+                setInputMode(val);
+              }}
+              sx={{
+                backgroundColor: isDark ? alpha('#ffffff', 0.04) : alpha('#0f172a', 0.04),
+                borderRadius: 2,
+                p: 0.35,
+                '& .MuiToggleButton-root': {
+                  border: 'none',
+                  borderRadius: '6px !important',
+                  px: 2,
+                  py: 0.6,
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  fontSize: '0.8rem',
+                  gap: 0.75,
+                },
+                '& .Mui-selected': {
+                  backgroundColor: `${palette.main} !important`,
+                  color: '#fff !important',
+                },
+              }}
+            >
+              <ToggleButton value="VOICE">
+                <MicRounded sx={{ fontSize: 16 }} />
+                Record Voice
+              </ToggleButton>
+              <ToggleButton value="TEXT">
+                <EditNoteRounded sx={{ fontSize: 17 }} />
+                Write Text (→ Voice)
+              </ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+
+          {/* Recording OR Writing Stage */}
+          {inputMode === 'TEXT' ? (
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: 2.5,
+                border: `1px solid ${alpha(palette.main, 0.35)}`,
+                backgroundColor: isDark ? alpha(palette.main, 0.06) : alpha(palette.main, 0.03),
+                mb: 2,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 1.25,
+              }}
+            >
+              <TextField
+                label="Write Your Reflection"
+                placeholder={
+                  phase === 'PRE_TRADE'
+                    ? 'Write your setup thesis, SL invalidation, planned risk, and current mindset...'
+                    : phase === 'IN_TRADE'
+                    ? 'Write how you feel while in this trade — staying patient, trailing SL, or feeling tempted...'
+                    : 'Write your execution review, what went well, and the key lesson for next time...'
+                }
+                value={textContent}
+                onChange={(e) => setTextContent(e.target.value)}
+                multiline
+                minRows={4}
+                maxRows={8}
+                fullWidth
+                autoFocus
+                slotProps={{ htmlInput: { maxLength: 5000 } }}
+              />
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={convertToVoice}
+                      onChange={(e) => setConvertToVoice(e.target.checked)}
+                      color="secondary"
+                    />
+                  }
+                  label={
+                    <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                      🔊 Convert text to playable voice audio
+                    </Typography>
+                  }
+                />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    {textContent.trim().length}/5000
+                  </Typography>
+                  {textContent.trim().length > 0 && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={isPreviewSpeaking ? <StopRounded /> : <VolumeUpRounded />}
+                      onClick={toggleSpeechPreview}
+                      sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5, py: 0.25 }}
+                    >
+                      {isPreviewSpeaking ? 'Stop Preview' : 'Preview Voice'}
+                    </Button>
+                  )}
+                </Box>
+              </Box>
+            </Box>
+          ) : (
           <Box
             sx={{
               p: 3,
@@ -506,6 +692,7 @@ export function VoiceRecorderButton({
               </Box>
             )}
           </Box>
+          )}
 
           {/* Phase-aware coaching cue */}
           <Box
@@ -576,7 +763,10 @@ export function VoiceRecorderButton({
           <Button
             variant="contained"
             onClick={handleSave}
-            disabled={!recordedBlob || isRecording || isSaving}
+            disabled={
+              isSaving ||
+              (inputMode === 'TEXT' ? !textContent.trim() : !recordedBlob || isRecording)
+            }
             startIcon={isSaving ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeRounded />}
             sx={{
               backgroundColor: '#9333ea',
@@ -585,7 +775,17 @@ export function VoiceRecorderButton({
               '&:hover': { backgroundColor: '#7e22ce' },
             }}
           >
-            {isSaving ? 'Saving & Transcribing...' : 'Save & AI Transcribe'}
+            {isSaving
+              ? inputMode === 'TEXT'
+                ? convertToVoice
+                  ? 'Converting to Voice & Saving...'
+                  : 'Saving & Analyzing...'
+                : 'Saving & Transcribing...'
+              : inputMode === 'TEXT'
+              ? convertToVoice
+                ? 'Save & Convert to Voice'
+                : 'Save Written Reflection'
+              : 'Save & AI Transcribe'}
           </Button>
         </DialogActions>
       </Dialog>

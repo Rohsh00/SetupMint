@@ -9,6 +9,7 @@ import { Mt5CommandService } from './mt5-command.service.js';
 import { ExecutionPipelineService } from './execution-pipeline.service.js';
 import { EconomicCalendarService } from './economic-calendar.service.js';
 import { AutoExecutionAuditService } from './auto-execution-audit.service.js';
+import { AdaptiveSlService } from './adaptive-sl.service.js';
 import { SemiAutoApprovalService } from './semi-auto-approval.service.js';
 import {
   calculateTargetLadder,
@@ -690,27 +691,59 @@ export class LiveExecutionWorker {
         }).catch(() => {});
       }
 
-      if (effectiveAutoExecute && watcherSettings.nakedSlAutoRescueEnabled) {
-        const entryMs = trade.entryTime ? new Date(trade.entryTime).getTime() : 0;
-        const ageSec = entryMs > 0 ? (Date.now() - entryMs) / 1000 : 999;
-        const accBal = Number(account?.currentBalance?.toString() || account?.initialBalance?.toString() || 0);
-        const rescueEval = evaluateNakedPositionRescueSL({
-          direction: metric.direction,
-          entryPrice: metric.entryPrice,
-          currentLtp: metric.currentLtp,
-          quantity: metric.quantity,
-          contractMultiplier: metric.contractMultiplier,
-          accountBalance: accBal,
-          tickSize: metric.tickSize,
-          ageSeconds: ageSec,
-          graceSeconds: watcherSettings.nakedSlGraceSeconds,
-          riskPercent: watcherSettings.nakedSlRiskPercent,
-          defaultPoints: watcherSettings.nakedSlDefaultPoints,
-        });
+      const isServerWorkerOn = user?.liveWatcherSettings?.serverSideExecutionEnabled !== false;
+      const shouldRunAutoSl =
+        isServerWorkerOn &&
+        Boolean(watcherSettings.nakedSlAutoRescueEnabled) &&
+        (effectiveAutoExecute || watcherSettings.nakedSlRunIndependently !== false);
 
-        if (rescueEval.shouldAttachSl && rescueEval.rescueStopLoss) {
-          const rescueKey = `naked_rescue:${tradeId}`;
-          if (!this.executedMilestones.has(rescueKey)) {
+      if (shouldRunAutoSl) {
+        const entryMs = trade.entryTime ? new Date(trade.entryTime).getTime() : 0;
+        const ageSec = entryMs > 0 ? Math.max(0, (Date.now() - entryMs) / 1000) : 999;
+        const graceSec = Math.max(0, watcherSettings.nakedSlGraceSeconds ?? 0);
+        const rescueKey = `naked_rescue:${tradeId}`;
+
+        if (ageSec >= graceSec && !this.executedMilestones.has(rescueKey)) {
+          const accBal = Number(account?.currentBalance?.toString() || account?.initialBalance?.toString() || 0);
+          const autoSlMode = watcherSettings.nakedSlMode || 'HYBRID_ADAPTIVE';
+          const adaptive = await AdaptiveSlService.getAdaptiveInputs({
+            userId: user._id,
+            symbol: metric.symbol,
+            mode: autoSlMode,
+            atrTimeframe: watcherSettings.nakedSlAtrTimeframe || '5m',
+            maePercentile: watcherSettings.nakedSlMaePercentile ?? 80,
+            trade,
+          }).catch(() => ({
+            normalizedSymbol: metric.symbol,
+            atrValue: null,
+            atrTimeframe: '5m' as const,
+            historicalMaePoints: null,
+            historicalMedianSlPoints: null,
+            historicalSampleCount: 0,
+          }));
+
+          const rescueEval = evaluateNakedPositionRescueSL({
+            direction: metric.direction,
+            entryPrice: metric.entryPrice,
+            currentLtp: metric.currentLtp,
+            quantity: metric.quantity,
+            contractMultiplier: metric.contractMultiplier,
+            accountBalance: accBal,
+            tickSize: metric.tickSize,
+            ageSeconds: ageSec,
+            graceSeconds: graceSec,
+            mode: autoSlMode,
+            riskPercent: watcherSettings.nakedSlRiskPercent,
+            defaultPoints: watcherSettings.nakedSlDefaultPoints,
+            atrValue: adaptive.atrValue,
+            atrMultiplier: watcherSettings.nakedSlAtrMultiplier,
+            historicalMaePoints: adaptive.historicalMaePoints,
+            historicalSampleCount: adaptive.historicalSampleCount,
+            minPoints: watcherSettings.nakedSlMinPoints,
+            maxPoints: watcherSettings.nakedSlMaxPoints,
+          });
+
+          if (rescueEval.shouldAttachSl && rescueEval.rescueStopLoss) {
             this.executedMilestones.add(rescueKey);
             await SemiAutoApprovalService.executeOrQueue({
               user,
@@ -721,8 +754,8 @@ export class LiveExecutionWorker {
               direction: metric.direction,
               category: 'NAKED_SL_RESCUE',
               pipelineAction: 'MODIFY_STOP_LOSS',
-              summary: `Emergency SL Rescue on naked ${metric.symbol} -> SL ${rescueEval.rescueStopLoss}`,
-              reason: rescueEval.reason || 'Naked position emergency SL rescue',
+              summary: `Auto-SL (${rescueEval.sourceUsed || autoSlMode}) on ${metric.symbol} -> SL ${rescueEval.rescueStopLoss}`,
+              reason: rescueEval.reason || 'Automatic Stop-Loss attached on open trade',
               dedupKey: rescueKey,
               payload: { stopPrice: rescueEval.rescueStopLoss, direction: metric.direction },
               mode: confirmMode,

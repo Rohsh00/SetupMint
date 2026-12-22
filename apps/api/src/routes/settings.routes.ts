@@ -207,6 +207,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'equityKillSwitchEnabled',
         'dailyProfitTargetLockEnabled',
         'nakedSlAutoRescueEnabled',
+        'nakedSlRunIndependently',
         'weekendGapShieldEnabled',
         'stagnationAutoExitEnabled',
         'webhookAutoEntryEnabled',
@@ -253,6 +254,10 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'nakedSlGraceSeconds',
         'nakedSlRiskPercent',
         'nakedSlDefaultPoints',
+        'nakedSlAtrMultiplier',
+        'nakedSlMaePercentile',
+        'nakedSlMinPoints',
+        'nakedSlMaxPoints',
         'newsBlackoutMinutesBefore',
         'weekendFlattenMinutesBeforeClose',
         'stagnationMinutes',
@@ -291,6 +296,8 @@ export const settingsRoutes: FastifyPluginAsync = async (app: FastifyInstance) =
         'webhookDefaultAccountId',
         'appliedScenarioName',
         'appliedAt',
+        'nakedSlMode',
+        'nakedSlAtrTimeframe',
       ] as const;
 
       for (const k of stringKeys) {

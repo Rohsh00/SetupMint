@@ -2989,11 +2989,18 @@ export interface ILiveWatcherSettings {
   dailyProfitTargetAmount?: number; // per-account currency amount (e.g. 10000 INR or 500 USD)
   dailyProfitTargetR?: number; // e.g. 3.0R
   dailyProfitTargetAction?: 'LOCK_BE' | 'FLATTEN_AND_LOCK';
-  // Feature #3: Naked Position Auto-SL Rescue
+  // Feature #3: Auto Stop-Loss on Open (Instrument-Wise & Data-Adaptive)
   nakedSlAutoRescueEnabled?: boolean;
-  nakedSlGraceSeconds?: number; // e.g. 45s
-  nakedSlRiskPercent?: number; // e.g. 1.0% of account balance
-  nakedSlDefaultPoints?: number; // fallback stop distance in points
+  nakedSlRunIndependently?: boolean; // When true (default), attaches SL even if master Auto-Execute Live is OFF
+  nakedSlMode?: AutoSlMode; // 'HYBRID_ADAPTIVE' | 'ATR_VOLATILITY' | 'HISTORICAL_MAE' | 'RISK_PERCENT' | 'FIXED_POINTS'
+  nakedSlGraceSeconds?: number; // 0 = instant on open, or grace window in seconds (e.g. 45s)
+  nakedSlRiskPercent?: number; // Max risk % of account balance (also acts as ceiling in adaptive modes)
+  nakedSlDefaultPoints?: number; // Fixed points (FIXED_POINTS mode) or fallback stop distance in points
+  nakedSlAtrMultiplier?: number; // e.g. 1.5x ATR(14)
+  nakedSlAtrTimeframe?: '5m' | '15m'; // Live volatility candle timeframe
+  nakedSlMaePercentile?: number; // e.g. 80 = P80 adverse excursion of past winning trades
+  nakedSlMinPoints?: number; // Optional floor distance in points
+  nakedSlMaxPoints?: number; // Optional ceiling distance in points
   // Feature #5: Pre-News Blackout, Weekend Gap & Stagnation Policies
   newsBlackoutPolicy?: 'LOCK_BE_IF_GREEN' | 'PARTIAL_50_AND_BE' | 'AUTO_FLATTEN_BEFORE_NEWS';
   newsBlackoutMinutesBefore?: number; // e.g. 3
@@ -3198,9 +3205,14 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
   dailyProfitTargetR: 3.0,
   dailyProfitTargetAction: 'LOCK_BE',
   nakedSlAutoRescueEnabled: false,
-  nakedSlGraceSeconds: 45,
+  nakedSlRunIndependently: true,
+  nakedSlMode: 'HYBRID_ADAPTIVE',
+  nakedSlGraceSeconds: 0,
   nakedSlRiskPercent: 1.0,
   nakedSlDefaultPoints: 25,
+  nakedSlAtrMultiplier: 1.5,
+  nakedSlAtrTimeframe: '5m',
+  nakedSlMaePercentile: 80,
   newsBlackoutPolicy: 'LOCK_BE_IF_GREEN',
   newsBlackoutMinutesBefore: 3,
   weekendGapShieldEnabled: false,
@@ -3286,6 +3298,34 @@ export const DEFAULT_LIVE_WATCHER_SETTINGS: ILiveWatcherSettings = {
   enforceAdaptiveDayRiskGuardrails: true,
 };
 
+export type AutoSlMode =
+  | 'HYBRID_ADAPTIVE'
+  | 'ATR_VOLATILITY'
+  | 'HISTORICAL_MAE'
+  | 'RISK_PERCENT'
+  | 'FIXED_POINTS';
+
+export interface IAdaptiveSlPreview {
+  symbol: string;
+  normalizedSymbol: string;
+  mode: AutoSlMode;
+  recommendedDistancePoints: number;
+  sourceUsed: 'HYBRID' | 'ATR' | 'HISTORICAL_MAE' | 'RISK_PERCENT' | 'FIXED_POINTS';
+  atrValue?: number | null;
+  atrTimeframe?: '5m' | '15m';
+  atrMultiplier?: number;
+  atrDistancePoints?: number | null;
+  historicalMaePoints?: number | null;
+  historicalMedianSlPoints?: number | null;
+  historicalSampleCount: number;
+  maePercentile: number;
+  maxRiskCapPoints?: number | null;
+  wasRiskCapped?: boolean;
+  wasClamped?: boolean;
+  tickSize?: number;
+  reason: string;
+}
+
 // Feature #4: Per-Account Auto-Execution Profile Overrides
 export interface ISymbolAutoExecutionProfile {
   symbol: string; // Normalized uppercase symbol, e.g. 'XAUUSD', 'CRUDEOILMINI', 'NIFTY'
@@ -3317,6 +3357,17 @@ export interface ISymbolAutoExecutionProfile {
   stagnationAutoExitEnabled?: boolean;
   stagnationMinutes?: number;
   stagnationMaxMoveR?: number;
+  nakedSlAutoRescueEnabled?: boolean;
+  nakedSlRunIndependently?: boolean;
+  nakedSlMode?: AutoSlMode;
+  nakedSlGraceSeconds?: number;
+  nakedSlRiskPercent?: number;
+  nakedSlDefaultPoints?: number;
+  nakedSlAtrMultiplier?: number;
+  nakedSlAtrTimeframe?: '5m' | '15m';
+  nakedSlMaePercentile?: number;
+  nakedSlMinPoints?: number;
+  nakedSlMaxPoints?: number;
   appliedScenarioName?: string;
   appliedAt?: string;
 }
@@ -3357,9 +3408,16 @@ export interface IAccountAutoExecutionProfile {
   dailyProfitTargetR?: number;
   dailyProfitTargetAction?: 'LOCK_BE' | 'FLATTEN_AND_LOCK';
   nakedSlAutoRescueEnabled?: boolean;
+  nakedSlRunIndependently?: boolean;
+  nakedSlMode?: AutoSlMode;
   nakedSlGraceSeconds?: number;
   nakedSlRiskPercent?: number;
   nakedSlDefaultPoints?: number;
+  nakedSlAtrMultiplier?: number;
+  nakedSlAtrTimeframe?: '5m' | '15m';
+  nakedSlMaePercentile?: number;
+  nakedSlMinPoints?: number;
+  nakedSlMaxPoints?: number;
   newsBlackoutPolicy?: 'LOCK_BE_IF_GREEN' | 'PARTIAL_50_AND_BE' | 'AUTO_FLATTEN_BEFORE_NEWS';
   newsBlackoutMinutesBefore?: number;
   weekendGapShieldEnabled?: boolean;

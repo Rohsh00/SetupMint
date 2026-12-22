@@ -1857,6 +1857,33 @@ export const api = {
         method: 'DELETE',
       });
     },
+    getAdaptiveSlPreview: (params: {
+      symbol: string;
+      accountId?: string;
+      mode?: string;
+      atrMultiplier?: number;
+      atrTimeframe?: string;
+      maePercentile?: number;
+      riskPercent?: number;
+      defaultPoints?: number;
+      minPoints?: number;
+      maxPoints?: number;
+    }) => {
+      const q = new URLSearchParams();
+      q.set('symbol', params.symbol);
+      if (params.accountId && params.accountId !== 'ALL' && params.accountId !== 'GLOBAL') {
+        q.set('accountId', params.accountId);
+      }
+      if (params.mode) q.set('mode', params.mode);
+      if (params.atrMultiplier !== undefined) q.set('atrMultiplier', String(params.atrMultiplier));
+      if (params.atrTimeframe) q.set('atrTimeframe', params.atrTimeframe);
+      if (params.maePercentile !== undefined) q.set('maePercentile', String(params.maePercentile));
+      if (params.riskPercent !== undefined) q.set('riskPercent', String(params.riskPercent));
+      if (params.defaultPoints !== undefined) q.set('defaultPoints', String(params.defaultPoints));
+      if (params.minPoints !== undefined && params.minPoints > 0) q.set('minPoints', String(params.minPoints));
+      if (params.maxPoints !== undefined && params.maxPoints > 0) q.set('maxPoints', String(params.maxPoints));
+      return request<import('@tradevault/shared').IAdaptiveSlPreview>(`/auto-execution/adaptive-sl-preview?${q.toString()}`);
+    },
     listAuditLogs: (params: Record<string, any> = {}) => {
       const q = new URLSearchParams();
       Object.entries(params).forEach(([k, v]) => {

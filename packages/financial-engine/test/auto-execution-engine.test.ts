@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  computeAtrFromCandles,
+  computePercentileFromSamples,
   evaluateDynamicTrailingStop,
   evaluateEquityKillSwitch,
   evaluateNakedPositionRescueSL,
@@ -116,6 +118,93 @@ describe('Auto-Execution Financial Engine', () => {
     });
     expect(rescue.shouldAttachSl).toBe(true);
     expect(rescue.rescueStopLoss).toBe(2645);
+  });
+
+  it('3b. Data-Adaptive Auto-SL supports instant 0s grace, Hybrid ATR+MAE blending, Max Risk % capping, and Fixed Points', () => {
+    // Pure ATR calculation
+    const atr = computeAtrFromCandles(
+      [
+        { high: 105, low: 95, close: 102 },
+        { high: 108, low: 100, close: 106 },
+        { high: 112, low: 104, close: 110 },
+        { high: 115, low: 107, close: 112 },
+      ],
+      3
+    );
+    expect(atr).not.toBeNull();
+    expect(atr!).toBeGreaterThan(7);
+
+    // Pure percentile calculation
+    const p80 = computePercentileFromSamples([2, 4, 6, 8, 10], 80);
+    expect(p80).toBe(8.4);
+
+    // Hybrid Adaptive with instant 0s grace:
+    // atrDist = 4 * 1.5 = 6.0; histDist = 10 * 1.1 = 11.0
+    // blend = 0.55 * 6 + 0.45 * 11 = 3.3 + 4.95 = 8.25 pts
+    // maxRiskDist = (100000 * 1%) / (1 * 100) = 10 pts -> not capped
+    const hybrid = evaluateNakedPositionRescueSL({
+      direction: 'LONG',
+      entryPrice: 2650,
+      currentLtp: 2650,
+      quantity: 1,
+      contractMultiplier: 100,
+      accountBalance: 100000,
+      tickSize: 0.1,
+      ageSeconds: 0,
+      graceSeconds: 0,
+      mode: 'HYBRID_ADAPTIVE',
+      riskPercent: 1,
+      atrValue: 4,
+      atrMultiplier: 1.5,
+      historicalMaePoints: 10,
+      historicalSampleCount: 18,
+    });
+    expect(hybrid.shouldAttachSl).toBe(true);
+    expect(hybrid.sourceUsed).toBe('HYBRID');
+    expect(hybrid.wasRiskCapped).toBe(false);
+    expect(hybrid.computedDistancePoints).toBe(8.25);
+    expect(hybrid.rescueStopLoss).toBe(2641.7); // 2650 - 8.25 = 2641.75 -> floored to 0.1 tick for LONG
+
+    // Risk % Cap kicks in when adaptive distance (8.25) > maxRiskDist (5.0 on $50k balance)
+    const riskCapped = evaluateNakedPositionRescueSL({
+      direction: 'SHORT',
+      entryPrice: 2650,
+      currentLtp: 2650,
+      quantity: 1,
+      contractMultiplier: 100,
+      accountBalance: 50000, // 1% = $500 -> 5 pts max
+      tickSize: 0.1,
+      ageSeconds: 1,
+      graceSeconds: 0,
+      mode: 'HYBRID_ADAPTIVE',
+      riskPercent: 1,
+      atrValue: 4,
+      atrMultiplier: 1.5,
+      historicalMaePoints: 10,
+    });
+    expect(riskCapped.shouldAttachSl).toBe(true);
+    expect(riskCapped.wasRiskCapped).toBe(true);
+    expect(riskCapped.computedDistancePoints).toBe(5);
+    expect(riskCapped.rescueStopLoss).toBe(2655);
+
+    // Instrument-wise FIXED_POINTS ignores risk % and uses exact configured points
+    const fixed = evaluateNakedPositionRescueSL({
+      direction: 'LONG',
+      entryPrice: 24500,
+      currentLtp: 24500,
+      quantity: 75,
+      contractMultiplier: 1,
+      accountBalance: 200000,
+      tickSize: 0.05,
+      ageSeconds: 0,
+      graceSeconds: 0,
+      mode: 'FIXED_POINTS',
+      defaultPoints: 18,
+      riskPercent: 1,
+    });
+    expect(fixed.shouldAttachSl).toBe(true);
+    expect(fixed.sourceUsed).toBe('FIXED_POINTS');
+    expect(fixed.rescueStopLoss).toBe(24482);
   });
 
   it('4. Risk-Free Scale-In requires SL >= Entry and computes risk-free combined SL', () => {

@@ -85,9 +85,16 @@ function buildAccountProfilePayload(draft: ILiveWatcherSettings, enabled: boolea
     dailyProfitTargetR: Number(draft.dailyProfitTargetR ?? 3.0),
     dailyProfitTargetAction: draft.dailyProfitTargetAction || 'LOCK_BE',
     nakedSlAutoRescueEnabled: Boolean(draft.nakedSlAutoRescueEnabled),
-    nakedSlGraceSeconds: Number(draft.nakedSlGraceSeconds ?? 45),
+    nakedSlRunIndependently: draft.nakedSlRunIndependently !== false,
+    nakedSlMode: draft.nakedSlMode || 'HYBRID_ADAPTIVE',
+    nakedSlGraceSeconds: Number(draft.nakedSlGraceSeconds ?? 0),
     nakedSlRiskPercent: Number(draft.nakedSlRiskPercent ?? 1.0),
     nakedSlDefaultPoints: Number(draft.nakedSlDefaultPoints ?? 25),
+    nakedSlAtrMultiplier: Number(draft.nakedSlAtrMultiplier ?? 1.5),
+    nakedSlAtrTimeframe: draft.nakedSlAtrTimeframe || '5m',
+    nakedSlMaePercentile: Number(draft.nakedSlMaePercentile ?? 80),
+    nakedSlMinPoints: draft.nakedSlMinPoints ? Number(draft.nakedSlMinPoints) : undefined,
+    nakedSlMaxPoints: draft.nakedSlMaxPoints ? Number(draft.nakedSlMaxPoints) : undefined,
     newsBlackoutPolicy: draft.newsBlackoutPolicy || 'LOCK_BE_IF_GREEN',
     newsBlackoutMinutesBefore: Number(draft.newsBlackoutMinutesBefore ?? 3),
     weekendGapShieldEnabled: Boolean(draft.weekendGapShieldEnabled),
@@ -291,6 +298,17 @@ export function AutoExecutionCommandCenter() {
             stagnationAutoExitEnabled: Boolean(draft.stagnationAutoExitEnabled),
             stagnationMinutes: Number(draft.stagnationMinutes ?? 45),
             stagnationMaxMoveR: Number(draft.stagnationMaxMoveR ?? 0.3),
+            nakedSlAutoRescueEnabled: Boolean(draft.nakedSlAutoRescueEnabled),
+            nakedSlRunIndependently: draft.nakedSlRunIndependently !== false,
+            nakedSlMode: draft.nakedSlMode || 'HYBRID_ADAPTIVE',
+            nakedSlGraceSeconds: Number(draft.nakedSlGraceSeconds ?? 0),
+            nakedSlRiskPercent: Number(draft.nakedSlRiskPercent ?? 1.0),
+            nakedSlDefaultPoints: Number(draft.nakedSlDefaultPoints ?? 25),
+            nakedSlAtrMultiplier: Number(draft.nakedSlAtrMultiplier ?? 1.5),
+            nakedSlAtrTimeframe: draft.nakedSlAtrTimeframe || '5m',
+            nakedSlMaePercentile: Number(draft.nakedSlMaePercentile ?? 80),
+            nakedSlMinPoints: draft.nakedSlMinPoints ? Number(draft.nakedSlMinPoints) : undefined,
+            nakedSlMaxPoints: draft.nakedSlMaxPoints ? Number(draft.nakedSlMaxPoints) : undefined,
             appliedScenarioName: draft.appliedScenarioName,
             appliedAt: new Date().toISOString(),
           },
@@ -349,9 +367,16 @@ export function AutoExecutionCommandCenter() {
             dailyProfitTargetR: Number(draft.dailyProfitTargetR ?? 3.0),
             dailyProfitTargetAction: draft.dailyProfitTargetAction,
             nakedSlAutoRescueEnabled: Boolean(draft.nakedSlAutoRescueEnabled),
-            nakedSlGraceSeconds: Number(draft.nakedSlGraceSeconds ?? 45),
+            nakedSlRunIndependently: draft.nakedSlRunIndependently !== false,
+            nakedSlMode: draft.nakedSlMode || 'HYBRID_ADAPTIVE',
+            nakedSlGraceSeconds: Number(draft.nakedSlGraceSeconds ?? 0),
             nakedSlRiskPercent: Number(draft.nakedSlRiskPercent ?? 1.0),
             nakedSlDefaultPoints: Number(draft.nakedSlDefaultPoints ?? 25),
+            nakedSlAtrMultiplier: Number(draft.nakedSlAtrMultiplier ?? 1.5),
+            nakedSlAtrTimeframe: draft.nakedSlAtrTimeframe || '5m',
+            nakedSlMaePercentile: Number(draft.nakedSlMaePercentile ?? 80),
+            nakedSlMinPoints: draft.nakedSlMinPoints ? Number(draft.nakedSlMinPoints) : undefined,
+            nakedSlMaxPoints: draft.nakedSlMaxPoints ? Number(draft.nakedSlMaxPoints) : undefined,
             newsBlackoutPolicy: draft.newsBlackoutPolicy,
             newsBlackoutMinutesBefore: Number(draft.newsBlackoutMinutesBefore ?? 3),
             weekendGapShieldEnabled: Boolean(draft.weekendGapShieldEnabled),
@@ -783,6 +808,9 @@ export function AutoExecutionCommandCenter() {
           onPatch={handlePatch}
           disabled={fieldsDisabled}
           isAccountScope={isAccountScope}
+          accountId={isAccountScope ? scope : undefined}
+          symbolScope={isSymbolScope ? symbolScope : undefined}
+          tradedSymbols={tradedSymbols.map((s) => s.symbol)}
           currencySymbol={
             selectedAccount
               ? (selectedAccount.baseCurrency || selectedAccount.profile?.baseCurrency || 'INR').toUpperCase() === 'USD'

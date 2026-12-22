@@ -252,6 +252,22 @@ export function buildBlueprintChips(
   if (!p) return [{ label: 'No active rules', color: 'default' }];
   const chips: IBlueprintStepChip[] = [];
 
+  if (p.nakedSlAutoRescueEnabled) {
+    const slMode = p.nakedSlMode || 'HYBRID_ADAPTIVE';
+    const modeShort =
+      slMode === 'HYBRID_ADAPTIVE'
+        ? 'Hybrid Adaptive'
+        : slMode === 'ATR_VOLATILITY'
+        ? `ATR ${p.nakedSlAtrMultiplier ?? 1.5}x`
+        : slMode === 'HISTORICAL_MAE'
+        ? `Win-MAE P${p.nakedSlMaePercentile ?? 80}`
+        : slMode === 'FIXED_POINTS'
+        ? `${p.nakedSlDefaultPoints ?? 25} pts`
+        : `${p.nakedSlRiskPercent ?? 1}% Risk`;
+    const graceLabel = (p.nakedSlGraceSeconds ?? 0) === 0 ? 'Instant' : `${p.nakedSlGraceSeconds}s`;
+    chips.push({ label: `🛡️ Auto-SL: ${modeShort} (${graceLabel})`, color: 'warning' });
+  }
+
   if (p.autoBreakevenEnabled) {
     chips.push({ label: `🛡️ Auto-BE @ ${p.autoBreakevenTriggerR ?? 1}R`, color: 'info' });
   }

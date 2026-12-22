@@ -272,6 +272,13 @@ export function evaluateEquityKillSwitch(input: EquityKillSwitchInput): EquityKi
   return { triggered: false, totalDailyPnL };
 }
 
+export type AutoSlCalculationMode =
+  | 'HYBRID_ADAPTIVE'
+  | 'ATR_VOLATILITY'
+  | 'HISTORICAL_MAE'
+  | 'RISK_PERCENT'
+  | 'FIXED_POINTS';
+
 export interface NakedSlRescueInput {
   direction: 'LONG' | 'SHORT';
   entryPrice: number;
@@ -281,22 +288,109 @@ export interface NakedSlRescueInput {
   accountBalance?: number;
   tickSize?: number;
   ageSeconds: number;
-  graceSeconds?: number;
-  riskPercent?: number; // e.g. 1.0%
-  defaultPoints?: number; // fallback stop distance
+  graceSeconds?: number; // 0 = instant on open
+  mode?: AutoSlCalculationMode;
+  riskPercent?: number; // e.g. 1.0% (also acts as risk ceiling in adaptive modes)
+  defaultPoints?: number; // fixed points or fallback stop distance
+  atrValue?: number | null; // Live ATR(14) in price points
+  atrMultiplier?: number; // e.g. 1.5
+  historicalMaePoints?: number | null; // Percentile MAE of past winning trades in price points
+  historicalSampleCount?: number;
+  minPoints?: number;
+  maxPoints?: number;
 }
 
 export interface NakedSlRescueEvaluation {
   shouldAttachSl: boolean;
   rescueStopLoss?: number;
+  computedDistancePoints?: number;
+  sourceUsed?: 'HYBRID' | 'ATR' | 'HISTORICAL_MAE' | 'RISK_PERCENT' | 'FIXED_POINTS';
+  wasRiskCapped?: boolean;
+  wasClamped?: boolean;
   reason?: string;
 }
 
 /**
- * Computes an emergency broker Stop-Loss for open positions missing an active SL order.
+ * Pure 30-digit Decimal Wilder ATR calculation from OHLC candles.
+ * Requires at least 3 valid candles; returns null if insufficient data.
+ */
+export function computeAtrFromCandles(
+  candles: Array<{ high: number; low: number; close: number }>,
+  period = 14
+): number | null {
+  const valid = (candles || []).filter(
+    (c) =>
+      Number.isFinite(c.high) &&
+      Number.isFinite(c.low) &&
+      Number.isFinite(c.close) &&
+      c.high >= c.low &&
+      c.high > 0 &&
+      c.low > 0
+  );
+  if (valid.length < 3) return null;
+
+  const trs: Decimal[] = [];
+  for (let i = 0; i < valid.length; i++) {
+    const h = new Decimal(valid[i].high);
+    const l = new Decimal(valid[i].low);
+    if (i === 0) {
+      trs.push(h.minus(l));
+    } else {
+      const prevClose = new Decimal(valid[i - 1].close);
+      const tr = Decimal.max(
+        h.minus(l),
+        h.minus(prevClose).abs(),
+        l.minus(prevClose).abs()
+      );
+      trs.push(tr);
+    }
+  }
+
+  const p = Math.max(2, Math.min(period, trs.length));
+  let atr = trs
+    .slice(0, p)
+    .reduce((acc, v) => acc.plus(v), new Decimal(0))
+    .dividedBy(p);
+
+  for (let i = p; i < trs.length; i++) {
+    atr = atr.times(p - 1).plus(trs[i]).dividedBy(p);
+  }
+
+  const out = Number(atr.toFixed(6));
+  return Number.isFinite(out) && out > 0 ? out : null;
+}
+
+/**
+ * Pure percentile estimator (linear interpolation) for positive numeric samples (e.g. historical winning-trade MAE).
+ */
+export function computePercentileFromSamples(values: number[], percentile = 80): number | null {
+  const clean = (values || [])
+    .filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0)
+    .sort((a, b) => a - b);
+  if (clean.length === 0) return null;
+  if (clean.length === 1) return clean[0];
+
+  const p = Math.max(1, Math.min(99, percentile)) / 100;
+  const idx = p * (clean.length - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return clean[lo];
+
+  const frac = idx - lo;
+  const interp = new Decimal(clean[lo]).plus(
+    new Decimal(clean[hi]).minus(clean[lo]).times(frac)
+  );
+  return Number(interp.toFixed(6));
+}
+
+/**
+ * Computes an automatic broker Stop-Loss for open positions missing an active SL order.
+ * Supports Global, Account, and Instrument-Wise configs across 5 calculation modes:
+ * HYBRID_ADAPTIVE (Live ATR + Historical Win-MAE capped by Max Risk %), ATR_VOLATILITY,
+ * HISTORICAL_MAE, RISK_PERCENT, and FIXED_POINTS.
  */
 export function evaluateNakedPositionRescueSL(input: NakedSlRescueInput): NakedSlRescueEvaluation {
-  const grace = Math.max(10, input.graceSeconds ?? 45);
+  const grace = Math.max(0, input.graceSeconds ?? 45);
   if (input.ageSeconds < grace) {
     return { shouldAttachSl: false };
   }
@@ -306,14 +400,112 @@ export function evaluateNakedPositionRescueSL(input: NakedSlRescueInput): NakedS
 
   const tick = input.tickSize && input.tickSize > 0 ? input.tickSize : 0.05;
   const mult = input.contractMultiplier && input.contractMultiplier > 0 ? input.contractMultiplier : 1;
+  const mode: AutoSlCalculationMode = input.mode || 'RISK_PERCENT';
 
-  let stopDist = new Decimal(Math.max(tick * 5, input.defaultPoints ?? 25));
+  const fallbackPoints = new Decimal(Math.max(tick * 5, input.defaultPoints ?? 25));
 
+  // Optional Risk-% ceiling / distance from account balance
+  let maxRiskDist: Decimal | null = null;
   if (input.accountBalance && input.accountBalance > 0 && input.riskPercent && input.riskPercent > 0) {
     const maxRiskMoney = new Decimal(input.accountBalance).times(input.riskPercent).dividedBy(100);
     const derivedDist = maxRiskMoney.dividedBy(new Decimal(input.quantity).times(mult));
     if (derivedDist.gt(tick * 3)) {
-      stopDist = derivedDist;
+      maxRiskDist = derivedDist;
+    }
+  }
+
+  // Optional Live ATR distance
+  const atrMult = input.atrMultiplier && input.atrMultiplier > 0 ? input.atrMultiplier : 1.5;
+  const atrDist =
+    input.atrValue && Number.isFinite(input.atrValue) && input.atrValue > 0
+      ? new Decimal(input.atrValue).times(atrMult)
+      : null;
+
+  // Optional Historical Winning-Trade MAE distance (+10% breathing cushion so noise doesn't clip winners)
+  const histDist =
+    input.historicalMaePoints && Number.isFinite(input.historicalMaePoints) && input.historicalMaePoints > 0
+      ? new Decimal(input.historicalMaePoints).times(1.1)
+      : null;
+
+  let stopDist = fallbackPoints;
+  let sourceUsed: 'HYBRID' | 'ATR' | 'HISTORICAL_MAE' | 'RISK_PERCENT' | 'FIXED_POINTS' = 'FIXED_POINTS';
+  let wasRiskCapped = false;
+  let wasClamped = false;
+
+  if (mode === 'FIXED_POINTS') {
+    stopDist = fallbackPoints;
+    sourceUsed = 'FIXED_POINTS';
+  } else if (mode === 'RISK_PERCENT') {
+    if (maxRiskDist) {
+      stopDist = maxRiskDist;
+      sourceUsed = 'RISK_PERCENT';
+    } else {
+      stopDist = fallbackPoints;
+      sourceUsed = 'FIXED_POINTS';
+    }
+  } else if (mode === 'ATR_VOLATILITY') {
+    if (atrDist) {
+      stopDist = atrDist;
+      sourceUsed = 'ATR';
+    } else if (maxRiskDist) {
+      stopDist = maxRiskDist;
+      sourceUsed = 'RISK_PERCENT';
+    } else {
+      stopDist = fallbackPoints;
+      sourceUsed = 'FIXED_POINTS';
+    }
+  } else if (mode === 'HISTORICAL_MAE') {
+    if (histDist) {
+      stopDist = histDist;
+      sourceUsed = 'HISTORICAL_MAE';
+    } else if (maxRiskDist) {
+      stopDist = maxRiskDist;
+      sourceUsed = 'RISK_PERCENT';
+    } else {
+      stopDist = fallbackPoints;
+      sourceUsed = 'FIXED_POINTS';
+    }
+  } else {
+    // HYBRID_ADAPTIVE: blend live ATR volatility (55%) + historical win-MAE (45%)
+    if (atrDist && histDist) {
+      stopDist = atrDist.times(0.55).plus(histDist.times(0.45));
+      sourceUsed = 'HYBRID';
+    } else if (atrDist) {
+      stopDist = atrDist;
+      sourceUsed = 'ATR';
+    } else if (histDist) {
+      stopDist = histDist;
+      sourceUsed = 'HISTORICAL_MAE';
+    } else if (maxRiskDist) {
+      stopDist = maxRiskDist;
+      sourceUsed = 'RISK_PERCENT';
+    } else {
+      stopDist = fallbackPoints;
+      sourceUsed = 'FIXED_POINTS';
+    }
+  }
+
+  // In adaptive modes, enforce Max Risk % ceiling so volatility spikes never exceed risk budget
+  if (
+    (mode === 'HYBRID_ADAPTIVE' || mode === 'ATR_VOLATILITY' || mode === 'HISTORICAL_MAE') &&
+    maxRiskDist &&
+    stopDist.gt(maxRiskDist)
+  ) {
+    stopDist = maxRiskDist;
+    wasRiskCapped = true;
+  }
+
+  // Optional instrument-wise min/max points clamps
+  const minFloor = new Decimal(Math.max(tick * 5, input.minPoints && input.minPoints > 0 ? input.minPoints : 0));
+  if (stopDist.lt(minFloor)) {
+    stopDist = minFloor;
+    wasClamped = true;
+  }
+  if (input.maxPoints && input.maxPoints > 0) {
+    const maxCap = new Decimal(input.maxPoints);
+    if (stopDist.gt(maxCap)) {
+      stopDist = maxCap;
+      wasClamped = true;
     }
   }
 
@@ -330,10 +522,30 @@ export function evaluateNakedPositionRescueSL(input: NakedSlRescueInput): NakedS
   }
 
   const rescueStopLoss = roundToTick(rawSl, tick, input.direction);
+  const computedDistancePoints = Number(stopDist.toFixed(4));
+
+  const sourceLabel =
+    sourceUsed === 'HYBRID'
+      ? `Hybrid Adaptive (ATR + ${input.historicalSampleCount ?? 0}-win MAE)`
+      : sourceUsed === 'ATR'
+      ? `Live ATR (${atrMult}x)`
+      : sourceUsed === 'HISTORICAL_MAE'
+      ? `Historical Win-MAE (${input.historicalSampleCount ?? 0} wins)`
+      : sourceUsed === 'RISK_PERCENT'
+      ? `${input.riskPercent}% Account Risk`
+      : `Fixed ${computedDistancePoints} pts`;
+
+  const capNote = wasRiskCapped ? ` [capped at ${input.riskPercent}% max risk]` : '';
+  const timingNote = grace === 0 ? 'Instant Auto-SL on open' : `Naked position open ${Math.round(input.ageSeconds)}s (>${grace}s grace)`;
+
   return {
     shouldAttachSl: true,
     rescueStopLoss,
-    reason: `Naked position open for ${Math.round(input.ageSeconds)}s (>${grace}s grace) — emergency SL attached at ${rescueStopLoss}.`,
+    computedDistancePoints,
+    sourceUsed,
+    wasRiskCapped,
+    wasClamped,
+    reason: `${timingNote} — ${sourceLabel}${capNote} -> SL attached at ${rescueStopLoss} (${computedDistancePoints} pts).`,
   };
 }
 

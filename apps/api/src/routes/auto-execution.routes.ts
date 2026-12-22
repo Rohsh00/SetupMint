@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateObjectIdParam } from '../middleware/validate.js';
 import { Trade, TradingAccount, User } from '../db/models/index.js';
 import { AutoExecutionAuditService } from '../services/auto-execution-audit.service.js';
+import { AdaptiveSlService } from '../services/adaptive-sl.service.js';
 import { AutoExecutionIntelligenceService } from '../services/auto-execution-intelligence.service.js';
 import { OhlcVaultService } from '../services/market-data/ohlc-vault.service.js';
 import { MarketDataService } from '../services/market-data/market-data.service.js';
@@ -112,9 +113,16 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
           'dailyProfitTargetR',
           'dailyProfitTargetAction',
           'nakedSlAutoRescueEnabled',
+          'nakedSlRunIndependently',
+          'nakedSlMode',
           'nakedSlGraceSeconds',
           'nakedSlRiskPercent',
           'nakedSlDefaultPoints',
+          'nakedSlAtrMultiplier',
+          'nakedSlAtrTimeframe',
+          'nakedSlMaePercentile',
+          'nakedSlMinPoints',
+          'nakedSlMaxPoints',
           'newsBlackoutPolicy',
           'newsBlackoutMinutesBefore',
           'weekendGapShieldEnabled',
@@ -267,6 +275,17 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
         'stagnationAutoExitEnabled',
         'stagnationMinutes',
         'stagnationMaxMoveR',
+        'nakedSlAutoRescueEnabled',
+        'nakedSlRunIndependently',
+        'nakedSlMode',
+        'nakedSlGraceSeconds',
+        'nakedSlRiskPercent',
+        'nakedSlDefaultPoints',
+        'nakedSlAtrMultiplier',
+        'nakedSlAtrTimeframe',
+        'nakedSlMaePercentile',
+        'nakedSlMinPoints',
+        'nakedSlMaxPoints',
         'appliedScenarioName',
         'appliedAt',
       ];
@@ -379,6 +398,33 @@ export const autoExecutionRoutes: FastifyPluginAsync = async (app: FastifyInstan
         $set: { 'liveWatcherSettings.symbolProfiles': existingProfiles },
       });
       return reply.send({ success: true, data: { scope: 'GLOBAL', symbol: symKey, profiles: existingProfiles } });
+    });
+
+    // Live Preview of Instrument-Wise & Data-Adaptive Auto-SL calculation
+    authed.get('/adaptive-sl-preview', async (req: any, reply) => {
+      const symbol = String(req.query?.symbol || '').trim();
+      if (!symbol) {
+        return reply.status(400).send({
+          success: false,
+          error: { code: 'INVALID_SYMBOL', message: 'symbol query parameter is required.' },
+        });
+      }
+      const q = req.query || {};
+      const parseNum = (v: any) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
+      const preview = await AdaptiveSlService.getPreview({
+        userId: req.user!.id,
+        symbol,
+        accountId: q.accountId ? String(q.accountId) : undefined,
+        modeOverride: q.mode ? (String(q.mode) as any) : undefined,
+        atrMultiplierOverride: parseNum(q.atrMultiplier),
+        atrTimeframeOverride: q.atrTimeframe === '15m' ? '15m' : q.atrTimeframe === '5m' ? '5m' : undefined,
+        maePercentileOverride: parseNum(q.maePercentile),
+        riskPercentOverride: parseNum(q.riskPercent),
+        defaultPointsOverride: parseNum(q.defaultPoints),
+        minPointsOverride: parseNum(q.minPoints),
+        maxPointsOverride: parseNum(q.maxPoints),
+      });
+      return reply.send({ success: true, data: preview });
     });
 
     // Feature #8: Paginated Execution Audit Log

@@ -177,76 +177,104 @@ export class LiveExecutionWorker {
         }
       }
 
-      const liveAccountIds = await AccountScopeService.resolveAccountScope(user._id, {
-        mode: 'TYPE',
-        accountType: 'LIVE',
-      });
-
-      // Check Daily Loss threshold (Calculated strictly against Indian Standard Time calendar day for personal LIVE accounts)
-      const maxDailyLoss = user.riskSettings?.maxDailyLoss;
+      // Per-Account Daily Loss Sentinel (strictly isolated per TradingAccount & currency — zero USD/INR mixing!)
       const isDailyLossAlertActive = watcherSettings?.telegramAlertEvents?.dailyLossBreached !== false;
+      const allActiveAccounts = await TradingAccount.find({
+        userId: user._id,
+        status: 'ACTIVE',
+      }).lean();
+
+      const istOffsetMs = 5.5 * 60 * 60 * 1000;
+      const startOfIstDay = new Date(Date.UTC(istYear, istMonth, istDate, 0, 0, 0) - istOffsetMs);
+      const utcNow = new Date();
+      const startOfUtcDay = new Date(Date.UTC(utcNow.getUTCFullYear(), utcNow.getUTCMonth(), utcNow.getUTCDate(), 0, 0, 0));
+      const utcDateKey = startOfUtcDay.toISOString().slice(0, 10);
 
       if (
-        maxDailyLoss &&
-        maxDailyLoss > 0 &&
+        allActiveAccounts.length > 0 &&
         isDailyLossAlertActive &&
         watcherSettings?.telegramAlertsEnabled &&
         watcherSettings?.telegramBotToken &&
         watcherSettings?.telegramChatId
       ) {
-        const istOffsetMs = 5.5 * 60 * 60 * 1000;
-        const startOfIstDay = new Date(Date.UTC(istYear, istMonth, istDate, 0, 0, 0) - istOffsetMs);
+        for (const acc of allActiveAccounts as any[]) {
+          const accCurrency = String(acc.baseCurrency || acc.profile?.baseCurrency || 'INR').toUpperCase();
+          const isInrAcc = accCurrency === 'INR';
+          const isPropAcc = AccountScopeService.isPropAccount(acc);
 
+          // Resolve this account's own daily loss limit (never apply an INR global fallback to a USD account!)
+          let accDailyLimit = 0;
+          if (typeof acc.riskRules?.maxDailyLoss === 'number' && acc.riskRules.maxDailyLoss > 0) {
+            accDailyLimit = acc.riskRules.maxDailyLoss;
+          } else if (isPropAcc) {
+            accDailyLimit = AccountScopeService.getPropAccountDailyLossLimit(acc);
+          } else if (isInrAcc && user.riskSettings?.maxDailyLoss && user.riskSettings.maxDailyLoss > 0) {
+            accDailyLimit = user.riskSettings.maxDailyLoss;
+          }
+
+          if (!accDailyLimit || accDailyLimit <= 0) continue;
+
+          const dayStart = isInrAcc ? startOfIstDay : startOfUtcDay;
+          const dayKey = isInrAcc ? istDateKey : utcDateKey;
+
+          const accClosedToday = await Trade.find({
+            userId: user._id,
+            accountId: acc._id,
+            status: 'CLOSED',
+            exitTime: { $gte: dayStart },
+          }).lean();
+          const realizedDayPnL = accClosedToday.reduce((sum, t) => sum + (t.calculated?.netPnL || 0), 0);
+
+          let floatingDayPnL = 0;
+          try {
+            const liveSummary = await LiveWatcherService.getLiveWatcherSummary(user._id.toString(), [acc._id]);
+            floatingDayPnL = liveSummary.totalFloatingNetPnL;
+          } catch {}
+
+          const netLoss = -(realizedDayPnL + floatingDayPnL);
+          if (netLoss > 0) {
+            const lossPercent = (netLoss / accDailyLimit) * 100;
+            const accMeta = {
+              accountId: acc._id.toString(),
+              accountName: acc.name || acc.broker || 'Account',
+              currency: accCurrency,
+            };
+
+            if (lossPercent >= 100) {
+              const breachKey = `daily_breach:${user._id}:${acc._id}:${dayKey}`;
+              if (!this.executedMilestones.has(breachKey)) {
+                this.executedMilestones.add(breachKey);
+                TelegramAlertService.notifyDailyLoss(user, netLoss, accDailyLimit, lossPercent, accMeta).catch(() => {});
+              }
+            } else if (lossPercent >= 75) {
+              const warnKey = `daily_warn75:${user._id}:${acc._id}:${dayKey}`;
+              if (!this.executedMilestones.has(warnKey)) {
+                this.executedMilestones.add(warnKey);
+                TelegramAlertService.notifyDailyLoss(user, netLoss, accDailyLimit, lossPercent, accMeta).catch(() => {});
+              }
+            }
+          }
+        }
+      }
+
+      // Behavioral Anti-Tilt & Consecutive Loss Sentinel (per-account so currencies never mix)
+      if (
+        allActiveAccounts.length > 0 &&
+        watcherSettings?.telegramAlertsEnabled &&
+        watcherSettings?.telegramBotToken &&
+        watcherSettings?.telegramChatId
+      ) {
+        const liveAccountIds = await AccountScopeService.resolveAccountScope(user._id, {
+          mode: 'TYPE',
+          accountType: 'LIVE',
+        });
         const todayClosed = await Trade.find({
           userId: user._id,
           accountId: { $in: liveAccountIds },
           status: 'CLOSED',
           exitTime: { $gte: startOfIstDay },
         }).lean();
-        const realizedDayLoss = todayClosed.reduce((sum, t) => sum + (t.calculated?.netPnL || 0), 0);
 
-        let floatingDayLoss = 0;
-        try {
-          const liveSummary = await LiveWatcherService.getLiveWatcherSummary(user._id.toString(), liveAccountIds);
-          floatingDayLoss = liveSummary.totalFloatingNetPnL;
-        } catch {}
-
-        const netLoss = -(realizedDayLoss + floatingDayLoss);
-        if (netLoss > 0) {
-          const lossPercent = (netLoss / maxDailyLoss) * 100;
-          if (lossPercent >= 100) {
-            const breachKey = `daily_breach:${user._id}:${istDateKey}`;
-            if (!this.executedMilestones.has(breachKey)) {
-              this.executedMilestones.add(breachKey);
-
-              // Persistent database guard: atomically claim notification slot for this IST date
-              const updateResult = await User.updateOne(
-                { _id: user._id, 'liveWatcherSettings.lastDailyLossAlertDate': { $ne: istDateKey } },
-                { $set: { 'liveWatcherSettings.lastDailyLossAlertDate': istDateKey } }
-              );
-
-              if (updateResult.modifiedCount > 0) {
-                TelegramAlertService.notifyDailyLoss(user, netLoss, maxDailyLoss, lossPercent).catch(() => {});
-              }
-            }
-          } else if (lossPercent >= 75) {
-            const warnKey = `daily_warn75:${user._id}:${istDateKey}`;
-            if (!this.executedMilestones.has(warnKey)) {
-              this.executedMilestones.add(warnKey);
-
-              const updateResult = await User.updateOne(
-                { _id: user._id, 'liveWatcherSettings.lastDailyLossWarnDate': { $ne: istDateKey } },
-                { $set: { 'liveWatcherSettings.lastDailyLossWarnDate': istDateKey } }
-              );
-
-              if (updateResult.modifiedCount > 0) {
-                TelegramAlertService.notifyDailyLoss(user, netLoss, maxDailyLoss, lossPercent).catch(() => {});
-              }
-            }
-          }
-        }
-
-        // Behavioral Anti-Tilt & Consecutive Loss Sentinel
         const sortedTodayClosed = [...todayClosed].sort(
           (a, b) => new Date(b.exitTime || b.createdAt).getTime() - new Date(a.exitTime || a.createdAt).getTime()
         );

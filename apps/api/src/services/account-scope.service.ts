@@ -160,15 +160,43 @@ export class AccountScopeService {
     const currency = (accounts[0]?.baseCurrency || 'USD').toUpperCase();
     const currencySymbol = currency === 'INR' ? '₹' : currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$';
 
+    // Account-driven daily loss limit: respect per-account riskRules.maxDailyLoss first
+    // so USD accounts (e.g. Elefin $) and INR accounts (e.g. FYERS ₹) never share one mixed number.
+    let resolvedMaxDailyLoss: number;
+    if (accounts.length === 1) {
+      const singleAcc = accounts[0];
+      if (typeof singleAcc.riskRules?.maxDailyLoss === 'number' && singleAcc.riskRules.maxDailyLoss > 0) {
+        resolvedMaxDailyLoss = singleAcc.riskRules.maxDailyLoss;
+      } else if (this.isPropAccount(singleAcc)) {
+        resolvedMaxDailyLoss = this.getPropAccountDailyLossLimit(singleAcc);
+      } else {
+        resolvedMaxDailyLoss = userRiskSettings?.maxDailyLoss ?? (currency === 'USD' ? 100 : 5000);
+      }
+    } else if (accounts.length > 1) {
+      const sameCurrency = accounts.every((a) => (a.baseCurrency || 'INR').toUpperCase() === currency);
+      const customLimits = accounts
+        .map((a) => (typeof a.riskRules?.maxDailyLoss === 'number' && a.riskRules.maxDailyLoss > 0 ? a.riskRules.maxDailyLoss : 0))
+        .filter((v) => v > 0);
+      if (sameCurrency && customLimits.length > 0) {
+        resolvedMaxDailyLoss = Number(customLimits.reduce((s, v) => s + v, 0).toFixed(2));
+      } else {
+        resolvedMaxDailyLoss = userRiskSettings?.maxDailyLoss ?? (currency === 'USD' ? 100 : 5000);
+      }
+    } else {
+      resolvedMaxDailyLoss = userRiskSettings?.maxDailyLoss ?? 5000;
+    }
+
+    const singleAccountRules = accounts.length === 1 ? accounts[0]?.riskRules : undefined;
+
     return {
       isPropScope: false,
       currency,
       currencySymbol,
       riskSettings: {
-        maxRiskPerTradePercent: userRiskSettings?.maxRiskPerTradePercent ?? 2,
-        maxDailyLoss: userRiskSettings?.maxDailyLoss ?? 5000,
+        maxRiskPerTradePercent: singleAccountRules?.maxRiskPerTradePercent ?? userRiskSettings?.maxRiskPerTradePercent ?? 2,
+        maxDailyLoss: resolvedMaxDailyLoss,
         maxDailyTrades: userRiskSettings?.maxDailyTrades ?? 5,
-        maxOpenTrades: userRiskSettings?.maxOpenTrades ?? 3,
+        maxOpenTrades: singleAccountRules?.maxOpenTrades ?? userRiskSettings?.maxOpenTrades ?? 3,
         revengeTradingMinutes: userRiskSettings?.revengeTradingMinutes ?? 15,
       },
     };

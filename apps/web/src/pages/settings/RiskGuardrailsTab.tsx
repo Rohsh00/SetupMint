@@ -44,7 +44,12 @@ import {
   PreTradeChecklistEnforcementMode,
   PreTradeChecklistRuleCategory,
 } from '@tradevault/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { HelpHint } from '../../components/help/index.js';
+import { useAccountScope } from '../../context/AccountScopeContext.js';
+import { api } from '../../lib/api.js';
+import { toast } from '../../context/ToastContext.js';
+import { getCurrencySymbol } from '../../lib/utils.js';
 
 export interface RiskGuardrailsTabProps {
   currSym: string;
@@ -103,6 +108,71 @@ export function RiskGuardrailsTab({
 }: RiskGuardrailsTabProps) {
   const muiTheme = useMuiTheme();
   const isDark = muiTheme.palette.mode === 'dark';
+  const queryClient = useQueryClient();
+  const { accounts } = useAccountScope();
+  const [accountLimitsDraft, setAccountLimitsDraft] = useState<
+    Record<string, { maxDailyLoss: string; maxOpenTrades: string; maxRiskPerTradePercent: string }>
+  >({});
+  const [savingAccountId, setSavingAccountId] = useState<string | null>(null);
+
+  const getAccountDraft = (acc: any) => {
+    const existing = accountLimitsDraft[acc.id];
+    if (existing) return existing;
+    return {
+      maxDailyLoss:
+        acc.riskRules?.maxDailyLoss !== undefined && acc.riskRules?.maxDailyLoss !== null
+          ? String(acc.riskRules.maxDailyLoss)
+          : '',
+      maxOpenTrades:
+        acc.riskRules?.maxOpenTrades !== undefined && acc.riskRules?.maxOpenTrades !== null
+          ? String(acc.riskRules.maxOpenTrades)
+          : '',
+      maxRiskPerTradePercent:
+        acc.riskRules?.maxRiskPerTradePercent !== undefined && acc.riskRules?.maxRiskPerTradePercent !== null
+          ? String(acc.riskRules.maxRiskPerTradePercent)
+          : '',
+    };
+  };
+
+  const updateAccountDraft = (
+    acc: any,
+    field: 'maxDailyLoss' | 'maxOpenTrades' | 'maxRiskPerTradePercent',
+    val: string
+  ) => {
+    const base = getAccountDraft(acc);
+    setAccountLimitsDraft((prev) => ({
+      ...prev,
+      [acc.id]: { ...base, [field]: val },
+    }));
+  };
+
+  const handleSaveAccountRiskRules = async (acc: any) => {
+    const draft = getAccountDraft(acc);
+    setSavingAccountId(acc.id);
+    try {
+      const parsedDailyLoss = draft.maxDailyLoss.trim() === '' ? undefined : Number(draft.maxDailyLoss);
+      const parsedOpenTrades = draft.maxOpenTrades.trim() === '' ? undefined : Number(draft.maxOpenTrades);
+      const parsedRiskPct =
+        draft.maxRiskPerTradePercent.trim() === '' ? undefined : Number(draft.maxRiskPerTradePercent);
+      await api.accounts.update(acc.id, {
+        riskRules: {
+          ...(acc.riskRules || {}),
+          maxDailyLoss: parsedDailyLoss,
+          maxOpenTrades: parsedOpenTrades,
+          maxRiskPerTradePercent: parsedRiskPct,
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      const sym = getCurrencySymbol(acc.baseCurrency || acc.profile?.baseCurrency || 'INR');
+      toast.success(
+        `Saved ${acc.name} risk limits${parsedDailyLoss ? ` (Daily Loss: ${sym}${parsedDailyLoss})` : ''}!`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to save risk limits for ${acc.name}.`);
+    } finally {
+      setSavingAccountId(null);
+    }
+  };
 
   const [newRuleLabel, setNewRuleLabel] = useState('');
   const [newRuleCategory, setNewRuleCategory] = useState<PreTradeChecklistRuleCategory>('STRUCTURE');
@@ -208,7 +278,123 @@ export function RiskGuardrailsTab({
         </Alert>
       )}
 
-      {/* Card 1: Capital & Daily Exposure Guardrails */}
+      {/* Card 0: Per-Account Daily Loss & Risk Limits ($ vs ₹) */}
+      {accounts && accounts.length > 0 && (
+        <Card variant="outlined" sx={{ p: 1, borderColor: alpha(muiTheme.palette.primary.main, 0.35) }}>
+          <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <ShieldRounded sx={{ color: 'primary.main' }} />
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
+                  Per-Account Daily Loss &amp; Risk Limits ($ vs ₹)
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Configure separate daily loss limits in each account&apos;s native currency (e.g., USD $ for Elefin / The5ers, INR ₹ for FYERS). Telegram alerts, Live Watcher, and Pre-Trade checks enforce each account independently.
+                </Typography>
+              </Box>
+            </Box>
+
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {accounts
+                .filter((a: any) => a.status !== 'ARCHIVED')
+                .map((acc: any) => {
+                  const accCurr = String(acc.baseCurrency || acc.profile?.baseCurrency || 'INR').toUpperCase();
+                  const accSym = getCurrencySymbol(accCurr);
+                  const draft = getAccountDraft(acc);
+                  const isUsd = accCurr === 'USD';
+                  return (
+                    <Box
+                      key={acc.id}
+                      sx={{
+                        p: 1.75,
+                        borderRadius: 2,
+                        border: `1px solid ${muiTheme.palette.divider}`,
+                        bgcolor: isDark ? alpha('#ffffff', 0.02) : alpha('#0f172a', 0.015),
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 1.5,
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
+                            {acc.name}
+                          </Typography>
+                          <Chip
+                            size="small"
+                            label={`${accCurr} (${accSym})`}
+                            sx={{
+                              height: 20,
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                              bgcolor: alpha(isUsd ? '#10B981' : '#F59E0B', 0.14),
+                              color: isUsd ? '#10B981' : '#D97706',
+                            }}
+                          />
+                          {acc.broker && (
+                            <Typography variant="caption" color="text.secondary">
+                              {acc.broker}
+                            </Typography>
+                          )}
+                        </Box>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          disabled={savingAccountId === acc.id}
+                          onClick={() => handleSaveAccountRiskRules(acc)}
+                          sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+                        >
+                          {savingAccountId === acc.id ? 'Saving...' : `Save ${acc.name}`}
+                        </Button>
+                      </Box>
+
+                      <Grid container spacing={1.5}>
+                        <Grid size={{ xs: 12, sm: 4 }}>
+                          <TextField
+                            label={`Max Daily Loss (${accSym} ${accCurr})`}
+                            type="number"
+                            size="small"
+                            fullWidth
+                            placeholder={isUsd ? 'e.g. 50' : 'e.g. 3000'}
+                            value={draft.maxDailyLoss}
+                            onChange={(e) => updateAccountDraft(acc, 'maxDailyLoss', e.target.value)}
+                            slotProps={{ htmlInput: { min: '0', step: isUsd ? '1' : '100' } }}
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12, sm: 4 }}>
+                          <TextField
+                            label="Max Open Positions"
+                            type="number"
+                            size="small"
+                            fullWidth
+                            placeholder="e.g. 3"
+                            value={draft.maxOpenTrades}
+                            onChange={(e) => updateAccountDraft(acc, 'maxOpenTrades', e.target.value)}
+                            slotProps={{ htmlInput: { min: '1', step: '1' } }}
+                          />
+                        </Grid>
+                        <Grid size={{ xs: 12, sm: 4 }}>
+                          <TextField
+                            label="Max Risk / Trade (%)"
+                            type="number"
+                            size="small"
+                            fullWidth
+                            placeholder="e.g. 1.5"
+                            value={draft.maxRiskPerTradePercent}
+                            onChange={(e) => updateAccountDraft(acc, 'maxRiskPerTradePercent', e.target.value)}
+                            slotProps={{ htmlInput: { min: '0.1', step: '0.1' } }}
+                          />
+                        </Grid>
+                      </Grid>
+                    </Box>
+                  );
+                })}
+            </Box>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Card 1: Global Default Fallback Limits */}
       <Card variant="outlined" sx={{ p: 1 }}>
         <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -216,12 +402,12 @@ export function RiskGuardrailsTab({
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                  Capital & Daily Exposure Limits
+                  Global Default Fallback Limits
                 </Typography>
                 <HelpHint hintKey="settings.riskGuardrails" />
               </Box>
               <Typography variant="body2" color="text.secondary">
-                Parameters used by the financial engine for mistake detection, revenge trade warnings, and daily loss alerts.
+                Fallback parameters used only when an account does not have a custom per-account limit configured above.
               </Typography>
             </Box>
           </Box>

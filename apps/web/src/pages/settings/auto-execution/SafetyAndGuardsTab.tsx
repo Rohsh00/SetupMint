@@ -23,9 +23,10 @@ interface SafetyAndGuardsTabProps {
   onPatch: (patch: Partial<ILiveWatcherSettings>) => void;
   disabled?: boolean;
   isAccountScope?: boolean;
+  currencySymbol?: string;
 }
 
-export function SafetyAndGuardsTab({ draft, onPatch, disabled, isAccountScope }: SafetyAndGuardsTabProps) {
+export function SafetyAndGuardsTab({ draft, onPatch, disabled, isAccountScope, currencySymbol }: SafetyAndGuardsTabProps) {
   return (
     <Grid container spacing={2} sx={{ opacity: disabled ? 0.55 : 1, pointerEvents: disabled ? 'none' : 'auto' }}>
       {/* 1. Drawdown Kill-Switch & Green-Day Profit Lock */}
@@ -86,7 +87,7 @@ export function SafetyAndGuardsTab({ draft, onPatch, disabled, isAccountScope }:
             <Grid container spacing={1}>
               <Grid size={{ xs: 6 }}>
                 <TextField
-                  label="Target Amount"
+                  label={`Target Amount${currencySymbol ? ` (${currencySymbol})` : ''}`}
                   size="small"
                   fullWidth
                   type="number"

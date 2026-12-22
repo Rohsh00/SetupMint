@@ -2449,46 +2449,60 @@ export function LiveOpenTradeWatcher({
             </Box>
           )}
 
-          {/* Daily Floating Loss Circuit Breaker Warning */}
-          {summary && summary.totalFloatingNetPnL !== undefined && summary.totalFloatingNetPnL <= -maxDailyLoss && (
-            <Box
-              sx={{
-                p: 1.5,
-                mx: 2,
-                mt: 2,
-                borderRadius: 2,
-                bgcolor: alpha('#EF4444', 0.12),
-                border: '2px solid #EF4444',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 1.5,
-              }}
-            >
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                <DangerousRoundedIcon sx={{ color: '#EF4444', fontSize: 28 }} />
-                <Box>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 800, color: '#EF4444' }}>
-                    🚨 DAILY FLOATING LOSS CIRCUIT BREAKER BREACHED!
-                  </Typography>
-                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                    Floating drawdown ({formatCurrency(summary.totalFloatingNetPnL)}) exceeds your max risk limit ({formatCurrency(maxDailyLoss)}). Consider flattening positions.
-                  </Typography>
-                </Box>
-              </Box>
-              <Button
-                variant="contained"
-                color="error"
-                size="small"
-                startIcon={<DangerousRoundedIcon />}
-                onClick={() => setKillSwitchOpen(true)}
-                sx={{ fontWeight: 800, px: 2, bgcolor: '#DC2626' }}
+          {/* Daily Floating Loss Circuit Breaker Warning (per-account currency & limit) */}
+          {(() => {
+            const watcherCurrency = String(
+              selectedAccount?.baseCurrency ||
+                (selectedAccount as any)?.profile?.baseCurrency ||
+                summary?.positions?.[0]?.currency ||
+                'INR'
+            ).toUpperCase();
+            const accDailyLimit =
+              Number((selectedAccount as any)?.riskRules?.maxDailyLoss || 0) ||
+              (watcherCurrency === 'INR' ? maxDailyLoss : 0);
+            if (!summary || summary.totalFloatingNetPnL === undefined || accDailyLimit <= 0 || summary.totalFloatingNetPnL > -accDailyLimit) {
+              return null;
+            }
+            return (
+              <Box
+                sx={{
+                  p: 1.5,
+                  mx: 2,
+                  mt: 2,
+                  borderRadius: 2,
+                  bgcolor: alpha('#EF4444', 0.12),
+                  border: '2px solid #EF4444',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 1.5,
+                }}
               >
-                FLATTEN ALL NOW
-              </Button>
-            </Box>
-          )}
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                  <DangerousRoundedIcon sx={{ color: '#EF4444', fontSize: 28 }} />
+                  <Box>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 800, color: '#EF4444' }}>
+                      🚨 DAILY FLOATING LOSS CIRCUIT BREAKER BREACHED!
+                    </Typography>
+                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                      Floating drawdown ({formatCurrency(summary.totalFloatingNetPnL, watcherCurrency)}) exceeds your {selectedAccount?.name || 'account'} max risk limit ({formatCurrency(accDailyLimit, watcherCurrency)}). Consider flattening positions.
+                    </Typography>
+                  </Box>
+                </Box>
+                <Button
+                  variant="contained"
+                  color="error"
+                  size="small"
+                  startIcon={<DangerousRoundedIcon />}
+                  onClick={() => setKillSwitchOpen(true)}
+                  sx={{ fontWeight: 800, px: 2, bgcolor: '#DC2626' }}
+                >
+                  FLATTEN ALL NOW
+                </Button>
+              </Box>
+            );
+          })()}
           <Box
             sx={{
               p: { xs: 2, sm: 2.5 },

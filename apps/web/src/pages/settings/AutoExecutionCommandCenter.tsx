@@ -783,6 +783,13 @@ export function AutoExecutionCommandCenter() {
           onPatch={handlePatch}
           disabled={fieldsDisabled}
           isAccountScope={isAccountScope}
+          currencySymbol={
+            selectedAccount
+              ? (selectedAccount.baseCurrency || selectedAccount.profile?.baseCurrency || 'INR').toUpperCase() === 'USD'
+                ? '$'
+                : '₹'
+              : undefined
+          }
         />
       )}
       {subTab === 2 && (

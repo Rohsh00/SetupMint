@@ -50,23 +50,27 @@ export function LivePortfolioRiskBanner({
 
   const underlyingKeys = Object.keys(underlyingExposure);
 
-  // Discipline & Guardrails calculations (use firm rule daily limit if in Prop Mode)
-  const maxDailyLoss = (isPropMode && propRuleDailyLossLimit && propRuleDailyLossLimit > 0)
-    ? propRuleDailyLossLimit
-    : (riskSettings?.maxDailyLoss ?? 5000);
-  const maxOpenTrades = riskSettings?.maxOpenTrades ?? 3;
+  const { activeAccount, currency: scopeCurrency } = useAccountScope();
+  const positionCurrency = summary?.positions?.[0]?.currency;
+  const activeCurrency = positionCurrency || activeAccount?.profile?.baseCurrency || activeAccount?.baseCurrency || scopeCurrency || (isPropMode ? 'USD' : 'INR');
+  const currSym = getCurrencySymbol(activeCurrency);
+  const numLocale = activeCurrency === 'INR' ? 'en-IN' : 'en-US';
+
+  // Discipline & Guardrails calculations (prefer per-account daily loss limit -> prop rule -> global fallback)
+  const accountDailyLimit = Number((activeAccount as any)?.riskRules?.maxDailyLoss || 0);
+  const maxDailyLoss =
+    accountDailyLimit > 0
+      ? accountDailyLimit
+      : isPropMode && propRuleDailyLossLimit && propRuleDailyLossLimit > 0
+      ? propRuleDailyLossLimit
+      : riskSettings?.maxDailyLoss ?? (activeCurrency === 'USD' ? 100 : 5000);
+  const maxOpenTrades = (activeAccount as any)?.riskRules?.maxOpenTrades ?? riskSettings?.maxOpenTrades ?? 3;
   const maxDailyTrades = riskSettings?.maxDailyTrades ?? 6;
-  const maxRiskPerTrade = riskSettings?.maxRiskPerTradePercent ?? 2.0;
+  const maxRiskPerTrade = (activeAccount as any)?.riskRules?.maxRiskPerTradePercent ?? riskSettings?.maxRiskPerTradePercent ?? 2.0;
 
   const openTradesCount = summary?.openTradesCount ?? 0;
   const netFloating = summary?.totalFloatingNetPnL ?? 0;
   const totalRiskCapital = summary?.totalRiskCapital ?? 0;
-
-  const { activeAccount, currency: scopeCurrency } = useAccountScope();
-  const positionCurrency = summary?.positions?.[0]?.currency;
-  const activeCurrency = positionCurrency || activeAccount?.profile?.baseCurrency || scopeCurrency || (isPropMode ? 'USD' : 'INR');
-  const currSym = getCurrencySymbol(activeCurrency);
-  const numLocale = activeCurrency === 'INR' ? 'en-IN' : 'en-US';
 
   const currentLoss = netFloating < 0 ? Math.abs(netFloating) : 0;
   const dayLossPercent = Math.min(100, maxDailyLoss > 0 ? (currentLoss / maxDailyLoss) * 100 : 0);

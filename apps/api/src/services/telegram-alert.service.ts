@@ -6306,7 +6306,7 @@ export class TelegramAlertService {
         if (account) {
           accountName = account.name || account.broker || 'MT5';
           equity = Number(account.balance || account.currentEquity || 10000);
-          maxDailyLoss = Number(account.profile?.maxDailyLoss || 500);
+          maxDailyLoss = Number(account.riskRules?.maxDailyLoss || account.profile?.maxDailyLoss || 500);
           isPropFirm = Boolean(
             account.accountType === 'PROP_FIRM' ||
             account.profile?.accountType === 'PROP_FIRM' ||
@@ -6586,7 +6586,8 @@ export class TelegramAlertService {
     user: any,
     currentLoss: number,
     dailyLimit: number,
-    percent: number
+    percent: number,
+    accountMeta?: { accountId?: string; accountName?: string; currency?: string }
   ): Promise<void> {
     const settings = user.liveWatcherSettings;
     if (!settings?.telegramAlertsEnabled || !settings.telegramBotToken || !settings.telegramChatId) return;
@@ -6599,10 +6600,15 @@ export class TelegramAlertService {
     const chatId = settings.telegramChatId;
     const now = new Date();
 
-    // Check state machine for DAILY_LOSS
+    const alertTradeKey =
+      accountMeta?.accountId && mongoose.Types.ObjectId.isValid(accountMeta.accountId)
+        ? new mongoose.Types.ObjectId(accountMeta.accountId)
+        : null;
+
+    // Check state machine for DAILY_LOSS (scoped per account so Elefin USD & FYERS INR track independently)
     const alertState = await AlertState.findOne({
       userId: user._id,
-      tradeId: null,
+      tradeId: alertTradeKey,
       type: 'DAILY_LOSS',
     });
 
@@ -6632,23 +6638,30 @@ export class TelegramAlertService {
 
     if (decision.action === 'SKIP') return;
 
-    const sym = user?.baseCurrency === 'USD' || user?.profile?.currency === 'USD' ? '$' : '₹';
+    const resolvedCurr = String(
+      accountMeta?.currency || (user?.baseCurrency === 'USD' || user?.profile?.currency === 'USD' ? 'USD' : 'INR')
+    ).toUpperCase();
+    const sym = resolvedCurr === 'USD' ? '$' : resolvedCurr === 'EUR' ? '€' : resolvedCurr === 'GBP' ? '£' : '₹';
+    const accLabel = accountMeta?.accountName ? `${accountMeta.accountName} (${resolvedCurr})` : resolvedCurr;
 
     await this.sendAlert({
       botToken: settings.telegramBotToken,
       chatId: settings.telegramChatId,
-      title: isBreach ? '🚨 CRITICAL: Daily Loss Limit Breached!' : '⚠️ WARNING: Daily Loss Threshold Reached',
+      title: isBreach
+        ? `🚨 CRITICAL: ${accLabel} Daily Loss Limit Breached!`
+        : `⚠️ WARNING: ${accLabel} Daily Loss Threshold Reached`,
       body: isBreach
-        ? `Daily loss limit of ${sym}${dailyLimit.toLocaleString('en-US')} has been 100% BREACHED. Stop trading immediately!`
-        : `Cumulative day loss reached ${percent.toFixed(0)}% of your allowed daily risk limit. Exercise extreme caution.`,
+        ? `${accLabel} daily loss limit of ${sym}${dailyLimit.toLocaleString(resolvedCurr === 'INR' ? 'en-IN' : 'en-US')} has been 100% BREACHED. Stop trading immediately!`
+        : `${accLabel} cumulative day loss reached ${percent.toFixed(0)}% of your allowed daily risk limit. Exercise extreme caution.`,
       severity: isBreach ? 'CRITICAL' : 'WARNING',
       metrics: {
+        Account: accLabel,
         CurrentLoss: `-${sym}${currentLoss.toFixed(2)}`,
         DailyLimit: `${sym}${dailyLimit.toFixed(2)}`,
         UsedPercent: `${percent.toFixed(1)}%`,
       },
       progressBar: {
-        label: 'Daily Risk Exhausted',
+        label: `${accLabel} Daily Risk Exhausted`,
         percent,
       },
       buttons: [
@@ -6658,7 +6671,7 @@ export class TelegramAlertService {
     });
 
     await AlertState.findOneAndUpdate(
-      { userId: user._id, tradeId: null, type: 'DAILY_LOSS' },
+      { userId: user._id, tradeId: alertTradeKey, type: 'DAILY_LOSS' },
       {
         $set: {
           state: 'ACTIVE',

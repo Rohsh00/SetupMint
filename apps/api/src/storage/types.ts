@@ -14,7 +14,7 @@ export interface IStorageProvider {
 // and probe healthcheck objects (healthcheck/<uuid>.png).
 const UUID_FILE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp|svg|oga|ogg|opus|webm|mp3|wav|m4a|aac)$/i;
 const DEMO_CHART_REGEX = /^demo_chart_[a-f0-9]{24}_[a-z0-9_-]+_\d+\.svg$/i;
-const VOICE_NOTE_REGEX = /^(voice|eod_brief)_[a-f0-9]{24}_\d+_[a-f0-9]+\.(oga|ogg|opus|webm|mp3|wav|m4a|aac)$/i;
+const VOICE_NOTE_REGEX = /^(voice|eod_brief|tts_voice|text_reflection)_[a-f0-9]{24}_\d+_[a-f0-9]+\.(oga|ogg|opus|webm|mp3|wav|m4a|aac|txt)$/i;
 const PROBE_REGEX = /^healthcheck\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i;
 
 export function assertValidKey(key: string): void {

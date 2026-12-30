@@ -607,6 +607,108 @@ export class AutoExecutionAuditService {
     return { bestSnapshotByTrade, totalActiveBars };
   }
 
+  private static readonly SIM_TRADE_SELECT =
+    'symbol direction assetClass marketSegment exchange tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated';
+
+  private static readonly SIM_ACCOUNT_SELECT = 'baseCurrency broker profile';
+
+  /**
+   * Maps raw Mongoose Trade + TradingAccount + OHLC snapshots into SimulationHistoricalTrade[]
+   * with full gross/net P&L, recorded totalCosts, quantity, multiplier, and account fee-model
+   * metadata so every simulated scenario & partial exit reflects exact all-in Net P&L.
+   */
+  private static hydrateHistoricalTrades(
+    trades: any[],
+    accounts: any[],
+    bestSnapshotByTrade: Map<string, { resolution: string; candles: any[] }>
+  ): SimulationHistoricalTrade[] {
+    const accMap = new Map<string, any>(
+      accounts.map((a: any) => [a._id.toString(), a])
+    );
+
+    return trades.map((t) => {
+      const tid = t._id.toString();
+      const snap = bestSnapshotByTrade.get(tid);
+      const acc = t.accountId ? accMap.get(t.accountId.toString()) : undefined;
+      const currency = String(t.currency || acc?.baseCurrency || 'USD').toUpperCase();
+      const entryPrice = Number(
+        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
+      );
+      const exitPrice = Number(
+        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
+      );
+      const sl = t.risk?.initialStopLoss;
+      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
+      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
+      const validSl =
+        sl && sl > 0 && entryPrice > 0 &&
+        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
+      const derivedRiskAmt =
+        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
+          ? t.risk.initialRiskAmount
+          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
+            ? t.risk.plannedRiskAmount
+            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
+              ? t.risk.estimatedRiskAmount
+              : validSl && qty > 0
+                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
+                : undefined;
+
+      const brokerName = acc?.broker ? String(acc.broker) : undefined;
+      const execAdapter = acc?.profile?.executionAdapterKey ? String(acc.profile.executionAdapterKey) : '';
+      const isMt5 = /MT5|ELEFIN/i.test(`${execAdapter} ${brokerName || ''}`);
+      const feeModelKey =
+        acc?.profile?.feeModelKey ||
+        (currency === 'INR' ? 'INDIA_STATUTORY' : 'FOREX_COMMISSION');
+      const netPnL = Number(t.calculated?.netPnL ?? 0);
+      const totalCosts =
+        typeof t.calculated?.totalCosts === 'number' && Number.isFinite(t.calculated.totalCosts)
+          ? Math.abs(t.calculated.totalCosts)
+          : undefined;
+      const grossPnL =
+        typeof t.calculated?.grossPnL === 'number' && Number.isFinite(t.calculated.grossPnL)
+          ? t.calculated.grossPnL
+          : totalCosts !== undefined
+            ? Number((netPnL + totalCosts).toFixed(2))
+            : undefined;
+
+      return {
+        id: tid,
+        symbol: t.symbol || 'UNKNOWN',
+        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
+        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
+        currency,
+        netPnL,
+        grossPnL,
+        totalCosts,
+        quantity: qty > 0 ? qty : undefined,
+        contractMultiplier: mult,
+        assetClass: t.assetClass,
+        marketSegment: t.marketSegment,
+        exchange: t.exchange,
+        holdingType: t.simpleExecution?.holdingType,
+        feeModelKey,
+        broker: brokerName,
+        isMt5,
+        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
+        initialRiskAmount: derivedRiskAmt,
+        entryPrice: entryPrice > 0 ? entryPrice : undefined,
+        exitPrice: exitPrice > 0 ? exitPrice : undefined,
+        initialStopLoss: t.risk?.initialStopLoss,
+        tickSize: t.tickSize,
+        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
+        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
+        peakMfeR:
+          t.calculated?.excursion?.mfeR ??
+          t.calculated?.excursion?.maxFavorableR ??
+          t.calculated?.liveMfeSummary?.peakMfeR,
+        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
+        candles: snap?.candles,
+        candleResolution: snap?.resolution,
+      };
+    });
+  }
+
   /**
    * Feature #8: Runs the What-If Auto-Execution Simulator over the user's real closed trades.
    */
@@ -643,9 +745,9 @@ export class AutoExecutionAuditService {
       Trade.find(filter)
         .sort({ tradeDate: -1 })
         .limit(500)
-        .select('symbol direction tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated')
+        .select(this.SIM_TRADE_SELECT)
         .lean(),
-      TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
+      TradingAccount.find({ userId: uId }).select(this.SIM_ACCOUNT_SELECT).lean(),
     ]);
 
     hooks?.onStage?.(
@@ -678,60 +780,7 @@ export class AutoExecutionAuditService {
       { totalTrades: trades.length }
     );
 
-    const accCurrMap = new Map<string, string>(
-      accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
-    );
-
-    const historical = (trades as any[]).map((t) => {
-      const tid = t._id.toString();
-      const snap = bestSnapshotByTrade.get(tid);
-      const entryPrice = Number(
-        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
-      );
-      const exitPrice = Number(
-        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
-      );
-      const sl = t.risk?.initialStopLoss;
-      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
-      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
-      const validSl =
-        sl && sl > 0 && entryPrice > 0 &&
-        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
-      const derivedRiskAmt =
-        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
-          ? t.risk.initialRiskAmount
-          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
-            ? t.risk.plannedRiskAmount
-            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
-              ? t.risk.estimatedRiskAmount
-              : validSl && qty > 0
-                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
-                : undefined;
-
-      return {
-        id: tid,
-        symbol: t.symbol || 'UNKNOWN',
-        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
-        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
-        currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
-        netPnL: Number(t.calculated?.netPnL ?? 0),
-        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-        initialRiskAmount: derivedRiskAmt,
-        entryPrice: entryPrice > 0 ? entryPrice : undefined,
-        exitPrice: exitPrice > 0 ? exitPrice : undefined,
-        initialStopLoss: t.risk?.initialStopLoss,
-        tickSize: t.tickSize,
-        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
-        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
-        peakMfeR:
-          t.calculated?.excursion?.mfeR ??
-          t.calculated?.excursion?.maxFavorableR ??
-          t.calculated?.liveMfeSummary?.peakMfeR,
-        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
-        candles: snap?.candles,
-        candleResolution: snap?.resolution,
-      };
-    });
+    const historical = this.hydrateHistoricalTrades(trades as any[], accounts as any[], bestSnapshotByTrade);
 
     const result = simulateAutoExecutionRules(historical, input, (ev) => {
       const pct = ev.total > 0 ? Math.min(94, Math.round(45 + (ev.processed / ev.total) * 49)) : 94;
@@ -799,9 +848,9 @@ export class AutoExecutionAuditService {
       Trade.find(filter)
         .sort({ tradeDate: -1 })
         .limit(500)
-        .select('symbol direction tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated')
+        .select(this.SIM_TRADE_SELECT)
         .lean(),
-      TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
+      TradingAccount.find({ userId: uId }).select(this.SIM_ACCOUNT_SELECT).lean(),
     ]);
 
     if (trades.length === 0) return [];
@@ -812,60 +861,7 @@ export class AutoExecutionAuditService {
       Boolean(input.allowPostExitCandles)
     );
 
-    const accCurrMap = new Map<string, string>(
-      accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
-    );
-
-    return (trades as any[]).map((t) => {
-      const tid = t._id.toString();
-      const snap = bestSnapshotByTrade.get(tid);
-      const entryPrice = Number(
-        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
-      );
-      const exitPrice = Number(
-        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
-      );
-      const sl = t.risk?.initialStopLoss;
-      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
-      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
-      const validSl =
-        sl && sl > 0 && entryPrice > 0 &&
-        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
-      const derivedRiskAmt =
-        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
-          ? t.risk.initialRiskAmount
-          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
-            ? t.risk.plannedRiskAmount
-            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
-              ? t.risk.estimatedRiskAmount
-              : validSl && qty > 0
-                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
-                : undefined;
-
-      return {
-        id: tid,
-        symbol: t.symbol || 'UNKNOWN',
-        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
-        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
-        currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
-        netPnL: Number(t.calculated?.netPnL ?? 0),
-        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-        initialRiskAmount: derivedRiskAmt,
-        entryPrice: entryPrice > 0 ? entryPrice : undefined,
-        exitPrice: exitPrice > 0 ? exitPrice : undefined,
-        initialStopLoss: t.risk?.initialStopLoss,
-        tickSize: t.tickSize,
-        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
-        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
-        peakMfeR:
-          t.calculated?.excursion?.mfeR ??
-          t.calculated?.excursion?.maxFavorableR ??
-          t.calculated?.liveMfeSummary?.peakMfeR,
-        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
-        candles: snap?.candles,
-        candleResolution: snap?.resolution,
-      };
-    });
+    return this.hydrateHistoricalTrades(trades as any[], accounts as any[], bestSnapshotByTrade);
   }
 
   /**
@@ -904,9 +900,9 @@ export class AutoExecutionAuditService {
       Trade.find(filter)
         .sort({ tradeDate: -1 })
         .limit(500)
-        .select('symbol direction tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated')
+        .select(this.SIM_TRADE_SELECT)
         .lean(),
-      TradingAccount.find({ userId: uId }).select('baseCurrency').lean(),
+      TradingAccount.find({ userId: uId }).select(this.SIM_ACCOUNT_SELECT).lean(),
     ]);
 
     hooks?.onStage?.(
@@ -932,60 +928,11 @@ export class AutoExecutionAuditService {
         }
       );
 
-    const accCurrMap = new Map<string, string>(
-      accounts.map((a: any) => [a._id.toString(), a.baseCurrency || 'USD'])
+    const historical: SimulationHistoricalTrade[] = this.hydrateHistoricalTrades(
+      trades as any[],
+      accounts as any[],
+      bestSnapshotByTrade
     );
-
-    const historical: SimulationHistoricalTrade[] = (trades as any[]).map((t) => {
-      const tid = t._id.toString();
-      const snap = bestSnapshotByTrade.get(tid);
-      const entryPrice = Number(
-        t.calculated?.averageEntryPrice ?? t.simpleExecution?.entryPrice ?? 0
-      );
-      const exitPrice = Number(
-        t.calculated?.averageExitPrice ?? t.simpleExecution?.exitPrice ?? 0
-      );
-      const sl = t.risk?.initialStopLoss;
-      const qty = Number(t.simpleExecution?.quantity ?? t.calculated?.closedQuantity ?? 0);
-      const mult = Number(t.simpleExecution?.contractMultiplier ?? 1) || 1;
-      const validSl =
-        sl && sl > 0 && entryPrice > 0 &&
-        ((t.direction === 'SHORT' && sl > entryPrice) || (t.direction !== 'SHORT' && sl < entryPrice));
-      const derivedRiskAmt =
-        t.risk?.initialRiskAmount && t.risk.initialRiskAmount > 0
-          ? t.risk.initialRiskAmount
-          : t.risk?.plannedRiskAmount && t.risk.plannedRiskAmount > 0
-            ? t.risk.plannedRiskAmount
-            : t.risk?.estimatedRiskAmount && t.risk.estimatedRiskAmount > 0
-              ? t.risk.estimatedRiskAmount
-              : validSl && qty > 0
-                ? Number((Math.abs(entryPrice - sl) * qty * mult).toFixed(4))
-                : undefined;
-
-      return {
-        id: tid,
-        symbol: t.symbol || 'UNKNOWN',
-        direction: t.direction === 'SHORT' ? ('SHORT' as const) : ('LONG' as const),
-        date: t.tradeDate ? new Date(t.tradeDate).toISOString().slice(0, 10) : '',
-        currency: t.currency || accCurrMap.get(t.accountId?.toString()) || 'USD',
-        netPnL: Number(t.calculated?.netPnL ?? 0),
-        realizedR: t.calculated?.realizedRMultiple ?? t.risk?.realizedRMultiple,
-        initialRiskAmount: derivedRiskAmt,
-        entryPrice: entryPrice > 0 ? entryPrice : undefined,
-        exitPrice: exitPrice > 0 ? exitPrice : undefined,
-        initialStopLoss: t.risk?.initialStopLoss,
-        tickSize: t.tickSize,
-        entryTimeMs: t.entryTime ? new Date(t.entryTime).getTime() : undefined,
-        exitTimeMs: t.exitTime ? new Date(t.exitTime).getTime() : undefined,
-        peakMfeR:
-          t.calculated?.excursion?.mfeR ??
-          t.calculated?.excursion?.maxFavorableR ??
-          t.calculated?.liveMfeSummary?.peakMfeR,
-        maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
-        candles: snap?.candles,
-        candleResolution: snap?.resolution,
-      };
-    });
 
     hooks?.onStage?.(
       'SCANNING_SCENARIOS',

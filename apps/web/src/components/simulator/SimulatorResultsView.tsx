@@ -178,21 +178,29 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center' }}>
                       <Typography variant="caption" sx={{ fontWeight: 800 }}>
-                        {c.currency} PORTFOLIO IMPACT
+                        {c.currency} NET P&amp;L IMPACT (ALL COSTS INCLUDED)
                       </Typography>
-                      <MetricHelp text={`Isolated strictly to ${c.currency} trades (never blended with other currencies). Formula: Simulated R × Trade 1R Risk Unit.`} />
+                      <MetricHelp text={`Isolated strictly to ${c.currency} trades (never blended with other currencies). Includes all brokerage, statutory taxes (STT/CTT, exchange, SEBI, stamp duty, GST), commissions, swaps, and per-order partial exit fees.`} />
                     </Box>
                     <Chip size="small" label={`${c.candleReplayedCount}/${c.tradesCount} exact`} sx={{ height: 19, fontSize: '0.64rem', fontWeight: 700 }} />
                   </Box>
                   <Typography variant="h6" sx={{ fontWeight: 900, color: c.deltaPnL >= 0 ? 'success.main' : 'error.main' }}>
                     {c.deltaPnL >= 0 ? '+' : ''}{c.deltaPnL.toLocaleString()} {c.currency}
                     <Typography component="span" variant="caption" sx={{ ml: 1, fontWeight: 800 }}>
-                      ({c.deltaR >= 0 ? '+' : ''}{c.deltaR}R)
+                      ({c.deltaR >= 0 ? '+' : ''}{c.deltaR}R net)
                     </Typography>
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Actual: {c.actualNetPnL.toLocaleString()} {c.currency} → Simulated: {c.simulatedNetPnL.toLocaleString()} {c.currency}
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    Actual Net: {c.actualNetPnL.toLocaleString()} {c.currency} → Sim Net: {c.simulatedNetPnL.toLocaleString()} {c.currency}
                   </Typography>
+                  {((c.actualTotalCosts ?? 0) > 0 || (c.simulatedTotalCosts ?? 0) > 0) && (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontSize: '0.68rem', mt: 0.25 }}>
+                      All-In Costs: {(c.actualTotalCosts ?? 0).toLocaleString()} → {(c.simulatedTotalCosts ?? 0).toLocaleString()} {c.currency}
+                      {(c.deltaCosts ?? 0) !== 0
+                        ? ` (${(c.deltaCosts ?? 0) > 0 ? '+' : ''}${(c.deltaCosts ?? 0).toLocaleString()} ${c.currency})`
+                        : ''}
+                    </Typography>
+                  )}
                 </CardContent>
               </Card>
             </Grid>
@@ -695,10 +703,21 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
                                 <Typography variant="caption">
                                   <strong>Slippage Friction:</strong> -{row.estimatedFrictionR ?? 0}R
                                 </Typography>
+                                {typeof row.simulatedGrossPnL === 'number' && (
+                                  <Typography variant="caption">
+                                    <strong>Sim Gross P&amp;L:</strong> {row.simulatedGrossPnL >= 0 ? '+' : ''}{row.simulatedGrossPnL.toLocaleString()} {row.currency}
+                                  </Typography>
+                                )}
+                                {((row.actualTotalCosts ?? 0) > 0 || (row.simulatedTotalCosts ?? 0) > 0) && (
+                                  <Typography variant="caption" color="warning.main">
+                                    <strong>All-In Costs ({row.exitOrdersCount ?? row.tranches.length} exit order{(row.exitOrdersCount ?? row.tranches.length) === 1 ? '' : 's'}):</strong>{' '}
+                                    {(row.actualTotalCosts ?? 0).toLocaleString()} → {(row.simulatedTotalCosts ?? 0).toLocaleString()} {row.currency}
+                                  </Typography>
+                                )}
                               </Box>
 
                               <Typography variant="caption" sx={{ fontWeight: 800, display: 'block', mb: 0.75 }}>
-                                Tranche-by-Tranche Calculation Proof:
+                                Tranche-by-Tranche Net P&amp;L &amp; Cost Proof:
                               </Typography>
                               <Table size="small">
                                 <TableHead>
@@ -708,7 +727,10 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
                                     <TableCell align="right">Trigger Price</TableCell>
                                     <TableCell align="right">Raw Exit R</TableCell>
                                     <TableCell align="right">Slippage</TableCell>
-                                    <TableCell align="right">Net Contribution R</TableCell>
+                                    <TableCell align="right">Gross P&amp;L</TableCell>
+                                    <TableCell align="right">Costs</TableCell>
+                                    <TableCell align="right">Net P&amp;L</TableCell>
+                                    <TableCell align="right">Net R</TableCell>
                                     <TableCell>Candle Time (UTC)</TableCell>
                                   </TableRow>
                                 </TableHead>
@@ -723,6 +745,28 @@ export function SimulatorResultsView({ result }: SimulatorResultsViewProps) {
                                       </TableCell>
                                       <TableCell align="right" sx={{ fontSize: '0.72rem', color: 'warning.main' }}>
                                         {tr.frictionR > 0 ? `-${tr.frictionR}R` : '0R'}
+                                      </TableCell>
+                                      <TableCell align="right" sx={{ fontSize: '0.72rem' }}>
+                                        {typeof tr.grossPnL === 'number'
+                                          ? `${tr.grossPnL >= 0 ? '+' : ''}${tr.grossPnL.toLocaleString()}`
+                                          : '—'}
+                                      </TableCell>
+                                      <TableCell align="right" sx={{ fontSize: '0.72rem', color: 'warning.main' }}>
+                                        {typeof tr.costMoney === 'number' && tr.costMoney > 0
+                                          ? `-${tr.costMoney.toLocaleString()}`
+                                          : '0'}
+                                      </TableCell>
+                                      <TableCell
+                                        align="right"
+                                        sx={{
+                                          fontSize: '0.72rem',
+                                          fontWeight: 800,
+                                          color: (tr.netPnL ?? 0) >= 0 ? 'success.main' : 'error.main',
+                                        }}
+                                      >
+                                        {typeof tr.netPnL === 'number'
+                                          ? `${tr.netPnL >= 0 ? '+' : ''}${tr.netPnL.toLocaleString()}`
+                                          : '—'}
                                       </TableCell>
                                       <TableCell align="right" sx={{ fontSize: '0.72rem', fontWeight: 800 }}>
                                         {tr.contributionR >= 0 ? '+' : ''}{tr.contributionR}R

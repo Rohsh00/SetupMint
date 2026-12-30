@@ -3740,6 +3740,9 @@ export interface IAutoExecutionSimulationCurrencyBreakdown {
   actualTotalR: number;
   simulatedTotalR: number;
   deltaR: number;
+  actualTotalCosts?: number;
+  simulatedTotalCosts?: number;
+  deltaCosts?: number;
 }
 
 export interface IAutoExecutionSimulationTranche {
@@ -3748,6 +3751,10 @@ export interface IAutoExecutionSimulationTranche {
   exitR: number;
   frictionR: number;
   contributionR: number;
+  grossPnL?: number;
+  costMoney?: number;
+  netPnL?: number;
+  costR?: number;
   price?: number;
   timestamp?: string;
 }
@@ -3773,6 +3780,11 @@ export interface IAutoExecutionSimulationTradeRow {
   actualPnL: number;
   simulatedPnL: number;
   deltaPnL: number;
+  actualTotalCosts?: number;
+  simulatedTotalCosts?: number;
+  deltaCosts?: number;
+  simulatedGrossPnL?: number;
+  exitOrdersCount?: number;
   peakMfeR: number;
   estimatedFrictionR?: number;
   triggeredRules: string[];

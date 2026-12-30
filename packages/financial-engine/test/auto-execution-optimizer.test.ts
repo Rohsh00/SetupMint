@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildOptimizerScenarioCatalog,
+  calculateIndianCharges,
   optimizeAutoExecutionRules,
   simulateAutoExecutionRules,
   type SimulationHistoricalTrade,
@@ -472,5 +473,153 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
       0
     );
     expect(sumMonthActual).toBeCloseTo(-400, 2);
+  });
+
+  it('always computes all-in Net P&L including exact per-order Indian statutory charges on partial executions', () => {
+    // NIFTY Options LONG: Entry 100, SL 90 (1R = 10 pts), Qty 100 -> 1R Risk = ₹1,000
+    // Actual exit at 130 (+3R gross = ₹3,000), minus exact Indian statutory charges
+    const baseMs = Date.UTC(2026, 4, 10, 4, 0, 0);
+    const actualCharges = calculateIndianCharges({
+      direction: 'LONG',
+      assetClass: 'OPTIONS',
+      marketSegment: 'NSE_FNO',
+      exchange: 'NSE',
+      symbol: 'NIFTY26MAY25000CE',
+      holdingType: 'INTRADAY',
+      entryPrice: 100,
+      exitPrice: 130,
+      quantity: 100,
+      contractMultiplier: 1,
+      brokerFlatFeePerLeg: 20,
+      broker: 'FYERS',
+      currency: 'INR',
+      tradeDate: '2026-05-10',
+    }).totalCosts;
+
+    const actualGrossPnL = 3000;
+    const actualNetPnL = Number((actualGrossPnL - actualCharges).toFixed(2));
+
+    const trade: SimulationHistoricalTrade = {
+      id: 'inr-partial-1',
+      symbol: 'NIFTY26MAY25000CE',
+      direction: 'LONG',
+      date: '2026-05-10',
+      currency: 'INR',
+      grossPnL: actualGrossPnL,
+      totalCosts: actualCharges,
+      netPnL: actualNetPnL,
+      initialRiskAmount: 1000,
+      quantity: 100,
+      contractMultiplier: 1,
+      assetClass: 'OPTIONS',
+      marketSegment: 'NSE_FNO',
+      exchange: 'NSE',
+      holdingType: 'INTRADAY',
+      feeModelKey: 'INDIA_STATUTORY',
+      broker: 'FYERS',
+      brokerFlatFeePerLeg: 20,
+      entryPrice: 100,
+      exitPrice: 130,
+      initialStopLoss: 90,
+      tickSize: 0.05,
+      entryTimeMs: baseMs,
+      exitTimeMs: baseMs + 15 * 60_000,
+      candles: [
+        { t: baseMs / 1000, o: 100, h: 105, l: 98, c: 104 },
+        { t: (baseMs + 5 * 60_000) / 1000, o: 104, h: 112, l: 103, c: 111 }, // hits +1R (110)
+        { t: (baseMs + 10 * 60_000) / 1000, o: 111, h: 122, l: 110, c: 121 }, // hits +2R (120)
+        { t: (baseMs + 15 * 60_000) / 1000, o: 121, h: 131, l: 120, c: 130 }, // hits +3R (130)
+      ],
+    };
+
+    // 1. Full Exit @ 1:3 (exact same exit price 130, 0 slippage): Net P&L MUST equal Actual Net P&L (ZERO phantom profit!)
+    const fullExit = simulateAutoExecutionRules([trade], {
+      finalTargetEnabled: true,
+      finalTargetR: 3.0,
+      t1ExitRatio: 0,
+      slippageRPerFill: 0,
+    });
+    const fullRow = fullExit.topImpactedTrades[0];
+    expect(fullRow.simulatedGrossPnL).toBeCloseTo(3000, 2);
+    expect(fullRow.simulatedTotalCosts).toBeCloseTo(actualCharges, 1);
+    expect(fullRow.simulatedPnL).toBeCloseTo(actualNetPnL, 1);
+    expect(Math.abs(fullRow.deltaPnL)).toBeLessThan(0.5);
+    expect(fullRow.exitOrdersCount).toBe(1);
+
+    // 2. Partial 3-Leg Exit (50% @ +1R, 25% @ +2R, 25% @ +3R, 0 slippage):
+    //    Gross = 0.5*1000 + 0.25*2000 + 0.25*3000 = ₹1,750
+    //    Costs MUST include 1 entry order + 3 separate exit orders (2 extra ₹20+18% GST = ~₹47.20 extra brokerage+GST!)
+    const partial = simulateAutoExecutionRules([trade], {
+      t1MultipleR: 1.0,
+      t1ExitRatio: 0.5,
+      t1MoveSlToBe: true,
+      t2Enabled: true,
+      t2MultipleR: 2.0,
+      t2ExitRatio: 0.25,
+      finalTargetEnabled: true,
+      finalTargetR: 3.0,
+      slippageRPerFill: 0,
+    });
+    const pRow = partial.topImpactedTrades[0];
+    expect(pRow.exitOrdersCount).toBe(3);
+    expect(pRow.simulatedGrossPnL).toBeCloseTo(1750, 2);
+    // 2 extra ₹20 exit orders + 18% GST = ₹47.20 higher than a single exit (minus small STT diff on lower exit prices)
+    expect(pRow.simulatedTotalCosts!).toBeGreaterThan(actualCharges + 40);
+    expect(pRow.simulatedPnL).toBeCloseTo(1750 - pRow.simulatedTotalCosts!, 2);
+    // Tranche-by-tranche reconciliation: Sum(tranche.netPnL) === simulatedPnL
+    const sumTrancheNet = pRow.tranches.reduce((s, tr) => s + (tr.netPnL ?? 0), 0);
+    const sumTrancheCosts = pRow.tranches.reduce((s, tr) => s + (tr.costMoney ?? 0), 0);
+    expect(sumTrancheCosts).toBeCloseTo(pRow.simulatedTotalCosts!, 1);
+    expect(sumTrancheNet).toBeCloseTo(pRow.simulatedPnL, 1);
+    // Per-currency summary includes all-in cost totals
+    expect(partial.byCurrency[0].actualTotalCosts).toBeCloseTo(actualCharges, 1);
+    expect(partial.byCurrency[0].simulatedTotalCosts).toBeCloseTo(pRow.simulatedTotalCosts!, 1);
+    expect(partial.byCurrency[0].simulatedNetPnL).toBeCloseTo(pRow.simulatedPnL, 2);
+  });
+
+  it('deducts Forex/Prop commissions & swaps cleanly on partial exits without double-counting runner costs', () => {
+    // XAUUSD LONG: Entry 2500, SL 2490 (1R = 10 pts), 1R Risk = $100
+    // Actual exit at 2530 (+3R gross = $300), recorded commission+swap = $14.50 -> Actual Net = $285.50
+    const baseMs = Date.UTC(2026, 4, 12, 13, 0, 0);
+    const trade: SimulationHistoricalTrade = {
+      id: 'fx-partial-1',
+      symbol: 'XAUUSD',
+      direction: 'LONG',
+      date: '2026-05-12',
+      currency: 'USD',
+      grossPnL: 300,
+      totalCosts: 14.5,
+      netPnL: 285.5,
+      initialRiskAmount: 100,
+      quantity: 0.1,
+      contractMultiplier: 100,
+      assetClass: 'COMMODITY',
+      feeModelKey: 'FOREX_COMMISSION',
+      broker: 'The5ers',
+      entryPrice: 2500,
+      exitPrice: 2530,
+      initialStopLoss: 2490,
+      tickSize: 0.01,
+      entryTimeMs: baseMs,
+      exitTimeMs: baseMs + 10 * 60_000,
+      candles: [
+        { t: baseMs / 1000, o: 2500, h: 2512, l: 2498, c: 2511 }, // hits +1R (2510)
+        { t: (baseMs + 5 * 60_000) / 1000, o: 2511, h: 2531, l: 2510, c: 2530 }, // actual exit 2530 (+3R gross)
+      ],
+    };
+
+    // Partial T1 50% @ +1R + Remaining 50% exits at Actual Exit (+3R gross, NOT double-deducted net R!)
+    // Gross = 0.5*$100 + 0.5*$300 = $200.00; All-in costs = $14.50 -> Simulated Net = $185.50
+    const res = simulateAutoExecutionRules([trade], {
+      t1MultipleR: 1.0,
+      t1ExitRatio: 0.5,
+      t1MoveSlToBe: false,
+      slippageRPerFill: 0,
+    });
+    const row = res.topImpactedTrades[0];
+    expect(row.simulatedGrossPnL).toBeCloseTo(200, 2);
+    expect(row.simulatedTotalCosts).toBeCloseTo(14.5, 2);
+    expect(row.simulatedPnL).toBeCloseTo(185.5, 2);
+    expect(row.deltaPnL).toBeCloseTo(-100, 2); // $185.50 - $285.50 = -$100.00 exact!
   });
 });

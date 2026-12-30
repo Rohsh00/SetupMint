@@ -1,7 +1,11 @@
 import Decimal from './decimal.js';
+import { calculateIndianCharges } from './charges.js';
+import { FeeModelRegistry } from './registries/fee-registry.js';
 import type {
+  AssetClass,
   ConsistencyBadge,
   EdgeFreshnessBadge,
+  FeeModelKey,
   IAutoExecutionConsistencyMetrics,
   IAutoExecutionDrilldownBucket,
   IAutoExecutionEquityPoint,
@@ -16,6 +20,7 @@ import type {
   IRiskLabSizingRow,
   IRiskLabSlRow,
   MarketRegimeType,
+  MarketSegment,
 } from '@tradevault/shared';
 
 function roundToTick(price: Decimal, tickSize: number, direction: 'LONG' | 'SHORT'): number {
@@ -776,6 +781,21 @@ export interface SimulationHistoricalTrade {
   date: string;
   currency: string;
   netPnL: number;
+  grossPnL?: number;
+  totalCosts?: number;
+  quantity?: number;
+  contractMultiplier?: number;
+  assetClass?: AssetClass;
+  marketSegment?: MarketSegment;
+  exchange?: string;
+  holdingType?: 'INTRADAY' | 'DELIVERY';
+  feeModelKey?: FeeModelKey;
+  broker?: string;
+  brokerFlatFeePerLeg?: number;
+  commissionPerLot?: number;
+  swapAmount?: number;
+  isSpreadOnly?: boolean;
+  isMt5?: boolean;
   realizedR?: number;
   initialRiskAmount?: number;
   entryPrice?: number;
@@ -877,18 +897,195 @@ interface CandleReplayOutcome {
   triggeredRules: string[];
   tranches: IAutoExecutionSimulationTranche[];
   stoppedAtBe: boolean;
+  isUnchanged: boolean;
 }
 
-function formatTrancheFormula(tranches: IAutoExecutionSimulationTranche[], totalSimR: Decimal): string {
+function formatTrancheFormula(
+  tranches: IAutoExecutionSimulationTranche[],
+  totalSimNetR: Decimal,
+  totalSimCostsD?: Decimal,
+  currency?: string
+): string {
+  const costSuffix =
+    totalSimCostsD && totalSimCostsD.gt(0)
+      ? ` − ${totalSimCostsD.toFixed(2)} ${currency || ''} costs`
+      : '';
   if (tranches.length === 0) {
-    return `100% × Actual Exit = ${totalSimR.gte(0) ? '+' : ''}${totalSimR.toFixed(2)}R`;
+    return `100% × Actual Exit = ${totalSimNetR.gte(0) ? '+' : ''}${totalSimNetR.toFixed(2)}R net`;
   }
   const parts = tranches.map((tr) => {
     const rSign = tr.exitR >= 0 ? '+' : '';
     const fric = tr.frictionR > 0 ? ` − ${tr.frictionR.toFixed(2)}R` : '';
     return `${tr.weightPercent}% × (${rSign}${tr.exitR.toFixed(2)}R${fric})`;
   });
-  return `${parts.join(' + ')} = ${totalSimR.gte(0) ? '+' : ''}${totalSimR.toFixed(2)}R`;
+  return `${parts.join(' + ')}${costSuffix} = ${totalSimNetR.gte(0) ? '+' : ''}${totalSimNetR.toFixed(2)}R net`;
+}
+
+/**
+ * Computes exact all-in simulated execution costs (brokerage per order, STT/CTT, exchange fees,
+ * SEBI, stamp duty, 18% GST, Forex commissions & swaps) across 1 entry order + K partial exit orders.
+ * Guarantees 100% penny-exact parity on unchanged trades and accurate incremental per-order costs
+ * whenever a trade is split into multiple partial exit tranches.
+ */
+function computeSimulatedTrancheCosts(params: {
+  trade: SimulationHistoricalTrade;
+  tranches: IAutoExecutionSimulationTranche[];
+  actualCostsD: Decimal;
+  isUnchanged: boolean;
+  slMult: number;
+}): { totalSimCostsD: Decimal; trancheCostsD: Decimal[] } {
+  const { trade: t, tranches, actualCostsD, isUnchanged, slMult } = params;
+  const count = tranches.length;
+  if (count === 0) {
+    return { totalSimCostsD: actualCostsD, trancheCostsD: [] };
+  }
+
+  const weights = tranches.map((tr) => new Decimal(Math.max(0, tr.weightPercent)).dividedBy(100));
+  const weightSum = weights.reduce((acc, w) => acc.plus(w), new Decimal(0));
+  const normWeights = weightSum.gt(0)
+    ? weights.map((w) => w.dividedBy(weightSum))
+    : tranches.map(() => new Decimal(1).dividedBy(count));
+
+  if (isUnchanged) {
+    const trancheCostsD = normWeights.map((w) => actualCostsD.times(w));
+    return { totalSimCostsD: actualCostsD, trancheCostsD };
+  }
+
+  const safeSlMult = slMult > 0.1 ? slMult : 1;
+  const qty = t.quantity && t.quantity > 0 ? new Decimal(t.quantity).dividedBy(safeSlMult) : new Decimal(0);
+  const currencyUpper = (t.currency || 'USD').toUpperCase();
+  const resolvedFeeModel: FeeModelKey | undefined =
+    t.feeModelKey || (currencyUpper === 'INR' && t.assetClass ? 'INDIA_STATUTORY' : undefined);
+
+  // Path A: Exact Indian statutory + per-order flat brokerage calculation per partial exit leg
+  if (
+    resolvedFeeModel === 'INDIA_STATUTORY' &&
+    t.assetClass &&
+    t.entryPrice &&
+    t.entryPrice > 0 &&
+    qty.gt(0)
+  ) {
+    const dir = t.direction === 'SHORT' ? 'SHORT' : 'LONG';
+    const entrySide: 'BUY' | 'SELL' = dir === 'SHORT' ? 'SELL' : 'BUY';
+    const exitSide: 'BUY' | 'SELL' = dir === 'SHORT' ? 'BUY' : 'SELL';
+    const flatFee = t.brokerFlatFeePerLeg ?? 20;
+
+    const entryLegCost = calculateIndianCharges({
+      direction: dir,
+      assetClass: t.assetClass,
+      marketSegment: t.marketSegment,
+      exchange: t.exchange,
+      symbol: t.symbol,
+      holdingType: t.holdingType || 'INTRADAY',
+      entryPrice: t.entryPrice,
+      quantity: qty,
+      contractMultiplier: t.contractMultiplier ?? 1,
+      brokerFlatFeePerLeg: flatFee,
+      broker: t.broker,
+      currency: currencyUpper,
+      tradeDate: t.date,
+      isSingleLeg: true,
+      legSide: entrySide,
+      entryOrdersCount: 1,
+      exitOrdersCount: 0,
+    }).totalCostsDecimal;
+
+    const trancheCostsD: Decimal[] = [];
+    let totalSimCostsD = new Decimal(0);
+    for (let i = 0; i < count; i++) {
+      const tr = tranches[i];
+      const w = normWeights[i];
+      const trQty = qty.times(w);
+      const exitPx =
+        tr.price && tr.price > 0
+          ? tr.price
+          : t.exitPrice && t.exitPrice > 0
+            ? t.exitPrice
+            : t.entryPrice;
+
+      const exitLegCost = calculateIndianCharges({
+        direction: dir,
+        assetClass: t.assetClass,
+        marketSegment: t.marketSegment,
+        exchange: t.exchange,
+        symbol: t.symbol,
+        holdingType: t.holdingType || 'INTRADAY',
+        entryPrice: exitPx,
+        quantity: trQty,
+        contractMultiplier: t.contractMultiplier ?? 1,
+        brokerFlatFeePerLeg: flatFee,
+        broker: t.broker,
+        currency: currencyUpper,
+        tradeDate: t.date,
+        isSingleLeg: true,
+        legSide: exitSide,
+        entryOrdersCount: 0,
+        exitOrdersCount: 1,
+      }).totalCostsDecimal;
+
+      const trCost = entryLegCost.times(w).plus(exitLegCost);
+      trancheCostsD.push(trCost);
+      totalSimCostsD = totalSimCostsD.plus(trCost);
+    }
+
+    return { totalSimCostsD, trancheCostsD };
+  }
+
+  // Path B: Custom flat fee per executed order (1 entry + K partial exit orders)
+  if (resolvedFeeModel === 'CUSTOM' && t.brokerFlatFeePerLeg !== undefined && t.brokerFlatFeePerLeg > 0) {
+    const perLeg = new Decimal(t.brokerFlatFeePerLeg);
+    const trancheCostsD = normWeights.map((w) => perLeg.times(w).plus(perLeg));
+    const totalSimCostsD = perLeg.times(1 + count);
+    return { totalSimCostsD, trancheCostsD };
+  }
+
+  // Path C: Forex / Prop Commission & Swap (volume-linear per lot; preserves recorded broker commission + swap)
+  if (resolvedFeeModel === 'FOREX_COMMISSION') {
+    let totalSimCostsD: Decimal;
+    if (actualCostsD.gt(0)) {
+      totalSimCostsD = actualCostsD.dividedBy(safeSlMult);
+    } else if (qty.gt(0)) {
+      totalSimCostsD = FeeModelRegistry.calculate('FOREX_COMMISSION', {
+        direction: t.direction === 'SHORT' ? 'SHORT' : 'LONG',
+        assetClass: t.assetClass || 'FOREX',
+        symbol: t.symbol,
+        entryPrice: t.entryPrice || 1,
+        exitPrice: t.exitPrice || t.entryPrice || 1,
+        quantity: qty,
+        contractMultiplier: t.contractMultiplier ?? 1,
+        broker: t.broker,
+        currency: currencyUpper,
+        commissionPerLot: t.commissionPerLot,
+        swapAmount: t.swapAmount,
+        isSpreadOnly: t.isSpreadOnly,
+        isMt5: t.isMt5,
+      }).totalCostsDecimal;
+    } else {
+      totalSimCostsD = new Decimal(0);
+    }
+    const trancheCostsD = normWeights.map((w) => totalSimCostsD.times(w));
+    return { totalSimCostsD, trancheCostsD };
+  }
+
+  // Path D: Fallback when actual recorded totalCosts > 0 (even without full instrument metadata)
+  if (actualCostsD.gt(0)) {
+    const baseCost = actualCostsD.dividedBy(safeSlMult);
+    if (count > 1 && currencyUpper === 'INR') {
+      // Each additional partial exit order incurs extra flat brokerage + 18% GST
+      const extraPerExitOrder = new Decimal(t.brokerFlatFeePerLeg ?? 20).times('1.18');
+      const trancheCostsD = normWeights.map((w, idx) =>
+        idx === 0 ? baseCost.times(w) : baseCost.times(w).plus(extraPerExitOrder)
+      );
+      const totalSimCostsD = baseCost.plus(extraPerExitOrder.times(count - 1));
+      return { totalSimCostsD, trancheCostsD };
+    }
+    const trancheCostsD = normWeights.map((w) => baseCost.times(w));
+    return { totalSimCostsD: baseCost, trancheCostsD };
+  }
+
+  // Path E: Zero fee model or unit tests with no cost metadata
+  const zero = new Decimal(0);
+  return { totalSimCostsD: zero, trancheCostsD: tranches.map(() => zero) };
 }
 
 interface NormalizedBar {
@@ -938,6 +1135,7 @@ function getCachedSortedCandles(
 function replayTradeWithCandles(
   t: SimulationHistoricalTrade,
   actualRD: Decimal,
+  actualGrossRD: Decimal,
   rules: {
     autoBe: boolean;
     beTriggerR: number;
@@ -1372,14 +1570,24 @@ function replayTradeWithCandles(
   }
 
   // Remaining runner exits at the trade's actual closing R (or last post-exit close when extending)
+  const isUnchanged =
+    tranches.length === 0 &&
+    remainingWeight.eq(1) &&
+    !hasPostExitCandles &&
+    Math.abs(slMult - 1) <= 1e-6;
+
   if (remainingWeight.gt(0)) {
     const lastBar = sortedCandles[sortedCandles.length - 1];
     const adjLastClose = lastBar.c + basisOffset;
+    // When unchanged (100% actual exit), preserve exact actualRD (Net R).
+    // When a partial exit already occurred or SL was scaled, use actualGrossRD so costs are subtracted ONCE across all tranches.
     const finalExitR = hasPostExitCandles
       ? priceToR(new Decimal(adjLastClose))
       : Math.abs(slMult - 1) > 1e-6
-        ? actualRD.dividedBy(slMult)
-        : actualRD;
+        ? actualGrossRD.dividedBy(slMult)
+        : isUnchanged
+          ? actualRD
+          : actualGrossRD;
     const finalExitPrice = hasPostExitCandles ? adjLastClose : t.exitPrice;
     const contrib = remainingWeight.times(finalExitR);
     bankedR = bankedR.plus(contrib);
@@ -1406,6 +1614,7 @@ function replayTradeWithCandles(
     triggeredRules,
     tranches,
     stoppedAtBe,
+    isUnchanged,
   };
 }
 
@@ -1723,6 +1932,8 @@ export function simulateAutoExecutionRules(
       simPnL: Decimal;
       actualR: Decimal;
       simR: Decimal;
+      actualCosts: Decimal;
+      simCosts: Decimal;
     }
   >();
 
@@ -1755,6 +1966,17 @@ export function simulateAutoExecutionRules(
   for (let i = 0; i < chronologicalTrades.length; i++) {
     const t = chronologicalTrades[i];
     const actualPnLD = new Decimal(t.netPnL || 0);
+    const actualCostsD =
+      typeof t.totalCosts === 'number' && Number.isFinite(t.totalCosts)
+        ? new Decimal(t.totalCosts).abs()
+        : typeof t.grossPnL === 'number' && Number.isFinite(t.grossPnL)
+          ? Decimal.max(0, new Decimal(t.grossPnL).minus(actualPnLD))
+          : new Decimal(0);
+    const actualGrossPnLD =
+      typeof t.grossPnL === 'number' && Number.isFinite(t.grossPnL)
+        ? new Decimal(t.grossPnL)
+        : actualPnLD.plus(actualCostsD);
+
     let riskUnitD: Decimal;
     let actualRD: Decimal;
 
@@ -1777,7 +1999,9 @@ export function simulateAutoExecutionRules(
       continue;
     }
 
-    const candleOutcome = replayTradeWithCandles(t, actualRD, {
+    const actualGrossRD = riskUnitD.gt(0) ? actualGrossPnLD.dividedBy(riskUnitD) : actualRD;
+
+    const candleOutcome = replayTradeWithCandles(t, actualRD, actualGrossRD, {
       autoBe,
       beTriggerR,
       beCushionTicks,
@@ -1816,7 +2040,7 @@ export function simulateAutoExecutionRules(
       continue;
     }
 
-    let simRD: Decimal;
+    let simGrossRD: Decimal;
     let peakMfeR: number;
     let rowFrictionR: Decimal;
     let triggeredRules: string[];
@@ -1824,27 +2048,29 @@ export function simulateAutoExecutionRules(
     let replayMethod: 'CANDLE_REPLAY' | 'MFE_ESTIMATE';
     let candleCount: number | undefined;
     let riskDistancePoints: number | undefined;
+    let isUnchanged = false;
+    let stoppedAtBe = false;
 
     if (candleOutcome && candleOutcome !== 'REJECTED_CORRUPT') {
       replayMethod = 'CANDLE_REPLAY';
       candleReplayedCount++;
       totalCandlesScanned += candleOutcome.candleCount;
-      simRD = candleOutcome.simRD;
+      simGrossRD = candleOutcome.simRD;
       peakMfeR = candleOutcome.peakMfeR;
       rowFrictionR = candleOutcome.frictionR;
       triggeredRules = candleOutcome.triggeredRules;
       tranches = candleOutcome.tranches;
       candleCount = candleOutcome.candleCount;
       riskDistancePoints = candleOutcome.riskDistancePoints;
-      if (candleOutcome.stoppedAtBe && actualRD.gt(simRD.plus(0.25))) {
-        choppyBeStopOutsCount++;
-      }
+      isUnchanged = candleOutcome.isUnchanged;
+      stoppedAtBe = candleOutcome.stoppedAtBe;
     } else if (candleOutcome === 'REJECTED_CORRUPT') {
       // Corrupted candle snapshot (>2.5% price mismatch) — NEVER fall back to corrupted peakMfeR;
       // preserve exact actual trade outcome with 0 delta so phantom profit can never be manufactured!
       replayMethod = 'MFE_ESTIMATE';
       mfeEstimatedCount++;
-      simRD = actualRD;
+      simGrossRD = actualRD;
+      isUnchanged = true;
       peakMfeR = actualRD.gt(0) ? actualRD.toNumber() : 0;
       rowFrictionR = new Decimal(0);
       triggeredRules = ['Misaligned OHLC snapshot rejected (>2.5% gap) — kept actual outcome'];
@@ -1922,9 +2148,10 @@ export function simulateAutoExecutionRules(
         triggeredRules.push(`Target 1:${finalTargetR} hit (${w.times(100).toFixed(0)}%)`);
       }
 
-      let runnerExitR = actualRD;
+      let runnerFloorTriggered = false;
       let runnerLabel = tranches.length > 0 ? 'Remaining Runner (Actual Exit)' : 'Full Position (Actual Exit)';
       let runnerFriction = new Decimal(0);
+      let runnerExitR = tranches.length > 0 ? actualGrossRD : actualRD;
       if (remainingWeight.gt(0)) {
         let protectedFloorR: Decimal | null = null;
         let floorName = '';
@@ -1961,6 +2188,7 @@ export function simulateAutoExecutionRules(
           runnerExitR = protectedFloorR.minus(slippageR);
           runnerLabel = floorName;
           runnerFriction = slippageR;
+          runnerFloorTriggered = true;
           rowFrictionR = rowFrictionR.plus(remainingWeight.times(slippageR));
         }
 
@@ -1971,20 +2199,82 @@ export function simulateAutoExecutionRules(
           exitR: Number(runnerExitR.plus(runnerFriction).toFixed(2)),
           frictionR: Number(runnerFriction.toFixed(3)),
           contributionR: Number(contrib.toFixed(3)),
+          price: runnerFloorTriggered ? undefined : t.exitPrice,
         });
       }
 
-      simRD = bankedR.plus(remainingWeight.times(runnerExitR));
+      isUnchanged =
+        tranches.length === 1 &&
+        !runnerFloorTriggered &&
+        remainingWeight.eq(1) &&
+        Math.abs(stopLossMultiplier - 1) <= 1e-6;
+      simGrossRD = bankedR.plus(remainingWeight.times(runnerExitR));
+    }
+
+    // Always compute ALL-IN NET P&L with exact broker/statutory/partial-execution costs included!
+    const { totalSimCostsD, trancheCostsD } = computeSimulatedTrancheCosts({
+      trade: t,
+      tranches,
+      actualCostsD,
+      isUnchanged,
+      slMult: stopLossMultiplier,
+    });
+
+    let simGrossPnLD: Decimal;
+    let simPnLD: Decimal;
+    let simRD: Decimal;
+    let deltaPnLD: Decimal;
+    let deltaRD: Decimal;
+
+    if (isUnchanged) {
+      // Unchanged trade: 100% penny-exact parity with actual Net P&L and actual recorded costs
+      simGrossPnLD = actualGrossPnLD;
+      simPnLD = actualPnLD;
+      simRD = actualRD;
+      deltaPnLD = new Decimal(0);
+      deltaRD = new Decimal(0);
+      for (let ti = 0; ti < tranches.length; ti++) {
+        const tr = tranches[ti];
+        const trCost = trancheCostsD[ti] || new Decimal(0);
+        const wFrac = new Decimal(tr.weightPercent).dividedBy(100);
+        const trGrossMoney = actualGrossPnLD.times(wFrac);
+        const trNetMoney = actualPnLD.times(wFrac);
+        const trCostR = riskUnitD.gt(0) ? trCost.dividedBy(riskUnitD) : new Decimal(0);
+        tr.grossPnL = Number(trGrossMoney.toFixed(2));
+        tr.costMoney = Number(trCost.toFixed(2));
+        tr.netPnL = Number(trNetMoney.toFixed(2));
+        tr.costR = Number(trCostR.toFixed(3));
+      }
+    } else {
+      simGrossPnLD = simGrossRD.times(riskUnitD);
+      simPnLD = simGrossPnLD.minus(totalSimCostsD);
+      simRD = riskUnitD.gt(0) ? simPnLD.dividedBy(riskUnitD) : simGrossRD;
+      deltaPnLD = simPnLD.minus(actualPnLD);
+      deltaRD = simRD.minus(actualRD);
+
+      for (let ti = 0; ti < tranches.length; ti++) {
+        const tr = tranches[ti];
+        const trGrossR = new Decimal(tr.contributionR);
+        const trGrossMoney = trGrossR.times(riskUnitD);
+        const trCost = trancheCostsD[ti] || new Decimal(0);
+        const trCostR = riskUnitD.gt(0) ? trCost.dividedBy(riskUnitD) : new Decimal(0);
+        const trNetMoney = trGrossMoney.minus(trCost);
+        const trNetR = trGrossR.minus(trCostR);
+        tr.grossPnL = Number(trGrossMoney.toFixed(2));
+        tr.costMoney = Number(trCost.toFixed(2));
+        tr.netPnL = Number(trNetMoney.toFixed(2));
+        tr.costR = Number(trCostR.toFixed(3));
+        tr.contributionR = Number(trNetR.toFixed(3));
+      }
+    }
+
+    if (stoppedAtBe && actualRD.gt(simRD.plus(0.25))) {
+      choppyBeStopOutsCount++;
     }
 
     if (actualRD.lte(0) && simRD.gt(0.25) && peakMfeR >= 1.0) {
       givebacksRescuedCount++;
     }
-
-    // Compute deltaPnL directly from deltaR so unchanged trades ALWAYS have deltaPnL === 0.00 (exact penny parity)
-    const deltaRD = simRD.minus(actualRD);
-    const deltaPnLD = deltaRD.eq(0) ? new Decimal(0) : deltaRD.times(riskUnitD);
-    const simPnLD = actualPnLD.plus(deltaPnLD);
 
     totalActualR = totalActualR.plus(actualRD);
     totalSimR = totalSimR.plus(simRD);
@@ -2034,6 +2324,8 @@ export function simulateAutoExecutionRules(
       simPnL: new Decimal(0),
       actualR: new Decimal(0),
       simR: new Decimal(0),
+      actualCosts: new Decimal(0),
+      simCosts: new Decimal(0),
     };
     bucket.tradesCount++;
     if (replayMethod === 'CANDLE_REPLAY') bucket.candleReplayedCount++;
@@ -2041,6 +2333,8 @@ export function simulateAutoExecutionRules(
     bucket.simPnL = bucket.simPnL.plus(simPnLD);
     bucket.actualR = bucket.actualR.plus(actualRD);
     bucket.simR = bucket.simR.plus(simRD);
+    bucket.actualCosts = bucket.actualCosts.plus(actualCostsD);
+    bucket.simCosts = bucket.simCosts.plus(totalSimCostsD);
     currencyMap.set(cur, bucket);
 
     rows.push({
@@ -2064,11 +2358,16 @@ export function simulateAutoExecutionRules(
       actualPnL: Number(actualPnLD.toFixed(2)),
       simulatedPnL: Number(simPnLD.toFixed(2)),
       deltaPnL: Number(deltaPnLD.toFixed(2)),
+      actualTotalCosts: Number(actualCostsD.toFixed(2)),
+      simulatedTotalCosts: Number(totalSimCostsD.toFixed(2)),
+      deltaCosts: Number(totalSimCostsD.minus(actualCostsD).toFixed(2)),
+      simulatedGrossPnL: Number(simGrossPnLD.toFixed(2)),
+      exitOrdersCount: Math.max(1, tranches.length),
       peakMfeR: Number(peakMfeR.toFixed(2)),
       estimatedFrictionR: Number(rowFrictionR.toFixed(3)),
       triggeredRules,
       tranches,
-      formulaSummary: formatTrancheFormula(tranches, simRD),
+      formulaSummary: formatTrancheFormula(tranches, simRD, totalSimCostsD, cur),
     });
 
     onProgress?.({
@@ -2091,6 +2390,9 @@ export function simulateAutoExecutionRules(
       actualTotalR: Number(b.actualR.toFixed(2)),
       simulatedTotalR: Number(b.simR.toFixed(2)),
       deltaR: Number(b.simR.minus(b.actualR).toFixed(2)),
+      actualTotalCosts: Number(b.actualCosts.toFixed(2)),
+      simulatedTotalCosts: Number(b.simCosts.toFixed(2)),
+      deltaCosts: Number(b.simCosts.minus(b.actualCosts).toFixed(2)),
     })
   );
 

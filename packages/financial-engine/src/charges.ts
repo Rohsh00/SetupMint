@@ -894,3 +894,199 @@ export function calculateTrueBreakevenPrice(params: {
 }
 
 export const calculateTrueBreakeven = calculateTrueBreakevenPrice;
+
+function inferMcxContractMultiplier(symbol?: string): number | undefined {
+  const s = (symbol || '').toUpperCase().replace(/^MCX:/, '').trim();
+  if (!s) return undefined;
+  if (/^NATGASMINI|^NATURALGASM/.test(s)) return 250;
+  if (/^NATURALGAS/.test(s)) return 1250;
+  if (/^CRUDEOILM|^CRUDEOILMINI/.test(s)) return 10;
+  if (/^CRUDEOIL/.test(s)) return 100;
+  if (/^GOLDM/.test(s)) return 10;
+  if (/^GOLDPETAL|^GOLDGUINEA/.test(s)) return 1;
+  if (/^GOLD/.test(s)) return 100;
+  if (/^SILVERMIC/.test(s)) return 1;
+  if (/^SILVERM/.test(s)) return 5;
+  if (/^SILVER/.test(s)) return 30;
+  if (/^COPPER/.test(s)) return 2500;
+  if (/^ZINCMINI|^LEADMINI|^ALUMINI/.test(s)) return 1000;
+  if (/^ZINC|^LEAD|^ALUMINIUM/.test(s)) return 5000;
+  return undefined;
+}
+
+function inferInstrumentTickSize(params: {
+  tickSize?: number;
+  symbol?: string;
+  exchange?: string;
+  marketSegment?: string;
+  currency?: string;
+  entryPrice: number;
+}): number {
+  if (params.tickSize && Number.isFinite(params.tickSize) && params.tickSize > 0) {
+    return params.tickSize;
+  }
+  const s = (params.symbol || '').toUpperCase().replace(/^(MCX|NSE|BSE):/, '').trim();
+  const exch = (params.exchange || '').toUpperCase().trim();
+  const seg = (params.marketSegment || '').toUpperCase().trim();
+  const isMcx = exch === 'MCX' || seg === 'MCX';
+
+  if (isMcx || /^NATURALGAS|^NATGASMINI|^CRUDEOIL|^GOLD|^SILVER|^COPPER/.test(s)) {
+    if (/^NATURALGAS|^NATGASMINI/.test(s)) return 0.1;
+    if (/^CRUDEOIL|^GOLD|^SILVER/.test(s)) return 1;
+    return 0.05;
+  }
+  const curr = (params.currency || '').toUpperCase();
+  if (curr && curr !== 'INR') {
+    if (/XAU|GOLD|XAG|SILVER|US30|NAS100|BTC|ETH/.test(s)) return 0.01;
+    if (params.entryPrice > 0 && params.entryPrice < 5) return 0.0001;
+    if (params.entryPrice > 0 && params.entryPrice < 200) return 0.001;
+    return 0.01;
+  }
+  return 0.05;
+}
+
+/**
+ * Single source of truth for resolving True Breakeven SL on any live trade (Telegram BE button,
+ * CarPlay Siri BE, Ladder T1 BE) with full contractMultiplier, MCX/NSE/Forex tickSize, and
+ * exact Indian statutory charge verification.
+ */
+export function resolveTradeTrueBreakevenPrice(
+  trade: {
+    direction?: string;
+    symbol?: string;
+    exchange?: string;
+    marketSegment?: MarketSegment | string;
+    assetClass?: AssetClass | string;
+    currency?: string;
+    tickSize?: number;
+    tradeDate?: Date | string;
+    entryPrice?: number;
+    quantity?: number;
+    contractMultiplier?: number;
+    simpleExecution?: {
+      entryPrice?: number;
+      quantity?: number;
+      contractMultiplier?: number;
+      holdingType?: 'INTRADAY' | 'DELIVERY';
+    };
+    calculated?: {
+      averageEntryPrice?: number;
+      openQuantity?: number;
+      totalCosts?: number;
+      trueBreakevenPrice?: number;
+    };
+  },
+  account?: {
+    broker?: string;
+    baseCurrency?: string;
+    brokerFlatFeePerLeg?: number;
+    isMt5?: boolean;
+  } | null
+): {
+  trueBreakevenPrice: number;
+  feeBufferPoints: number;
+  contractMultiplier: number;
+  tickSize: number;
+  verifiedCharges?: number;
+} {
+  const entryPrice = Number(
+    trade.simpleExecution?.entryPrice ??
+      trade.calculated?.averageEntryPrice ??
+      trade.entryPrice ??
+      0
+  );
+  const openQty = Number(
+    (trade.calculated?.openQuantity && trade.calculated.openQuantity > 0
+      ? trade.calculated.openQuantity
+      : trade.simpleExecution?.quantity && trade.simpleExecution.quantity > 0
+        ? trade.simpleExecution.quantity
+        : trade.quantity) || 1
+  );
+  const exch = String(trade.exchange || '').toUpperCase().trim();
+  const seg = String(trade.marketSegment || '').toUpperCase().trim();
+  const curr = String(trade.currency || account?.baseCurrency || (exch === 'MCX' || exch === 'NSE' || exch === 'BSE' ? 'INR' : 'USD')).toUpperCase();
+  const isMcx = exch === 'MCX' || seg === 'MCX';
+  const isIndian =
+    curr === 'INR' ||
+    isMcx ||
+    ['NSE', 'BSE', 'NFO', 'BFO', 'CDS'].includes(exch) ||
+    ['NSE_EQ', 'BSE_EQ', 'NSE_FNO', 'BSE_FNO'].includes(seg);
+
+  let contractMultiplier = Number(
+    trade.simpleExecution?.contractMultiplier ?? trade.contractMultiplier ?? 1
+  );
+  if (!Number.isFinite(contractMultiplier) || contractMultiplier <= 0) {
+    contractMultiplier = 1;
+  }
+  if (isMcx && contractMultiplier === 1 && openQty <= 50) {
+    const inferredMult = inferMcxContractMultiplier(trade.symbol);
+    if (inferredMult) contractMultiplier = inferredMult;
+  }
+
+  const tickSize = inferInstrumentTickSize({
+    tickSize: trade.tickSize,
+    symbol: trade.symbol,
+    exchange: exch,
+    marketSegment: seg,
+    currency: curr,
+    entryPrice,
+  });
+
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+    return { trueBreakevenPrice: 0, feeBufferPoints: 0, contractMultiplier, tickSize };
+  }
+
+  const tickStr = new Decimal(tickSize).toString();
+  const tickPrecision = tickStr.includes('.') ? tickStr.split('.')[1].length : 0;
+  const pricePrecision = Math.max(2, tickPrecision);
+
+  if (isIndian) {
+    const assetClass: AssetClass =
+      (trade.assetClass as AssetClass) || (isMcx ? 'COMMODITY' : 'EQUITY');
+    const beRes = calculateTrueBreakevenPrice({
+      direction: trade.direction || 'LONG',
+      entryPrice,
+      quantity: openQty,
+      contractMultiplier,
+      estimatedCharges: Number(trade.calculated?.totalCosts ?? 50),
+      tickSize,
+      pricePrecision,
+      assetClass,
+      marketSegment: (trade.marketSegment as MarketSegment) || (isMcx ? 'MCX' : undefined),
+      exchange: exch || undefined,
+      symbol: trade.symbol,
+      holdingType: trade.simpleExecution?.holdingType || 'INTRADAY',
+      broker: account?.broker,
+      brokerFlatFeePerLeg: account?.brokerFlatFeePerLeg ?? 20,
+      currency: 'INR',
+      tradeDate: trade.tradeDate,
+    });
+    return {
+      trueBreakevenPrice: beRes.trueBreakevenPrice,
+      feeBufferPoints: beRes.feeBufferPoints,
+      contractMultiplier,
+      tickSize,
+      verifiedCharges: beRes.verifiedChargesAtBreakeven,
+    };
+  }
+
+  // Non-Indian (Forex / Prop / MT5): use recorded costs (0 for spread-only MT5) divided by qty * mult
+  const recordedCosts = Number(trade.calculated?.totalCosts ?? 0);
+  const estCharges = Number.isFinite(recordedCosts) && recordedCosts > 0 ? recordedCosts : 0;
+  const beRes = calculateTrueBreakevenPrice({
+    direction: trade.direction || 'LONG',
+    entryPrice,
+    quantity: openQty,
+    contractMultiplier,
+    estimatedCharges: estCharges,
+    tickSize,
+    pricePrecision,
+  });
+  return {
+    trueBreakevenPrice: beRes.trueBreakevenPrice,
+    feeBufferPoints: beRes.feeBufferPoints,
+    contractMultiplier,
+    tickSize,
+    verifiedCharges: estCharges,
+  };
+}

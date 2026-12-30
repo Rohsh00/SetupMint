@@ -12,7 +12,7 @@ import { Mt5CommandService } from './mt5-command.service.js';
 import { GlobalCfdCandleProvider } from './market-data/index.js';
 import { FyersService } from './fyers.service.js';
 import { LiveWatcherService } from './live-watcher.service.js';
-import { calculateTrueBreakeven } from '@tradevault/financial-engine';
+import { calculateTrueBreakeven, resolveTradeTrueBreakevenPrice } from '@tradevault/financial-engine';
 
 export interface ICarPlayBriefingResult {
   speechText: string;
@@ -473,18 +473,13 @@ export class CarPlayService {
 
             if (!trueBePrice && entryPrice > 0) {
               try {
-                const beRes = calculateTrueBreakeven({
-                  direction: trade.direction,
-                  entryPrice,
-                  quantity: safeOpenQty,
-                  estimatedCharges: 50,
-                });
+                const beRes = resolveTradeTrueBreakevenPrice(trade as any, account as any);
                 trueBePrice = beRes.trueBreakevenPrice;
               } catch {
                 trueBePrice = entryPrice;
               }
             }
-            trueBePrice = Number((trueBePrice || entryPrice).toFixed(2));
+            trueBePrice = Number((trueBePrice || entryPrice).toFixed(4));
 
             trade.risk = {
               ...(trade.risk || {}),
@@ -625,18 +620,13 @@ export class CarPlayService {
 
       if (!trueBePrice && entryPrice > 0) {
         try {
-          const beRes = calculateTrueBreakeven({
-            direction: trade.direction,
-            entryPrice,
-            quantity: safeOpenQty,
-            estimatedCharges: 50,
-          });
+          const beRes = resolveTradeTrueBreakevenPrice(trade as any, account as any);
           trueBePrice = beRes.trueBreakevenPrice;
         } catch {
           trueBePrice = entryPrice;
         }
       }
-      trueBePrice = Number((trueBePrice || entryPrice).toFixed(2));
+      trueBePrice = Number((trueBePrice || entryPrice).toFixed(4));
 
       trade.risk = {
         ...(trade.risk || {}),

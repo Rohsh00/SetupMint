@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { IndianChargesCalculator, calculateIndianCharges } from '../src/charges.js';
+import { IndianChargesCalculator, calculateIndianCharges, resolveTradeTrueBreakevenPrice } from '../src/charges.js';
 
 describe('Financial Engine - Indian Statutory Charges Calculator', () => {
   it('calculates NSE Cash Equities (NSE_EQ) charges accurately', () => {
@@ -250,5 +250,60 @@ describe('Financial Engine - Indian Statutory Charges Calculator', () => {
         quantity: -10,
       })
     ).toThrow('Quantity cannot be negative');
+  });
+
+  it('regression: resolves exact True Breakeven SL on MCX NATGASMINI & NATURALGAS with contractMultiplier & 0.10 tick', () => {
+    // Reproduces the exact production bug: NATGASMINI LONG 5 lots × 250 mult @ ₹259.30
+    // Previously omitted contractMultiplier (50 / 5 = +₹10.00 -> ₹269.30!!).
+    // Exact MCX statutory round-turn charges = ~₹103 / 1250 units = ₹0.082 -> 1 tick (0.10) above entry = ₹259.40.
+    const natgasMiniLong = resolveTradeTrueBreakevenPrice(
+      {
+        symbol: 'NATGASMINI',
+        direction: 'LONG',
+        exchange: 'MCX',
+        marketSegment: 'MCX',
+        assetClass: 'COMMODITY',
+        currency: 'INR',
+        tradeDate: '2026-12-30',
+        simpleExecution: {
+          entryPrice: 259.3,
+          quantity: 5,
+          contractMultiplier: 250,
+        },
+        calculated: {
+          averageEntryPrice: 259.3,
+          openQuantity: 5,
+        },
+      },
+      { broker: 'FYERS', baseCurrency: 'INR' }
+    );
+
+    expect(natgasMiniLong.contractMultiplier).toBe(250);
+    expect(natgasMiniLong.tickSize).toBe(0.1);
+    expect(natgasMiniLong.trueBreakevenPrice).toBe(259.4);
+    expect(natgasMiniLong.feeBufferPoints).toBeGreaterThan(0.05);
+    expect(natgasMiniLong.feeBufferPoints).toBeLessThan(0.15);
+
+    // Standard MCX NATURALGAS SHORT 1 lot (infers 1250 multiplier & 0.10 tick even if omitted on trade doc)
+    const natgasStdShort = resolveTradeTrueBreakevenPrice(
+      {
+        symbol: 'MCX:NATURALGAS26JANFUT',
+        direction: 'SHORT',
+        exchange: 'MCX',
+        marketSegment: 'MCX',
+        assetClass: 'COMMODITY',
+        currency: 'INR',
+        tradeDate: '2026-12-30',
+        simpleExecution: {
+          entryPrice: 260.0,
+          quantity: 1,
+        },
+      },
+      { broker: 'FYERS', baseCurrency: 'INR' }
+    );
+
+    expect(natgasStdShort.contractMultiplier).toBe(1250);
+    expect(natgasStdShort.tickSize).toBe(0.1);
+    expect(natgasStdShort.trueBreakevenPrice).toBe(259.9);
   });
 });

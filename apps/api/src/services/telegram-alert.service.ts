@@ -21,6 +21,7 @@ import {
   evaluateAlert,
   buildAlertContext,
   calculateTrueBreakeven,
+  resolveTradeTrueBreakevenPrice,
   getAccountDayBoundaries,
   DEFAULT_ALERT_POLICIES,
   AlertPolicy,
@@ -1504,12 +1505,7 @@ export class TelegramAlertService {
     let trueBePrice = trade.calculated?.trueBreakevenPrice;
     if (!trueBePrice && entryPrice > 0) {
       try {
-        const beRes = calculateTrueBreakeven({
-          direction: trade.direction,
-          entryPrice,
-          quantity: trade.calculated?.openQuantity ?? trade.simpleExecution?.quantity ?? trade.quantity ?? 1,
-          estimatedCharges: 50,
-        });
+        const beRes = resolveTradeTrueBreakevenPrice(trade);
         trueBePrice = beRes.trueBreakevenPrice;
       } catch {
         trueBePrice = entryPrice;
@@ -3043,22 +3039,29 @@ export class TelegramAlertService {
       }
 
       if (actionCode === 'BE') {
+        const entryPrice = Number(trade.simpleExecution?.entryPrice ?? trade.calculated?.averageEntryPrice ?? (trade as any).entryPrice ?? 0);
         let trueBePrice = (trade.calculated as any)?.trueBreakevenPrice;
-        if (!trueBePrice) {
-          const entryPrice = Number(trade.simpleExecution?.entryPrice ?? trade.calculated?.averageEntryPrice ?? (trade as any).entryPrice ?? 0);
+        if (!trueBePrice && entryPrice > 0) {
           try {
-            const beRes = calculateTrueBreakeven({
-              direction: trade.direction,
-              entryPrice,
-              quantity: trade.calculated?.openQuantity ?? trade.simpleExecution?.quantity ?? (trade as any).quantity ?? 1,
-              estimatedCharges: 50,
-            });
+            const beRes = resolveTradeTrueBreakevenPrice(trade as any, account as any);
             trueBePrice = beRes.trueBreakevenPrice;
           } catch {
             trueBePrice = entryPrice;
           }
         }
-        trueBePrice = Number(Number(trueBePrice).toFixed(2));
+        trueBePrice = Number(Number(trueBePrice || entryPrice).toFixed(4));
+
+        // Safety guard: never send a Breakeven SL on the wrong side of current LTP (would reject or fill immediately as market!)
+        const isLongTrade = trade.direction === 'LONG';
+        if (currentLtp > 0 && ((isLongTrade && trueBePrice >= currentLtp) || (!isLongTrade && trueBePrice <= currentLtp))) {
+          await this.answerCallbackQuery(
+            botToken,
+            cq.id,
+            `⚠️ Cannot lock BE at ${sym}${trueBePrice.toFixed(2)} — current LTP (${sym}${currentLtp.toFixed(2)}) is not on the profitable side of True BE.`,
+            true
+          );
+          return;
+        }
 
         // Preserve risk.initialStopLoss anchoring! Never seed initialStopLoss with a breakeven/profit-lock stop.
         trade.risk = {
@@ -3301,7 +3304,10 @@ export class TelegramAlertService {
         let newStopLoss: number | undefined;
         const isLong = trade.direction === 'LONG';
         const entryPrice = Number(trade.simpleExecution?.entryPrice ?? trade.calculated?.averageEntryPrice ?? 0);
-        const trueBePrice = (trade.calculated as any)?.trueBreakevenPrice || entryPrice;
+        const trueBePrice =
+          (trade.calculated as any)?.trueBreakevenPrice ||
+          resolveTradeTrueBreakevenPrice(trade as any, account as any).trueBreakevenPrice ||
+          entryPrice;
         const initialSl = trade.risk?.initialStopLoss ?? trade.risk?.currentStopLoss ?? 0;
         const riskPoints = Math.abs(entryPrice - initialSl);
 

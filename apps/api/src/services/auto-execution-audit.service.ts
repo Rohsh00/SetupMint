@@ -608,7 +608,7 @@ export class AutoExecutionAuditService {
   }
 
   private static readonly SIM_TRADE_SELECT =
-    'symbol direction assetClass marketSegment exchange tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated';
+    'symbol direction assetClass marketSegment exchange strategyName setup tradeDate entryTime exitTime currency accountId tickSize simpleExecution risk calculated';
 
   private static readonly SIM_ACCOUNT_SELECT = 'baseCurrency broker profile';
 
@@ -703,6 +703,8 @@ export class AutoExecutionAuditService {
           t.calculated?.excursion?.maxFavorableR ??
           t.calculated?.liveMfeSummary?.peakMfeR,
         maeR: t.calculated?.excursion?.maeR ?? t.calculated?.excursion?.maxAdverseR,
+        strategyName: t.strategyName || t.setup?.strategyName || undefined,
+        variantName: t.setup?.variantName || undefined,
         candles: snap?.candles,
         candleResolution: snap?.resolution,
       };

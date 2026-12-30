@@ -289,7 +289,7 @@ export function AutoOptimizerPanel({
                 <Typography variant="caption" sx={{ fontWeight: 800 }}>
                   Hypothetical Post-Exit Hold (Experimental)
                 </Typography>
-                <Hint tip="OFF (Recommended): Replays strictly inside each trade's actual holding window — respects your real exit if a rule didn't trigger before you closed. ON: For Fixed-Target scenarios only, continues past your manual exit until Target, original -1R SL, or snapshot end (can turn early winners into losses if price reversed after you exited)." />
+                <Hint tip="OFF (Recommended): Replays strictly inside each trade's actual holding window — respects your real exit if a rule didn't trigger before you closed. ON: True Hands-Off Replay — continues past your manual exit for ALL rule families (Auto-BE, Partials, Step/Swing/ATR Trail, Giveback Shield, Stagnation Stop, and Fixed Targets) until Target, moved SL, or original -1R SL hits (can turn early winners into losses if price reversed after you exited)." />
               </Box>
             </Grid>
           </Grid>

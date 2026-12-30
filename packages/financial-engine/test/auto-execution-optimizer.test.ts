@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildOptimizerScenarioCatalog,
   calculateIndianCharges,
+  classifyMarketRegime,
   optimizeAutoExecutionRules,
+  runQuantRiskLab,
   simulateAutoExecutionRules,
   type SimulationHistoricalTrade,
 } from '../src/index.js';
@@ -621,5 +623,239 @@ describe('Auto-Execution High-RR Replay & Multi-Scenario Optimizer', () => {
     expect(row.simulatedTotalCosts).toBeCloseTo(14.5, 2);
     expect(row.simulatedPnL).toBeCloseTo(185.5, 2);
     expect(row.deltaPnL).toBeCloseTo(-100, 2); // $185.50 - $285.50 = -$100.00 exact!
+  });
+
+  it('runQuantRiskLab evaluates Daily Tilt Lock & Loss-Streak guards in true chronological order (>250 trades)', () => {
+    // Build 260 trades: first 256 are small +0.2R winners on separate days,
+    // and the final day has 4 trades: -1R, -1R (hits -2R Daily Tilt Lock!), -1R (must be skipped!), -1R (must be skipped!)
+    const trades: SimulationHistoricalTrade[] = [];
+    const baseMs = Date.UTC(2025, 0, 1, 9, 15, 0);
+    for (let i = 0; i < 256; i++) {
+      const tMs = baseMs + i * 86400_000;
+      const dateStr = new Date(tMs).toISOString().slice(0, 10);
+      trades.push({
+        id: `chron-${i}`,
+        symbol: 'NIFTY',
+        direction: 'LONG',
+        date: dateStr,
+        currency: 'INR',
+        netPnL: 200,
+        initialRiskAmount: 1000,
+        entryPrice: 100,
+        exitPrice: 102,
+        initialStopLoss: 90,
+        entryTimeMs: tMs,
+        exitTimeMs: tMs + 5 * 60_000,
+      });
+    }
+    const tiltDayMs = baseMs + 260 * 86400_000;
+    const tiltDate = new Date(tiltDayMs).toISOString().slice(0, 10);
+    for (let k = 0; k < 4; k++) {
+      const tMs = tiltDayMs + k * 15 * 60_000;
+      trades.push({
+        id: `tilt-${k}`,
+        symbol: 'NIFTY',
+        direction: 'LONG',
+        date: tiltDate,
+        currency: 'INR',
+        netPnL: -1000,
+        initialRiskAmount: 1000,
+        entryPrice: 100,
+        exitPrice: 90,
+        initialStopLoss: 90,
+        entryTimeMs: tMs,
+        exitTimeMs: tMs + 5 * 60_000,
+      });
+    }
+
+    const lab = runQuantRiskLab(trades, { t1ExitRatio: 0 });
+    expect(lab.tradesEvaluated).toBe(260);
+    const noneGuard = lab.sizingGuards.find((g) => g.id === 'NONE')!;
+    const daily2r = lab.sizingGuards.find((g) => g.id === 'DAILY_2R')!;
+    const streakHalf = lab.sizingGuards.find((g) => g.id === 'STREAK_HALF')!;
+
+    // All 260 trades evaluated (no 250-trade truncation!)
+    expect(noneGuard.tradesTaken).toBe(260);
+    // Daily -2R lock skips the 3rd & 4th losses on the tilt day (saving +2.0R)
+    expect(daily2r.tradesSkippedByGuard).toBe(2);
+    expect(daily2r.tradesTaken).toBe(258);
+    expect(daily2r.simulatedTotalR).toBeCloseTo(noneGuard.simulatedTotalR + 2.0, 2);
+    // Streak half-size halves the 3rd & 4th consecutive losses (saving +1.0R)
+    expect(streakHalf.simulatedTotalR).toBeCloseTo(noneGuard.simulatedTotalR + 1.0, 2);
+  });
+
+  it('eliminates lookahead bias in classifyMarketRegime by preferring pre-entry candles', () => {
+    const entryMs = Date.UTC(2026, 4, 15, 10, 0, 0);
+    const trade: SimulationHistoricalTrade = {
+      id: 'regime-pre-1',
+      symbol: 'XAUUSD',
+      direction: 'LONG',
+      date: '2026-05-15',
+      currency: 'USD',
+      netPnL: 300,
+      initialRiskAmount: 100,
+      entryPrice: 2500,
+      exitPrice: 2530,
+      initialStopLoss: 2490,
+      entryTimeMs: entryMs,
+      // Pre-entry candles are flat/choppy consolidation (netMove ~ 0), while in-trade candles trend strongly up
+      preEntryCandles: [
+        { t: (entryMs - 20 * 60_000) / 1000, o: 2500, h: 2503, l: 2497, c: 2501 },
+        { t: (entryMs - 15 * 60_000) / 1000, o: 2501, h: 2504, l: 2498, c: 2499 },
+        { t: (entryMs - 10 * 60_000) / 1000, o: 2499, h: 2502, l: 2497, c: 2500 },
+        { t: (entryMs - 5 * 60_000) / 1000, o: 2500, h: 2503, l: 2498, c: 2500 },
+      ],
+      candles: [
+        { t: entryMs / 1000, o: 2500, h: 2510, l: 2499, c: 2509 },
+        { t: (entryMs + 5 * 60_000) / 1000, o: 2509, h: 2520, l: 2508, c: 2519 },
+        { t: (entryMs + 10 * 60_000) / 1000, o: 2519, h: 2532, l: 2518, c: 2530 },
+      ],
+    };
+
+    expect(classifyMarketRegime(trade)).toBe('CONSOLIDATION');
+  });
+
+  it('replays SWING_CANDLE trail, ATR_CHANDELIER trail, Risk-Free Pyramiding, Weekend Gap Shield, and asymmetric slippage', () => {
+    // Friday 20:40 UTC -> 20:55 UTC (triggers Weekend Gap Shield at 20:45+ UTC)
+    const friStartMs = Date.UTC(2026, 4, 15, 20, 30, 0); // 2026-05-15 is a Friday!
+    const trade: SimulationHistoricalTrade = {
+      id: 'adv-rules-1',
+      symbol: 'XAUUSD',
+      direction: 'LONG',
+      date: '2026-05-15',
+      currency: 'USD',
+      netPnL: 100,
+      initialRiskAmount: 100,
+      entryPrice: 100,
+      exitPrice: 110,
+      initialStopLoss: 90, // 1R = 10 pts
+      tickSize: 0.05,
+      entryTimeMs: friStartMs,
+      exitTimeMs: friStartMs + 25 * 60_000,
+      candles: [
+        { t: friStartMs / 1000, o: 100, h: 112, l: 99, c: 111 }, // +1.2R (arms BE @ 1R)
+        { t: (friStartMs + 5 * 60_000) / 1000, o: 111, h: 122, l: 110, c: 121 }, // +2.2R (arms Pyramid @ 1.5R + Trail @ 1.5R)
+        { t: (friStartMs + 10 * 60_000) / 1000, o: 121, h: 135, l: 120, c: 134 }, // +3.5R
+        { t: (friStartMs + 15 * 60_000) / 1000, o: 134, h: 135, l: 118, c: 119 }, // pullback hits swing/ATR trail or Friday 20:45 UTC
+        { t: (friStartMs + 20 * 60_000) / 1000, o: 119, h: 120, l: 109, c: 110 }, // actual exit
+      ],
+    };
+
+    // 1. SWING_CANDLE trail locks above +1R and exits on bar 3 pullback instead of giving back to +1R
+    const swingRes = simulateAutoExecutionRules([trade], {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.0,
+      t1ExitRatio: 0,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 1.5,
+      dynamicTrailType: 'SWING_CANDLE',
+      swingLookbackBars: 2,
+      stopSlippageR: 0,
+      limitSlippageR: 0,
+    });
+    expect(swingRes.topImpactedTrades[0].triggeredRules.some((r) => r.includes('Swing-2 Trail SL'))).toBe(true);
+    expect(swingRes.simulatedTotalR).toBeGreaterThan(1.0);
+
+    // 2. ATR_CHANDELIER trail triggers cleanly
+    const atrRes = simulateAutoExecutionRules([trade], {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.0,
+      t1ExitRatio: 0,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 1.5,
+      dynamicTrailType: 'ATR_CHANDELIER',
+      atrTrailMultiplier: 1.5,
+      stopSlippageR: 0,
+      limitSlippageR: 0,
+    });
+    expect(atrRes.topImpactedTrades[0].triggeredRules.some((r) => r.includes('ATR 1.5x Chandelier SL'))).toBe(true);
+    expect(atrRes.simulatedTotalR).toBeGreaterThan(1.0);
+
+    // 3. Risk-Free Pyramiding (+50% @ 1.5R) with Target 1:3 increases total R above 3.0R!
+    const pyrRes = simulateAutoExecutionRules([trade], {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.0,
+      t1ExitRatio: 0,
+      scaleInEnabled: true,
+      scaleInTriggerR: 1.5,
+      scaleInSizePercent: 50,
+      finalTargetEnabled: true,
+      finalTargetR: 3.0,
+      limitSlippageR: 0,
+      stopSlippageR: 0.05,
+    });
+    expect(pyrRes.topImpactedTrades[0].triggeredRules.some((r) => r.includes('Risk-Free Pyramid'))).toBe(true);
+    // 100% * 3.0R + 50% * (3.0R - 1.5R) = 3.75R with 0 limit slippage!
+    expect(pyrRes.simulatedTotalR).toBeCloseTo(3.75, 2);
+
+    // 4. Weekend Gap Shield flattens on Friday 20:45 UTC bar
+    const wgRes = simulateAutoExecutionRules([trade], {
+      t1ExitRatio: 0,
+      weekendGapShieldEnabled: true,
+      stopSlippageR: 0,
+    });
+    expect(wgRes.topImpactedTrades[0].triggeredRules.some((r) => r.includes('Weekend Gap Shield'))).toBe(true);
+    expect(wgRes.simulatedTotalR).toBeCloseTo(1.9, 1);
+
+    // 5. Asymmetric slippage: limit TP (0R) vs stop-out (0.05R)
+    const asymRes = simulateAutoExecutionRules([trade], {
+      t1ExitRatio: 0,
+      finalTargetEnabled: true,
+      finalTargetR: 2.0,
+      limitSlippageR: 0,
+      stopSlippageR: 0.08,
+    });
+    expect(asymRes.simulatedTotalR).toBeCloseTo(2.0, 2);
+    expect(asymRes.totalFrictionR).toBe(0);
+  });
+
+  it('rejects corrupted OHLC snapshots (>2.5% basis gap) and computes byStrategyBest + 3-fold walk-forward + local refinement', () => {
+    // 1. Corrupted snapshot rejection (>2.5% off entryPrice)
+    const baseMs = Date.UTC(2026, 4, 1, 9, 15, 0);
+    const corruptTrade: SimulationHistoricalTrade = {
+      id: 'corrupt-1',
+      symbol: 'XAUUSD',
+      direction: 'LONG',
+      date: '2026-05-01',
+      currency: 'USD',
+      netPnL: -100,
+      initialRiskAmount: 100,
+      entryPrice: 2500,
+      exitPrice: 2490,
+      initialStopLoss: 2490,
+      entryTimeMs: baseMs,
+      exitTimeMs: baseMs + 10 * 60_000,
+      candles: [
+        // 10% off real entry price -> MUST be rejected with 0 delta!
+        { t: baseMs / 1000, o: 2800, h: 2850, l: 2790, c: 2840 },
+      ],
+    };
+    const corruptRes = simulateAutoExecutionRules([corruptTrade], {
+      finalTargetEnabled: true,
+      finalTargetR: 2.0,
+      t1ExitRatio: 0,
+    });
+    expect(corruptRes.topImpactedTrades[0].deltaR).toBe(0);
+    expect(corruptRes.topImpactedTrades[0].triggeredRules[0]).toContain('rejected');
+
+    // 2. 28 trades across 2 strategies -> triggers 3-fold walk-forward, Stage-2 local refinement, and byStrategyBest
+    const stratTrades: SimulationHistoricalTrade[] = [];
+    for (let i = 0; i < 28; i++) {
+      const tr = makeRunnerTrade(`st-${i}`, i, { actualR: -0.5, postExitPeakR: 4.5, currency: 'USD' });
+      tr.strategyName = i % 2 === 0 ? 'ORB Breakout' : 'Mean Reversion';
+      stratTrades.push(tr);
+    }
+
+    const opt = optimizeAutoExecutionRules(stratTrades, {
+      objective: 'CONSISTENT_PROFIT',
+      includeHighRrScenarios: false,
+      allowPostExitCandles: true,
+      enableLocalRefinement: true,
+    });
+
+    expect(opt.byStrategyBest?.length).toBe(2);
+    expect(opt.byStrategyBest?.map((s) => s.strategyName).sort()).toEqual(['Mean Reversion', 'ORB Breakout']);
+    expect(opt.topScenarios[0].walkForwardWindowsTotal).toBe(3);
+    expect(opt.allScenarios.some((s) => s.isLocallyRefined === true)).toBe(true);
   });
 });

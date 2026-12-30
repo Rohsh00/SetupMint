@@ -12,6 +12,7 @@ import type {
   IAutoExecutionRrTierSummary,
   IAutoExecutionSessionBest,
   IAutoExecutionSimulationInput,
+  IAutoExecutionStrategyBest,
   IAutoExecutionSymbolBest,
   MarketRegimeType,
   OptimizationObjective,
@@ -105,13 +106,25 @@ export function describeRuleConfig(r: IAutoExecutionSimulationInput): string {
     parts.push(`Target ${rem === 100 ? '100%' : `Runner ${rem}%`} @ 1:${r.finalTargetR}`);
   }
   if (r.dynamicTrailingEnabled && r.dynamicTriggerR) {
-    parts.push(`Trail ${r.dynamicStepR ?? 0.5}R step @ ${r.dynamicTriggerR}R`);
+    if (r.dynamicTrailType === 'SWING_CANDLE') {
+      parts.push(`Swing-${r.swingLookbackBars ?? 3} Trail @ ${r.dynamicTriggerR}R`);
+    } else if (r.dynamicTrailType === 'ATR_CHANDELIER') {
+      parts.push(`ATR ${r.atrTrailMultiplier ?? 2.0}× Trail @ ${r.dynamicTriggerR}R`);
+    } else {
+      parts.push(`Trail ${r.dynamicStepR ?? 0.5}R step @ ${r.dynamicTriggerR}R`);
+    }
+  }
+  if (r.scaleInEnabled && r.scaleInTriggerR) {
+    parts.push(`Pyramid +${r.scaleInSizePercent ?? 25}% @ ${r.scaleInTriggerR}R`);
   }
   if (r.givebackAutoExitEnabled && r.givebackMinPeakR) {
     parts.push(`Giveback ${r.givebackMaxPercent ?? 35}% off ${r.givebackMinPeakR}R+`);
   }
   if (r.stagnationAutoExitEnabled && r.stagnationMinutes) {
     parts.push(`Stag ${r.stagnationMinutes}m (±${r.stagnationMaxMoveR ?? 0.3}R)`);
+  }
+  if (r.weekendGapShieldEnabled) {
+    parts.push('Weekend Shield');
   }
   return parts.length > 0 ? parts.join(' · ') : 'No Automation (Actual Exits)';
 }
@@ -487,6 +500,40 @@ export function buildOptimizerScenarioCatalog(
     );
   }
 
+  // 6b. SWING-CANDLE & ATR CHANDELIER TRAILING (Price-Action & Volatility-Adaptive Exits)
+  for (const lookback of [3, 5]) {
+    for (const trig of [1.5, 2.0]) {
+      push(
+        `Swing-${lookback} Candle Trail @ ${trig}R (BE 1.0R)`,
+        'DYNAMIC_TRAIL',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.0,
+          dynamicTrailingEnabled: true,
+          dynamicTriggerR: trig,
+          dynamicTrailType: 'SWING_CANDLE',
+          swingLookbackBars: lookback,
+        }
+      );
+    }
+  }
+  for (const atrMult of [1.5, 2.0, 2.5]) {
+    for (const trig of [1.5, 2.0]) {
+      push(
+        `ATR ${atrMult}× Chandelier Trail @ ${trig}R (BE 1.0R)`,
+        'DYNAMIC_TRAIL',
+        {
+          autoBreakevenEnabled: true,
+          autoBreakevenTriggerR: 1.0,
+          dynamicTrailingEnabled: true,
+          dynamicTriggerR: trig,
+          dynamicTrailType: 'ATR_CHANDELIER',
+          atrTrailMultiplier: atrMult,
+        }
+      );
+    }
+  }
+
   // 7. GIVEBACK SHIELD & STAGNATION PROTECTION (including Wide Big-Runner Shields!)
   const gbGrid: Array<{ peak: number; maxPct: number; be: number; t1Ratio: number }> = [
     { peak: 1.0, maxPct: 25, be: 0.75, t1Ratio: 0 },
@@ -693,6 +740,35 @@ export function buildOptimizerScenarioCatalog(
       finalTargetEnabled: true,
       finalTargetR: 10.0,
     }, 10);
+
+    // Risk-Free Pyramiding / Scale-In Suites (Add to winners strictly after BE is locked)
+    push('Risk-Free Pyramid +25% @ 1.5R (BE 1R · 0.75R Trail @ 2R · 1:5 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.0,
+      scaleInEnabled: true,
+      scaleInTriggerR: 1.5,
+      scaleInSizePercent: 25,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 2.0,
+      dynamicTrailType: 'STEP_R',
+      dynamicStepR: 0.75,
+      finalTargetEnabled: true,
+      finalTargetR: 5.0,
+    }, 5);
+
+    push('Risk-Free Pyramid +50% @ 2.0R (BE 1.2R · 1R Trail @ 3R · 1:7 Cap)', 'HYBRID_PRO', {
+      autoBreakevenEnabled: true,
+      autoBreakevenTriggerR: 1.2,
+      scaleInEnabled: true,
+      scaleInTriggerR: 2.0,
+      scaleInSizePercent: 50,
+      dynamicTrailingEnabled: true,
+      dynamicTriggerR: 3.0,
+      dynamicTrailType: 'STEP_R',
+      dynamicStepR: 1.0,
+      finalTargetEnabled: true,
+      finalTargetR: 7.0,
+    }, 7);
   }
 
   return scenarios;
@@ -893,6 +969,8 @@ function evaluateSingleScenario(
   let outOfSampleDeltaR: number | undefined;
   let inSampleSimR: number | undefined;
   let outOfSampleSimR: number | undefined;
+  let walkForwardWindowsPassed: number | undefined;
+  let walkForwardWindowsTotal: number | undefined;
 
   if (canWalkForward && sim.tradesEvaluated >= 8) {
     if (scn.category === 'BASELINE') {
@@ -924,6 +1002,37 @@ function evaluateSingleScenario(
         robustness = 'OVERFIT_RISK';
       } else {
         robustness = sim.simulatedTotalR > 0 && (!singleCurr || singleCurr.deltaPnL >= 0) ? 'MODERATE' : 'OVERFIT_RISK';
+      }
+
+      // 3-Fold Rolling Walk-Forward verification when >= 24 trades exist (anti-data-snooping guard)
+      if (chronologicalTrades.length >= 24) {
+        const nTotal = chronologicalTrades.length;
+        const startOos = Math.floor(nTotal * 0.5);
+        const chunkLen = Math.max(3, Math.floor((nTotal - startOos) / 3));
+        const chunks = [
+          chronologicalTrades.slice(startOos, startOos + chunkLen),
+          chronologicalTrades.slice(startOos + chunkLen, startOos + chunkLen * 2),
+          chronologicalTrades.slice(startOos + chunkLen * 2),
+        ].filter((ch) => ch.length >= 2);
+
+        if (chunks.length >= 2) {
+          let passed = 0;
+          for (const ch of chunks) {
+            const chRes = simulateAutoExecutionRules(ch, scn.rules);
+            const chBeats = singleCurr
+              ? (chRes.byCurrency[0]?.deltaPnL ?? 0) > 0.01
+              : chRes.deltaR > 0.01;
+            if (chBeats) passed++;
+          }
+          walkForwardWindowsPassed = passed;
+          walkForwardWindowsTotal = chunks.length;
+
+          if (robustness === 'ROBUST_EDGE' && passed < Math.ceil(chunks.length * 0.6)) {
+            robustness = 'MODERATE';
+          } else if (passed === 0 && sim.deltaR > 0.5) {
+            robustness = 'OVERFIT_RISK';
+          }
+        }
       }
     }
   }
@@ -990,6 +1099,9 @@ function evaluateSingleScenario(
     outOfSampleDeltaR,
     inSampleSimR,
     outOfSampleSimR,
+    walkForwardWindowsPassed,
+    walkForwardWindowsTotal,
+    lowCandleConfidence: sim.tradesEvaluated > 0 && sim.candleCoveragePercent < 50,
     beatsActual,
     consistency: sim.consistency,
     periodTelemetry: sim.periodTelemetry
@@ -1106,14 +1218,47 @@ function computePerSymbolBestMatrix(
 function computeDirectionAndSessionBest(
   chronologicalTrades: SimulationHistoricalTrade[],
   catalog: OptimizerScenarioDefinition[],
-  objective: OptimizationObjective
+  objective: OptimizationObjective,
+  evaluatedCandidates?: IAutoExecutionOptimizerCandidate[]
 ): {
   byDirectionBest: IAutoExecutionDirectionBest[];
   bySessionBest: IAutoExecutionSessionBest[];
   byRegimeBest: IAutoExecutionRegimeBest[];
+  byStrategyBest: IAutoExecutionStrategyBest[];
 } {
-  // Use a focused fast subset of top diverse scenarios (capped at 45) for quick sub-slice discovery
-  const subsetCatalog = catalog.length <= 50 ? catalog : catalog.filter((_, idx) => idx === 0 || idx % 4 === 0);
+  // Smart diverse subset selection: baseline + top 25 ranked overall + best from every category (zero missed winners!)
+  let subsetCatalog: OptimizerScenarioDefinition[];
+  if (catalog.length <= 50) {
+    subsetCatalog = catalog;
+  } else if (evaluatedCandidates && evaluatedCandidates.length > 0) {
+    const byId = new Map(catalog.map((c) => [c.id, c]));
+    const pickedIds = new Set<string>();
+    const baseline = catalog.find((c) => c.category === 'BASELINE');
+    if (baseline) pickedIds.add(baseline.id);
+
+    const sortedNonBase = [...evaluatedCandidates]
+      .filter((c) => c.category !== 'BASELINE')
+      .sort((a, b) => b.objectiveScore - a.objectiveScore);
+
+    // Top 28 overall winners
+    for (const c of sortedNonBase.slice(0, 28)) {
+      pickedIds.add(c.id);
+    }
+    // Top 2 from each of the 8 strategy categories to preserve full diversity
+    const catCounts = new Map<string, number>();
+    for (const c of sortedNonBase) {
+      const cnt = catCounts.get(c.category) || 0;
+      if (cnt < 2) {
+        pickedIds.add(c.id);
+        catCounts.set(c.category, cnt + 1);
+      }
+    }
+    subsetCatalog = Array.from(pickedIds)
+      .map((id) => byId.get(id))
+      .filter((x): x is OptimizerScenarioDefinition => Boolean(x));
+  } else {
+    subsetCatalog = catalog.filter((_, idx) => idx === 0 || idx % 4 === 0);
+  }
 
   const evalSubset = (sliceTrades: SimulationHistoricalTrade[]) => {
     const avgRisk = computeAverageRiskUnitMoney(sliceTrades);
@@ -1199,7 +1344,126 @@ function computeDirectionAndSessionBest(
     });
   }
 
-  return { byDirectionBest, bySessionBest, byRegimeBest };
+  const stratBuckets = new Map<string, SimulationHistoricalTrade[]>();
+  for (const t of chronologicalTrades) {
+    const st = (t.strategyName || '').trim();
+    if (!st) continue;
+    const arr = stratBuckets.get(st) || [];
+    arr.push(t);
+    stratBuckets.set(st, arr);
+  }
+
+  const byStrategyBest: IAutoExecutionStrategyBest[] = [];
+  for (const [strategyName, list] of Array.from(stratBuckets.entries()).sort((a, b) => b[1].length - a[1].length)) {
+    if (list.length < 2) continue;
+    const { base, best, isSingle, primaryCurrency } = evalSubset(list);
+    byStrategyBest.push({
+      strategyName,
+      tradesCount: list.length,
+      isSingleCurrency: isSingle,
+      primaryCurrency,
+      actualTotalR: base.actualTotalR,
+      actualPrimaryPnL: base.actualPrimaryPnL,
+      bestScenario: best,
+    });
+  }
+
+  return { byDirectionBest, bySessionBest, byRegimeBest, byStrategyBest };
+}
+
+/**
+ * Stage-2 Local Neighborhood Refinement: generates fine-tuned parameter perturbations
+ * around the top 2 winners from the coarse scan to uncover local optima missed by the grid.
+ */
+function buildLocalRefinementScenarios(
+  topWinners: IAutoExecutionOptimizerCandidate[],
+  baseSeq: number
+): OptimizerScenarioDefinition[] {
+  const refined: OptimizerScenarioDefinition[] = [];
+  const seenKeys = new Set<string>();
+  let seq = baseSeq;
+
+  for (const w of topWinners.slice(0, 2)) {
+    const r = w.rules;
+    const patches: Array<{ suffix: string; patch: Partial<IAutoExecutionSimulationInput> }> = [];
+
+    if (r.autoBreakevenEnabled && typeof r.autoBreakevenTriggerR === 'number') {
+      const lo = Number(Math.max(0.4, r.autoBreakevenTriggerR - 0.15).toFixed(2));
+      const hi = Number((r.autoBreakevenTriggerR + 0.15).toFixed(2));
+      patches.push({ suffix: `Fine BE ${lo}R`, patch: { autoBreakevenTriggerR: lo } });
+      patches.push({ suffix: `Fine BE ${hi}R`, patch: { autoBreakevenTriggerR: hi } });
+    }
+    if ((r.t1ExitRatio ?? 0) > 0 && (r.t1ExitRatio ?? 0) < 0.95 && typeof r.t1MultipleR === 'number') {
+      const loRatio = Number(Math.max(0.15, (r.t1ExitRatio ?? 0.5) - 0.1).toFixed(2));
+      const hiRatio = Number(Math.min(0.85, (r.t1ExitRatio ?? 0.5) + 0.1).toFixed(2));
+      patches.push({ suffix: `Fine T1 ${Math.round(loRatio * 100)}%`, patch: { t1ExitRatio: loRatio } });
+      patches.push({ suffix: `Fine T1 ${Math.round(hiRatio * 100)}%`, patch: { t1ExitRatio: hiRatio } });
+    }
+    if (r.finalTargetEnabled && typeof r.finalTargetR === 'number' && r.finalTargetR >= 1.5) {
+      const loFt = Number(Math.max(1.0, r.finalTargetR - 0.5).toFixed(2));
+      const hiFt = Number((r.finalTargetR + 0.5).toFixed(2));
+      patches.push({ suffix: `Fine Target 1:${loFt}`, patch: { finalTargetR: loFt } });
+      patches.push({ suffix: `Fine Target 1:${hiFt}`, patch: { finalTargetR: hiFt } });
+    }
+    if (r.dynamicTrailingEnabled && typeof r.dynamicTriggerR === 'number') {
+      const loTr = Number(Math.max(0.75, r.dynamicTriggerR - 0.25).toFixed(2));
+      const hiTr = Number((r.dynamicTriggerR + 0.25).toFixed(2));
+      patches.push({ suffix: `Fine Trail @ ${loTr}R`, patch: { dynamicTriggerR: loTr } });
+      patches.push({ suffix: `Fine Trail @ ${hiTr}R`, patch: { dynamicTriggerR: hiTr } });
+    }
+
+    for (const p of patches) {
+      const merged: IAutoExecutionSimulationInput = { ...r, ...p.patch };
+      const key = describeRuleConfig(merged);
+      if (seenKeys.has(key) || key === w.ruleSummary) continue;
+      seenKeys.add(key);
+      refined.push({
+        id: `scn_fine_${seq++}`,
+        name: `${w.name} [${p.suffix}]`,
+        category: w.category,
+        rrMultiple: merged.finalTargetEnabled ? merged.finalTargetR : undefined,
+        rrTierLabel: merged.finalTargetEnabled && merged.finalTargetR ? `1:${merged.finalTargetR}` : w.rrTierLabel,
+        rules: merged,
+      });
+    }
+  }
+
+  return refined.slice(0, 12);
+}
+
+/**
+ * Parameter Neighborhood Stability Check: flags isolated "Fragile Peaks" where a scenario
+ * beats actual while BOTH immediate parameter neighbors in the same category lose vs actual.
+ */
+function applyNeighborStabilityCheck(candidates: IAutoExecutionOptimizerCandidate[]): void {
+  const checkedCats = new Set<OptimizerScenarioCategory>([
+    'PURE_AUTO_BE',
+    'FIXED_RR_FULL',
+    'DYNAMIC_TRAIL',
+    'GIVEBACK_SHIELD',
+  ]);
+  const byCat = new Map<OptimizerScenarioCategory, IAutoExecutionOptimizerCandidate[]>();
+  for (const c of candidates) {
+    if (!checkedCats.has(c.category) || c.isLocallyRefined) continue;
+    const arr = byCat.get(c.category) || [];
+    arr.push(c);
+    byCat.set(c.category, arr);
+  }
+
+  for (const group of byCat.values()) {
+    if (group.length < 3) continue;
+    for (let i = 1; i < group.length - 1; i++) {
+      const cur = group[i];
+      if (!cur.beatsActual) continue;
+      const prev = group[i - 1];
+      const next = group[i + 1];
+      if (!prev.beatsActual && !next.beatsActual && prev.deltaR < -0.05 && next.deltaR < -0.05) {
+        cur.isFragilePeak = true;
+        cur.objectiveScore = Number((cur.objectiveScore - 180).toFixed(2));
+        cur.edgeScore = Math.max(0, cur.edgeScore - 12);
+      }
+    }
+  }
 }
 
 interface ScenarioPeriodBuckets {
@@ -1311,9 +1575,13 @@ function finalizeOptimizerResult(
     byDirectionBest?: IAutoExecutionDirectionBest[];
     bySessionBest?: IAutoExecutionSessionBest[];
     byRegimeBest?: IAutoExecutionRegimeBest[];
+    byStrategyBest?: IAutoExecutionStrategyBest[];
     periodEntries?: ScenarioPeriodBuckets[];
   }
 ): IAutoExecutionOptimizerResult {
+  // Flag isolated overfit spikes before final ranking
+  applyNeighborStabilityCheck(candidates);
+
   const actualBaseline = candidates.find((c) => c.category === 'BASELINE') || candidates[0];
   const nonBaseline = candidates.filter((c) => c.category !== 'BASELINE');
   const isSingleCurrency = actualBaseline?.byCurrency?.length === 1;
@@ -1506,6 +1774,7 @@ function finalizeOptimizerResult(
     byDirectionBest: meta.byDirectionBest,
     bySessionBest: meta.bySessionBest,
     byRegimeBest: meta.byRegimeBest,
+    byStrategyBest: meta.byStrategyBest,
     bestByPeriod: meta.periodEntries
       ? computeBestByPeriodMatrix(
           meta.periodEntries,
@@ -1552,6 +1821,10 @@ export function optimizeAutoExecutionRules(
       ? input.session.trim().toUpperCase()
       : undefined;
   const regimeFilter = input.marketRegime && input.marketRegime !== 'ALL' ? input.marketRegime : undefined;
+  const stratFilter =
+    input.strategyName && input.strategyName.trim().toUpperCase() !== 'ALL'
+      ? input.strategyName.trim().toUpperCase()
+      : undefined;
   const scopedTrades = trades.filter((t) => {
     if (symbolFilter && (t.symbol || '').trim().toUpperCase() !== symbolFilter) return false;
     if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
@@ -1560,6 +1833,7 @@ export function optimizeAutoExecutionRules(
       if (s !== sessFilter) return false;
     }
     if (regimeFilter && classifyMarketRegime(t) !== regimeFilter) return false;
+    if (stratFilter && (t.strategyName || 'UNCLASSIFIED').trim().toUpperCase() !== stratFilter) return false;
     return true;
   });
   const chronologicalTrades = [...scopedTrades].sort(
@@ -1635,6 +1909,34 @@ export function optimizeAutoExecutionRules(
     });
   }
 
+  // Stage-2 Local Neighborhood Refinement around top 2 coarse winners
+  if (input.enableLocalRefinement !== false && chronologicalTrades.length >= 8) {
+    const coarseTop = [...candidates]
+      .filter((c) => c.category !== 'BASELINE' && c.beatsActual)
+      .sort((a, b) => b.objectiveScore - a.objectiveScore);
+    const fineScenarios = buildLocalRefinementScenarios(coarseTop, catalog.length + 1);
+    for (const fineScn of fineScenarios) {
+      const evalRes = evaluateSingleScenario(
+        fineScn,
+        chronologicalTrades,
+        inSampleTrades,
+        outOfSampleTrades,
+        canWalkForward,
+        objective,
+        avgRiskUnitMoney
+      );
+      evalRes.candidate.isLocallyRefined = true;
+      catalog.push(fineScn);
+      candidates.push(evalRes.candidate);
+      periodEntries.push({
+        candidate: evalRes.candidate,
+        byDate: evalRes.byDate,
+        byWeek: evalRes.byWeek,
+        byMonth: evalRes.byMonth,
+      });
+    }
+  }
+
   const distinctSyms = new Set(chronologicalTrades.map((t) => (t.symbol || 'UNKNOWN').trim().toUpperCase()));
   const bySymbolBest =
     !symbolFilter && distinctSyms.size > 1
@@ -1642,10 +1944,10 @@ export function optimizeAutoExecutionRules(
       : undefined;
   const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
 
-  const { byDirectionBest, bySessionBest, byRegimeBest } =
+  const { byDirectionBest, bySessionBest, byRegimeBest, byStrategyBest } =
     chronologicalTrades.length >= 4
-      ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective)
-      : { byDirectionBest: [], bySessionBest: [], byRegimeBest: [] };
+      ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective, candidates)
+      : { byDirectionBest: [], bySessionBest: [], byRegimeBest: [], byStrategyBest: [] };
 
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
@@ -1662,6 +1964,7 @@ export function optimizeAutoExecutionRules(
     byDirectionBest,
     bySessionBest,
     byRegimeBest,
+    byStrategyBest,
     periodEntries,
   });
 }
@@ -1687,6 +1990,10 @@ export async function optimizeAutoExecutionRulesAsync(
       ? input.session.trim().toUpperCase()
       : undefined;
   const regimeFilter = input.marketRegime && input.marketRegime !== 'ALL' ? input.marketRegime : undefined;
+  const stratFilter =
+    input.strategyName && input.strategyName.trim().toUpperCase() !== 'ALL'
+      ? input.strategyName.trim().toUpperCase()
+      : undefined;
   const scopedTrades = trades.filter((t) => {
     if (symbolFilter && (t.symbol || '').trim().toUpperCase() !== symbolFilter) return false;
     if (dirFilter && (t.direction || 'LONG') !== dirFilter) return false;
@@ -1695,6 +2002,7 @@ export async function optimizeAutoExecutionRulesAsync(
       if (s !== sessFilter) return false;
     }
     if (regimeFilter && classifyMarketRegime(t) !== regimeFilter) return false;
+    if (stratFilter && (t.strategyName || 'UNCLASSIFIED').trim().toUpperCase() !== stratFilter) return false;
     return true;
   });
   const chronologicalTrades = [...scopedTrades].sort(
@@ -1774,6 +2082,34 @@ export async function optimizeAutoExecutionRulesAsync(
     }
   }
 
+  // Stage-2 Local Neighborhood Refinement around top 2 coarse winners
+  if (input.enableLocalRefinement !== false && chronologicalTrades.length >= 8) {
+    const coarseTop = [...candidates]
+      .filter((c) => c.category !== 'BASELINE' && c.beatsActual)
+      .sort((a, b) => b.objectiveScore - a.objectiveScore);
+    const fineScenarios = buildLocalRefinementScenarios(coarseTop, catalog.length + 1);
+    for (const fineScn of fineScenarios) {
+      const evalRes = evaluateSingleScenario(
+        fineScn,
+        chronologicalTrades,
+        inSampleTrades,
+        outOfSampleTrades,
+        canWalkForward,
+        objective,
+        avgRiskUnitMoney
+      );
+      evalRes.candidate.isLocallyRefined = true;
+      catalog.push(fineScn);
+      candidates.push(evalRes.candidate);
+      periodEntries.push({
+        candidate: evalRes.candidate,
+        byDate: evalRes.byDate,
+        byWeek: evalRes.byWeek,
+        byMonth: evalRes.byMonth,
+      });
+    }
+  }
+
   const distinctSyms = new Set(chronologicalTrades.map((t) => (t.symbol || 'UNKNOWN').trim().toUpperCase()));
   const bySymbolBest =
     !symbolFilter && distinctSyms.size > 1
@@ -1781,10 +2117,10 @@ export async function optimizeAutoExecutionRulesAsync(
       : undefined;
   const resolvedSymFilter = symbolFilter || (distinctSyms.size === 1 ? Array.from(distinctSyms)[0] : undefined);
 
-  const { byDirectionBest, bySessionBest, byRegimeBest } =
+  const { byDirectionBest, bySessionBest, byRegimeBest, byStrategyBest } =
     chronologicalTrades.length >= 4
-      ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective)
-      : { byDirectionBest: [], bySessionBest: [], byRegimeBest: [] };
+      ? computeDirectionAndSessionBest(chronologicalTrades, catalog, objective, candidates)
+      : { byDirectionBest: [], bySessionBest: [], byRegimeBest: [], byStrategyBest: [] };
 
   return finalizeOptimizerResult(catalog, candidates, {
     objective,
@@ -1801,6 +2137,7 @@ export async function optimizeAutoExecutionRulesAsync(
     byDirectionBest,
     bySessionBest,
     byRegimeBest,
+    byStrategyBest,
     periodEntries,
   });
 }
